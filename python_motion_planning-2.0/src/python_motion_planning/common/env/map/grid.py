@@ -407,44 +407,45 @@ class Grid(BaseMap):
         # Corner Case: Start and end points are the same
         if p1 == p2:
             return False
-        
-        p1 = np.array(p1)
-        p2 = np.array(p2)
 
-        # Calculate delta and absolute delta
+        p1 = np.asarray(p1, dtype=float)
+        p2 = np.asarray(p2, dtype=float)
         delta = p2 - p1
-        abs_delta = np.abs(delta)
-        
-        # Determine the primary axis (the dimension with the greatest change)
-        primary_axis = np.argmax(abs_delta)
-        primary_step = 1 if delta[primary_axis] > 0 else -1
-        
-        # Initialize the error variable
-        error = np.zeros_like(delta, dtype=np.int32)
-        delta2 = 2 * abs_delta
-        
-        # calculate the number of steps and initialize the current point
-        steps = abs_delta[primary_axis]
-        current = p1
-        
-        for _ in range(steps):
-            last_point = current.copy()
-            current[primary_axis] += primary_step
-            
-            # Update the error for the primary dimension
-            for d in range(len(delta)):
-                if d == primary_axis:
-                    continue
-                    
-                error[d] += delta2[d]
-                if error[d] > abs_delta[primary_axis]:
-                    current[d] += 1 if delta[d] > 0 else -1
-                    error[d] -= delta2[primary_axis]
 
-            # Check the current point
-            if not self.is_expandable(tuple(current), tuple(last_point)):
+        # Use a conservative "supercover" sampling so a segment that grazes a cell
+        # corner or edge is still treated as colliding with that occupied cell.
+        steps = max(1, int(np.ceil(np.max(np.abs(delta)) * 2)))
+        touched = []
+        seen = set()
+
+        for i in range(steps + 1):
+            t = i / steps
+            sample = p1 + delta * t
+
+            axis_candidates = []
+            for coord in sample:
+                lower = int(np.floor(coord))
+                upper = int(np.ceil(coord))
+                if lower == upper:
+                    axis_candidates.append((lower,))
+                else:
+                    axis_candidates.append((lower, upper))
+
+            for candidate in product(*axis_candidates):
+                cell = tuple(
+                    max(0, min(self.shape[d] - 1, int(candidate[d])))
+                    for d in range(self.dim)
+                )
+                if cell not in seen:
+                    seen.add(cell)
+                    touched.append(cell)
+
+        last_point = p1.astype(int)
+        for cell in touched:
+            if not self.is_expandable(cell, tuple(last_point)):
                 return True
-        
+            last_point = np.asarray(cell, dtype=int)
+
         return False
 
     def fill_boundary_with_obstacles(self) -> None:

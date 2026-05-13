@@ -54,7 +54,7 @@ goal = (95, 95)
 map_.type_map[start] = TYPES.START
 map_.type_map[goal] = TYPES.GOAL
 
-planner = RRTStar(map_=map_, start=start, goal=goal)
+planner = RRTStarTangent(map_=map_, start=start, goal=goal)
 path, path_info = planner.plan()
 print(path)
 print(path_info)

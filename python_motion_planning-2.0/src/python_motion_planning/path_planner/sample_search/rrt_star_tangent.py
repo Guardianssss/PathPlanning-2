@@ -28,18 +28,22 @@ class RRTStarTangent(RRTStar):
         *args,
         tangent_search_margin: int = 4,
         tangent_clearance: int = 1,
-        max_tangent_candidates: int = 160,
+        max_tangent_candidates: int = 64,
+        tangent_lookahead: int = 6,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.tangent_search_margin = tangent_search_margin
         self.tangent_clearance = tangent_clearance
         self.max_tangent_candidates = max_tangent_candidates
+        self.tangent_lookahead = tangent_lookahead
+        self._visibility_cache: Dict[Tuple[Tuple[int, ...], Tuple[int, ...]], bool] = {}
 
     def __str__(self) -> str:
         return "RRT* Tangent"
 
     def plan(self) -> Tuple[List[Tuple[float, ...]], Dict[str, Any]]:
+        self._visibility_cache = {}
         path, path_info = super().plan()
 
         if not path_info["success"]:
@@ -52,13 +56,16 @@ class RRTStarTangent(RRTStar):
             path_info["raw_cost"] = path_info["cost"]
             return path, path_info
 
-        pruned_path = self._prune_path_with_tangents(path)
+        pruned_path, tangent_points = self._prune_path_with_tangents(path)
+        pruned_path = self._remove_redundant_points(pruned_path)
         pruned_length = self._path_length(pruned_path)
+        tangent_points = [point for point in tangent_points if point in pruned_path]
 
         path_info["raw_path"] = path
         path_info["raw_length"] = path_info["length"]
         path_info["raw_cost"] = path_info["cost"]
         path_info["tangent_pruned"] = len(pruned_path) != len(path) or pruned_length < path_info["length"]
+        path_info["tangent_points"] = tangent_points
         path_info["length"] = pruned_length
         path_info["cost"] = pruned_length
         path_info["tangent_path"] = pruned_path
@@ -66,19 +73,28 @@ class RRTStarTangent(RRTStar):
 
     def _prune_path_with_tangents(
         self, path: List[Tuple[float, ...]]
-    ) -> List[Tuple[float, ...]]:
+    ) -> Tuple[List[Tuple[float, ...]], List[Tuple[float, ...]]]:
         if len(path) <= 2:
-            return path
+            return path, []
 
         pruned = [path[0]]
+        tangent_points: List[Tuple[float, ...]] = []
         anchor_idx = 0
 
         while anchor_idx < len(path) - 1:
             anchor = pruned[-1]
+            blocked_idx = self._first_blocked_index(anchor, path, anchor_idx)
+            if blocked_idx is None:
+                for point in path[anchor_idx + 1 :]:
+                    if point != pruned[-1]:
+                        pruned.append(point)
+                break
+
             best_target_idx = anchor_idx + 1
             best_bridge = [path[anchor_idx + 1]]
+            max_target_idx = min(len(path) - 1, blocked_idx + self.tangent_lookahead)
 
-            for target_idx in range(len(path) - 1, anchor_idx, -1):
+            for target_idx in range(max_target_idx, blocked_idx - 1, -1):
                 target = path[target_idx]
                 bridge = self._build_tangent_bridge(anchor, target, path[anchor_idx : target_idx + 1])
                 if bridge is None:
@@ -87,13 +103,24 @@ class RRTStarTangent(RRTStar):
                 best_bridge = bridge
                 break
 
+            for point in best_bridge[:-1]:
+                if point not in tangent_points:
+                    tangent_points.append(point)
             for point in best_bridge:
                 if point != pruned[-1]:
                     pruned.append(point)
 
             anchor_idx = best_target_idx
 
-        return pruned
+        return pruned, tangent_points
+
+    def _first_blocked_index(
+        self, anchor: Tuple[float, ...], path: List[Tuple[float, ...]], anchor_idx: int
+    ) -> Optional[int]:
+        for idx in range(anchor_idx + 2, len(path)):
+            if not self._segment_is_free(anchor, path[idx]):
+                return idx
+        return None
 
     def _build_tangent_bridge(
         self,
@@ -146,6 +173,8 @@ class RRTStarTangent(RRTStar):
                     for ny in range(max(0, oy - self.tangent_clearance), min(self.map_.shape[1] - 1, oy + self.tangent_clearance) + 1):
                         point = (nx, ny)
                         if not self.map_.is_expandable(point):
+                            continue
+                        if not self._is_boundary_free_cell(point):
                             continue
                         candidates.add(point)
 
@@ -218,11 +247,37 @@ class RRTStarTangent(RRTStar):
         chain.reverse()
         return chain[1:]
 
+    def _remove_redundant_points(
+        self, path: List[Tuple[float, ...]]
+    ) -> List[Tuple[float, ...]]:
+        if len(path) <= 2:
+            return path
+
+        simplified = [path[0]]
+        anchor_idx = 0
+
+        while anchor_idx < len(path) - 1:
+            next_idx = anchor_idx + 1
+            for probe_idx in range(len(path) - 1, anchor_idx + 1, -1):
+                if self._segment_is_free(path[anchor_idx], path[probe_idx]):
+                    next_idx = probe_idx
+                    break
+            simplified.append(path[next_idx])
+            anchor_idx = next_idx
+
+        return simplified
+
     def _segment_is_free(self, p1: Tuple[float, ...], p2: Tuple[float, ...]) -> bool:
-        return not self.map_.in_collision(
-            self.map_.point_float_to_int(p1),
-            self.map_.point_float_to_int(p2),
-        )
+        p1_int = self.map_.point_float_to_int(p1)
+        p2_int = self.map_.point_float_to_int(p2)
+        key = tuple(sorted((p1_int, p2_int)))
+        cached = self._visibility_cache.get(key)
+        if cached is not None:
+            return cached
+
+        visible = not self.map_.in_collision(p1_int, p2_int)
+        self._visibility_cache[key] = visible
+        return visible
 
     def _path_length(self, path: List[Tuple[float, ...]]) -> float:
         if len(path) <= 1:
@@ -240,3 +295,16 @@ class RRTStarTangent(RRTStar):
         t = max(0.0, min(1.0, t))
         projection = seg_start + t * seg
         return float(np.linalg.norm(point - projection))
+
+    def _is_boundary_free_cell(self, point: Tuple[int, int]) -> bool:
+        x, y = point
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                if dx == 0 and dy == 0:
+                    continue
+                nx, ny = x + dx, y + dy
+                if not self.map_.within_bounds((nx, ny)):
+                    continue
+                if self.map_.type_map[nx, ny] == TYPES.OBSTACLE:
+                    return True
+        return False

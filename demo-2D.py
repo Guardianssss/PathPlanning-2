@@ -38,10 +38,11 @@ def seed_everything(seed: int) -> None:
 
 
 MAP_FILES = {
-    "map1": PROJECT_ROOT / "map-1.py",
-    "map2": PROJECT_ROOT / "map-2.py",
-    "map3": PROJECT_ROOT / "map-3.py",
-    "map4": PROJECT_ROOT / "map-4.py",
+    "map2D1": PROJECT_ROOT / "map2D-1.py",
+    "map2D2": PROJECT_ROOT / "map2D-2.py",
+    "map2D3": PROJECT_ROOT / "map2D-3.py",
+    "map2D4": PROJECT_ROOT / "map2D-4.py",
+    "map2D5": PROJECT_ROOT / "map2D-5.py",
 }
 
 PLANNER_REGISTRY = {
@@ -84,7 +85,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--map",
         dest="map_name",
-        default="map1",
+        default="map2D1",
         choices=sorted(MAP_FILES.keys()),
         help="Map preset name.",
     )

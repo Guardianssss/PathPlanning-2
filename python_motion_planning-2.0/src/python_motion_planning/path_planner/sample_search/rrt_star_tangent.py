@@ -4,7 +4,7 @@
 @update: 2026.5.14
 """
 import heapq
-from typing import Dict, List, Optional, Tuple, Any, Set
+from typing import Dict, List, Optional, Tuple, Set
 
 import numpy as np
 
@@ -48,12 +48,15 @@ class RRTStarTangent(RRTStar):
         self.max_tangent_candidates = max_tangent_candidates
         self.tangent_lookahead = tangent_lookahead
         self._visibility_cache: Dict[Tuple[Tuple[int, ...], Tuple[int, ...]], bool] = {}
+        self._obstacle_points: np.ndarray | None = None
+        self._obstacle_boundary_neighbors: List[List[Tuple[int, int]]] = []
 
     def __str__(self) -> str:
         return "RRT* Tangent"
 
     def plan(self) -> PlanResult:
         self._visibility_cache = {}
+        self._prepare_tangent_support_data()
         path, base_path_info = super().plan()
         path_info: RRTStarTangentPathInfoType = base_path_info.copy()
 
@@ -171,23 +174,28 @@ class RRTStarTangent(RRTStar):
         segment_start = np.asarray(anchor_int, dtype=float)
         segment_end = np.asarray(target_int, dtype=float)
 
-        candidates: Set[Tuple[int, int]] = set()
-        for ox in range(x0, x1 + 1):
-            for oy in range(y0, y1 + 1):
-                if self.map_.type_map[ox, oy] != TYPES.OBSTACLE:
-                    continue
-                obstacle_center = np.array([ox, oy], dtype=float)
-                if self._distance_point_to_segment(obstacle_center, segment_start, segment_end) > self.tangent_search_margin:
-                    continue
+        if self._obstacle_points is None or len(self._obstacle_points) == 0:
+            return []
 
-                for nx in range(max(0, ox - self.tangent_clearance), min(self.map_.shape[0] - 1, ox + self.tangent_clearance) + 1):
-                    for ny in range(max(0, oy - self.tangent_clearance), min(self.map_.shape[1] - 1, oy + self.tangent_clearance) + 1):
-                        point = (nx, ny)
-                        if not self.map_.is_expandable(point):
-                            continue
-                        if not self._is_boundary_free_cell(point):
-                            continue
-                        candidates.add(point)
+        bbox_mask = (
+            (self._obstacle_points[:, 0] >= x0)
+            & (self._obstacle_points[:, 0] <= x1)
+            & (self._obstacle_points[:, 1] >= y0)
+            & (self._obstacle_points[:, 1] <= y1)
+        )
+        candidate_indices = np.flatnonzero(bbox_mask)
+        if len(candidate_indices) == 0:
+            return []
+
+        obstacle_points = self._obstacle_points[candidate_indices]
+        distances = self._distance_points_to_segment(obstacle_points, segment_start, segment_end)
+        candidate_indices = candidate_indices[distances <= self.tangent_search_margin]
+        if len(candidate_indices) == 0:
+            return []
+
+        candidates: Set[Tuple[int, int]] = set()
+        for obstacle_idx in candidate_indices:
+            candidates.update(self._obstacle_boundary_neighbors[int(obstacle_idx)])
 
         ranked = sorted(
             candidates,
@@ -218,34 +226,56 @@ class RRTStarTangent(RRTStar):
 
         nodes.append(target)
         target_idx = len(nodes) - 1
-
-        graph: List[List[Tuple[int, float]]] = [[] for _ in nodes]
-        for i in range(len(nodes)):
-            for j in range(i + 1, len(nodes)):
-                if not self._segment_is_free(nodes[i], nodes[j]):
-                    continue
-                cost = self.get_cost(nodes[i], nodes[j])
-                graph[i].append((j, cost))
-                graph[j].append((i, cost))
+        node_ints = [self.map_.point_float_to_int(node) for node in nodes]
 
         dist = [float("inf")] * len(nodes)
         prev = [-1] * len(nodes)
         dist[0] = 0.0
-        heap: List[Tuple[float, int]] = [(0.0, 0)]
+        heap: List[Tuple[float, float, int]] = [(self.get_cost(anchor, target), 0.0, 0)]
+        neighbor_cache: Dict[int, List[Tuple[int, float]]] = {}
+        visibility_cache: Dict[Tuple[int, int], bool] = {}
+
+        def is_visible(i: int, j: int) -> bool:
+            key = (i, j) if i < j else (j, i)
+            cached = visibility_cache.get(key)
+            if cached is not None:
+                return cached
+
+            point_key = tuple(sorted((node_ints[i], node_ints[j])))
+            global_cached = self._visibility_cache.get(point_key)
+            if global_cached is None:
+                global_cached = not self.map_.in_collision(node_ints[i], node_ints[j])
+                self._visibility_cache[point_key] = global_cached
+
+            visibility_cache[key] = global_cached
+            return global_cached
 
         while heap:
-            cur_dist, node_idx = heapq.heappop(heap)
+            _, cur_dist, node_idx = heapq.heappop(heap)
             if cur_dist > dist[node_idx]:
                 continue
             if node_idx == target_idx:
                 break
-            for next_idx, edge_cost in graph[node_idx]:
+
+            neighbors = neighbor_cache.get(node_idx)
+            if neighbors is None:
+                neighbors = []
+                for next_idx in range(len(nodes)):
+                    if next_idx == node_idx:
+                        continue
+                    if not is_visible(node_idx, next_idx):
+                        continue
+                    neighbors.append((next_idx, self.get_cost(nodes[node_idx], nodes[next_idx])))
+                neighbor_cache[node_idx] = neighbors
+
+            for next_idx, edge_cost in neighbors:
                 new_dist = cur_dist + edge_cost
                 if new_dist >= dist[next_idx]:
                     continue
                 dist[next_idx] = new_dist
                 prev[next_idx] = node_idx
-                heapq.heappush(heap, (new_dist, next_idx))
+                estimate = new_dist + self.get_cost(nodes[next_idx], target)
+                heapq.heappush(heap, (estimate, new_dist, next_idx))
 
         if not np.isfinite(dist[target_idx]):
             return None
@@ -307,6 +337,18 @@ class RRTStarTangent(RRTStar):
         projection = seg_start + t * seg
         return float(np.linalg.norm(point - projection))
 
+    def _distance_points_to_segment(
+        self, points: np.ndarray, seg_start: np.ndarray, seg_end: np.ndarray
+    ) -> np.ndarray:
+        seg = seg_end - seg_start
+        seg_len_sq = float(np.dot(seg, seg))
+        if seg_len_sq <= 1e-9:
+            return np.linalg.norm(points - seg_start, axis=1)
+        rel = points - seg_start
+        t = np.clip(np.dot(rel, seg) / seg_len_sq, 0.0, 1.0)
+        projection = seg_start + np.outer(t, seg)
+        return np.linalg.norm(points - projection, axis=1)
+
     def _is_boundary_free_cell(self, point: Tuple[int, int]) -> bool:
         x, y = point
         for dx in (-1, 0, 1):
@@ -319,3 +361,33 @@ class RRTStarTangent(RRTStar):
                 if self.map_.type_map[nx, ny] == TYPES.OBSTACLE:
                     return True
         return False
+
+    def _prepare_tangent_support_data(self) -> None:
+        obstacle_points_list: List[Tuple[int, int]] = []
+        for ox in range(self.map_.shape[0]):
+            for oy in range(self.map_.shape[1]):
+                if self.map_.type_map[ox, oy] == TYPES.OBSTACLE:
+                    obstacle_points_list.append((ox, oy))
+
+        obstacle_points = np.asarray(obstacle_points_list, dtype=int)
+        if obstacle_points.size == 0:
+            obstacle_points = np.empty((0, 2), dtype=int)
+
+        self._obstacle_points = obstacle_points
+        self._obstacle_boundary_neighbors = []
+
+        for ox, oy in obstacle_points:
+            candidates: List[Tuple[int, int]] = []
+            seen: Set[Tuple[int, int]] = set()
+            for nx in range(max(0, ox - self.tangent_clearance), min(self.map_.shape[0] - 1, ox + self.tangent_clearance) + 1):
+                for ny in range(max(0, oy - self.tangent_clearance), min(self.map_.shape[1] - 1, oy + self.tangent_clearance) + 1):
+                    point = (int(nx), int(ny))
+                    if point in seen:
+                        continue
+                    if not self.map_.is_expandable(point):
+                        continue
+                    if not self._is_boundary_free_cell(point):
+                        continue
+                    seen.add(point)
+                    candidates.append(point)
+            self._obstacle_boundary_neighbors.append(candidates)

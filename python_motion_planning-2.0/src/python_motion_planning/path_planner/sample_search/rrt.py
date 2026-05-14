@@ -5,13 +5,20 @@
 """
 import math
 import random
-from typing import Union, Dict, List, Tuple, Any
+from typing import Union, Dict, List, Tuple, Any, TypeAlias
 
 import numpy as np
 import faiss
 
 from python_motion_planning.common import BaseMap, Node, TYPES, Grid
 from python_motion_planning.path_planner import BasePathPlanner
+from python_motion_planning.path_planner.base_path_planner import PlanResult, PathInfoType, PointType
+
+TreeType: TypeAlias = Dict[PointType, Node]
+
+
+class RRTPathInfoType(PathInfoType, total=False):
+    expand: TreeType
 
 class RRT(BasePathPlanner):
     """
@@ -57,7 +64,7 @@ class RRT(BasePathPlanner):
     def __str__(self) -> str:
         return "RRT"
 
-    def plan(self) -> Union[List[Tuple[float, ...]], Dict[str, Any]]:
+    def plan(self) -> PlanResult:
         """
         RRT path planning algorithm implementation.
 
@@ -66,7 +73,7 @@ class RRT(BasePathPlanner):
             path_info: A dictionary containing path information
         """
         # Initialize tree with start node
-        tree = {}
+        tree: TreeType = {}
         start_node = Node(self.start, None, 0, 0)
         tree[self.start] = start_node
 
@@ -158,7 +165,7 @@ class RRT(BasePathPlanner):
 
         return Node(point, None, 0, 0)
 
-    def _get_nearest_node(self, tree: Dict[Tuple[int, ...], Node], 
+    def _get_nearest_node(self, tree: TreeType,
                          node_rand: Node, index=None, nodes=None) -> Node:
         """
         Find the nearest node in the tree to a random sample.
@@ -180,7 +187,7 @@ class RRT(BasePathPlanner):
 
         # brute force search
         min_dist = float('inf')
-        nearest_node = None
+        nearest_node: Node | None = None
         
         for node in tree.values():
             dist = self.get_cost(node.current, node_rand.current)
@@ -229,7 +236,7 @@ class RRT(BasePathPlanner):
             
         return Node(new_point, None, 0, 0)
 
-    def _faiss_add_node(self, node: Node, index, nodes):
+    def _faiss_add_node(self, node: Node, index, nodes: List[Node]) -> None:
         """
         Add a node to the FAISS index.
 

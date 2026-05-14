@@ -9,7 +9,17 @@ from typing import Dict, List, Optional, Tuple, Any, Set
 import numpy as np
 
 from python_motion_planning.common import Grid, TYPES
-from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
+from python_motion_planning.path_planner.base_path_planner import PlanResult
+from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar, RRTStarPathInfoType
+
+
+class RRTStarTangentPathInfoType(RRTStarPathInfoType, total=False):
+    tangent_pruned: bool
+    raw_path: List[Tuple[float, ...]]
+    raw_length: float
+    raw_cost: float
+    tangent_points: List[Tuple[float, ...]]
+    tangent_path: List[Tuple[float, ...]]
 
 
 class RRTStarTangent(RRTStar):
@@ -42,9 +52,10 @@ class RRTStarTangent(RRTStar):
     def __str__(self) -> str:
         return "RRT* Tangent"
 
-    def plan(self) -> Tuple[List[Tuple[float, ...]], Dict[str, Any]]:
+    def plan(self) -> PlanResult:
         self._visibility_cache = {}
-        path, path_info = super().plan()
+        path, base_path_info = super().plan()
+        path_info: RRTStarTangentPathInfoType = base_path_info.copy()
 
         if not path_info["success"]:
             return path, path_info

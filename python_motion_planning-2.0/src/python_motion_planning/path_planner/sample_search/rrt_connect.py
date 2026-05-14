@@ -3,12 +3,19 @@
 @author: Wu Maojia
 @update: 2026.4.12
 """
-from typing import Union, Dict, List, Tuple, Any
+from typing import Union, Dict, List, Tuple, Any, TypeAlias
 
 import faiss
 
 from python_motion_planning.common import Node, Grid, TYPES
-from python_motion_planning.path_planner.sample_search.rrt import RRT
+from python_motion_planning.path_planner.base_path_planner import PlanResult, PointType
+from python_motion_planning.path_planner.sample_search.rrt import RRT, TreeType, RRTPathInfoType
+
+ConnectExpandType: TypeAlias = List[TreeType]
+
+
+class RRTConnectPathInfoType(RRTPathInfoType, total=False):
+    expand: ConnectExpandType
 
 class RRTConnect(RRT):
     """
@@ -39,19 +46,19 @@ class RRTConnect(RRT):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         # Two trees for bidirectional search: one from start, one from goal
-        self.tree_a = None  # Tree originating from start point
-        self.tree_b = None  # Tree originating from goal point
+        self.tree_a: TreeType | None = None  # Tree originating from start point
+        self.tree_b: TreeType | None = None  # Tree originating from goal point
 
         if self.use_faiss:
             self.index_a = None
             self.index_b = None
-            self.nodes_a = []
-            self.nodes_b = []
+            self.nodes_a: List[Node] = []
+            self.nodes_b: List[Node] = []
 
     def __str__(self) -> str:
         return "RRT-Connect"
 
-    def plan(self) -> Union[List[Tuple[float, ...]], Dict[str, Any]]:
+    def plan(self) -> PlanResult:
         """
         RRT-Connect path planning algorithm implementation.
 
@@ -114,7 +121,7 @@ class RRTConnect(RRT):
         self.failed_info[1]["expand"] = [self.tree_a, self.tree_b]
         return self.failed_info
 
-    def _extend(self, tree: Dict[Tuple[int, ...], Node], node_rand: Node, index=None, nodes=None) -> Union[Node, None]:
+    def _extend(self, tree: TreeType, node_rand: Node, index=None, nodes: List[Node] = None) -> Union[Node, None]:
         """
         Extend the tree towards a random node, adding at most one new node.
         
@@ -150,7 +157,7 @@ class RRTConnect(RRT):
             
         return None
 
-    def _connect(self, tree: Dict[Tuple[int, ...], Node], target: Tuple, index=None, nodes=None) -> bool:
+    def _connect(self, tree: TreeType, target: PointType, index=None, nodes: List[Node] = None) -> bool:
         """
         Connect the tree to a target point by repeatedly extending towards it.
         
@@ -207,7 +214,7 @@ class RRTConnect(RRT):
             if self.use_faiss:
                 self._faiss_add_node(node_new, index, nodes)
 
-    def _extract_subpath(self, tree: dict, end_point: tuple, root: tuple) -> Tuple[List[Tuple[float, ...]], float, float]:
+    def _extract_subpath(self, tree: TreeType, end_point: PointType, root: PointType) -> Tuple[List[Tuple[float, ...]], float, float]:
         """
         Extract a subpath from the root of the tree to the end_point.
 
@@ -234,4 +241,3 @@ class RRTConnect(RRT):
             path.append(node.current)
             
         return path, length, cost
-

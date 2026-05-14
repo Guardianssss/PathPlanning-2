@@ -5,14 +5,21 @@
 """
 import math
 import random
-from typing import Union, Dict, List, Tuple, Any
+from typing import Dict, List, Tuple, Any, TypedDict
 
 import numpy as np
 import faiss
 
 from python_motion_planning.common import Node, Grid, TYPES
-from python_motion_planning.path_planner.sample_search import RRT
+from python_motion_planning.path_planner.base_path_planner import PlanResult, PathInfoType
+from python_motion_planning.path_planner.sample_search.rrt import RRT, TreeType, RRTPathInfoType
 from python_motion_planning.common.utils.child_tree import ChildTree
+
+
+class RRTStarPathInfoType(RRTPathInfoType, total=False):
+    first_success_step: int | None
+    best_step: int | None
+    total_step: int | None
 
 
 class RRTStar(RRT):
@@ -67,16 +74,19 @@ class RRTStar(RRT):
         self.failed_info[1]["best_step"] = None
         self.failed_info[1]["total_step"] = None
 
-        self.best_results = self.failed_info
+        self.best_results: Tuple[List[Tuple[float, ...]], RRTStarPathInfoType] = (
+            self.failed_info[0],
+            self.failed_info[1],
+        )
         self.propagate_cost_to_children = propagate_cost_to_children
 
-        self._tree = None
-        self._child = None
+        self._tree: TreeType | None = None
+        self._child: ChildTree | None = None
 
     def __str__(self) -> str:
         return "RRT*"
 
-    def plan(self) -> Union[List[Tuple[float, ...]], Dict[str, Any]]:
+    def plan(self) -> PlanResult:
         """
         RRT* path planning algorithm implementation.
 

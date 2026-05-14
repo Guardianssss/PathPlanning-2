@@ -3,10 +3,23 @@
 @author: Wu Maojia
 @update: 2025.12.19
 """
-from typing import Union, List, Tuple, Dict, Any, Iterable
+from typing import List, Tuple, Dict, Any, Iterable, TypeAlias, TypedDict
 from abc import ABC, abstractmethod
  
 from python_motion_planning.common import BaseMap
+
+PointType: TypeAlias = Tuple[float, ...]
+PathType: TypeAlias = List[Tuple[float, ...]]
+
+class PathInfoType(TypedDict, total=False):
+    success: bool
+    start: tuple
+    goal: tuple
+    length: float
+    cost: float
+    expand: Any
+
+PlanResult: TypeAlias = Tuple[PathType, PathInfoType]
 
 class BasePathPlanner(ABC):
     """
@@ -17,13 +30,13 @@ class BasePathPlanner(ABC):
         start: The start point of the planner in the map coordinate system.
         goal: The goal point of the planner in the map coordinate system.
     """
-    def __init__(self, map_: BaseMap, start: tuple, goal: tuple) -> None:
+    def __init__(self, map_: BaseMap, start: PointType, goal: PointType) -> None:
         super().__init__()
         self.map_ = map_
         self.map_.update_esdf()
-        self.start = start
-        self.goal = goal
-        self.failed_info = [], {"success": False, "start": None, "goal": None, "length": 0, "cost": 0, "expand": {}}
+        self.start: PointType = start
+        self.goal: PointType = goal
+        self.failed_info: PlanResult = ([], {"success": False, "start": None, "goal": None, "length": 0, "cost": 0, "expand": {}})
 
     def __str__(self) -> str:
         return "Base Path Planner"
@@ -49,7 +62,7 @@ class BasePathPlanner(ABC):
         return self.map_.bounds
 
     @abstractmethod
-    def plan(self) -> Union[List[Tuple[float, ...]], Dict[str, Any]]:
+    def plan(self) -> PlanResult:
         """
         Interface for planning.
 
@@ -59,7 +72,7 @@ class BasePathPlanner(ABC):
         """
         return self.failed_info
 
-    def get_cost(self, p1: tuple, p2: tuple) -> float:
+    def get_cost(self, p1: PointType, p2: PointType) -> float:
         """
         Get the cost between two points. (default: distance defined in the map)
 
@@ -72,7 +85,7 @@ class BasePathPlanner(ABC):
         """
         return self.map_.get_distance(p1, p2)
     
-    def get_heuristic(self, point: tuple) -> float:
+    def get_heuristic(self, point: PointType) -> float:
         """
         Get the heuristic value of the point. (default: cost between current point and goal point)
 
@@ -86,7 +99,7 @@ class BasePathPlanner(ABC):
         return self.get_cost(point, self.goal)
 
     
-    def extract_path(self, closed_list: dict, start: tuple = None, goal: tuple = None) -> Tuple[List[Tuple[float, ...]], float, float]:
+    def extract_path(self, closed_list: dict, start: PointType = None, goal: PointType = None) -> Tuple[PathType, float, float]:
         """
         Extract the path based on the CLOSED list.
 

@@ -2,58 +2,56 @@
 
 ## 项目概览
 
-这是一个基于 `python_motion_planning-2.0` 的本地实验仓库，主题是二维/三维栅格地图上的路径规划。
+这是一个围绕 `python_motion_planning-2.0` 搭建的本地实验仓库，主题是二维/三维栅格地图上的路径规划。仓库顶层并不是上游项目的原样镜像，而是“上游库源码副本 + 本地实验入口脚本 + 本地地图脚本”的组合。
 
-仓库顶层不是一个纯净的上游镜像，而是“上游库源码副本 + 本地实验脚本”的组合：
+当前代码状态下，可以确认这个仓库已经做了几类本地扩展：
 
-- 顶层 `demo-2D.py`、`demo-3D.py` 用于切换不同规划算法并运行演示。
-- 顶层 `map2D-1.py` 到 `map2D-5.py`、`map3D-1.py` 用于定义实验地图。
-- `python_motion_planning-2.0/` 保存上游库源码、教程和资源文件。
-
-从当前代码状态看，这个仓库已经围绕上游库做了一些本地扩展，尤其集中在 3D demo 和 tangent 后处理相关采样规划器上。
+- 增加了顶层 `demo-2D.py`、`demo-3D.py` 作为实验入口。
+- 增加了顶层 `map2D-1.py` ~ `map2D-5.py`、`map3D-1.py` 作为本地测试地图。
+- 在采样规划器里加入了 tangent 系列后处理版本。
+- 在 3D 采样规划器里新增了一个偏 UAV 低爬升航线的 `UAVRRTStar3D`。
 
 ## 目录结构
 
 ### 仓库根目录
 
-- `demo-2D.py`：2D 路径规划演示入口。通过命令行参数选择 planner 和 map。
-- `demo-3D.py`：3D 路径规划演示入口。结构与 2D demo 类似，但适配 3D 地图与 3D 可视化。
+- `demo-2D.py`：2D 路径规划演示入口。
+- `demo-3D.py`：3D 路径规划演示入口。
 - `map2D-1.py` ~ `map2D-5.py`：2D 地图定义脚本。
-- `map3D-1.py`：3D 地图定义脚本，当前是“城市高楼 + 航路走廊”风格场景。
-- `README.md`：当前仓库自定义说明，主要记录 demo 命令示例，不等同于上游项目完整文档。
-- `__pycache__/`：Python 缓存目录，可忽略。
+- `map3D-1.py`：3D 城市场景地图定义脚本。
+- `README.md`：当前仓库自己的命令示例说明，内容以 demo 用法为主。
+- `AGENTS.md`：面向后续代理/协作者的项目速览。
+- `python_motion_planning-2.0/`：上游 `python_motion_planning` 项目的本地副本。
+- `__pycache__/`：缓存产物，通常可忽略。
 
 ### `python_motion_planning-2.0/`
 
-这是上游 `python_motion_planning` 项目的本地副本，主要包含：
+主要关注这些路径：
 
-- `src/python_motion_planning/`：核心源码。
-  - `common/`：环境、地图、类型、可视化、通用工具。
-  - `path_planner/`：路径规划算法实现。
-  - `controller/`：路径跟踪控制相关实现。
-  - `traj_optimizer/`：轨迹/曲线生成相关实现。
+- `src/python_motion_planning/common/`：环境、地图、节点、可视化、工具函数。
+- `src/python_motion_planning/path_planner/`：路径规划器实现与导出入口。
+- `src/python_motion_planning/controller/`：路径跟踪控制器。
+- `src/python_motion_planning/traj_optimizer/`：曲线/轨迹生成器。
 - `tutorials/`：上游教程文档。
-- `assets/`：README 与教程使用的示意图、效果图。
-- `pyproject.toml`、`requirements.txt`：依赖与打包配置。
+- `assets/`：README 与教程中的效果图和示意图。
+- `pyproject.toml`、`requirements.txt`：依赖声明。
 
-## 运行方式
+## 当前已确认的运行方式
 
-### 本地源码加载方式
-
-顶层 demo 和地图脚本都没有要求先把本地库安装到环境里，而是通过如下方式直接注入源码路径：
+顶层 demo 和地图脚本都不是依赖已安装包来运行，而是直接把本地源码路径插入 `sys.path`：
 
 - 计算仓库根目录下的 `python_motion_planning-2.0/src`
-- 将该路径插入 `sys.path`
+- 把这个目录插入 `sys.path`
 
 这意味着：
 
-- 在当前仓库里直接运行脚本即可使用本地源码版本。
-- 修改 `python_motion_planning-2.0/src` 下的代码后，demo 会直接加载最新改动。
-- 不依赖先执行一次本地 `pip install -e .` 才能调试。
+- 直接运行顶层脚本即可加载本地源码版本。
+- 修改 `python_motion_planning-2.0/src` 下的实现后，demo 会直接看到最新改动。
+- 一般不需要先执行 `pip install -e .` 才能调试。
 
-### Demo 入口
+## Demo 入口现状
 
-#### `demo-2D.py`
+### `demo-2D.py`
 
 用途：
 
@@ -61,22 +59,38 @@
 - 从注册表选择 2D map
 - 执行规划
 - 输出规划摘要
-- 可选显示 2D 可视化结果
+- 可选显示 2D 可视化
 
-当前 2D demo 通过注册表选择内容：
+当前 `MAP_FILES`：
 
-- 地图注册：`map2D1` ~ `map2D5`
-- 规划器注册：`astar`、`dijkstra`、`gbfs`、`jps`、`theta_star`、`lazy_theta_star`、`rrt`、`rrt_connect`、`rrt_connect_tangent`、`rrt_star`、`rrt_star_tangent`、`voronoi`
+- `map2D1` ~ `map2D5`
 
-常见命令示例：
+当前 `PLANNER_REGISTRY`：
 
-```bash
-python demo-2D.py --planner astar --map map2D1
-python demo-2D.py --planner rrt_connect_tangent --map map2D3
-python demo-2D.py --planner voronoi --map map2D5 --start 5 5 --goal 95 95
-```
+- `astar`
+- `dijkstra`
+- `gbfs`
+- `jps`
+- `theta_star`
+- `lazy_theta_star`
+- `rrt`
+- `rrt_connect`
+- `rrt_connect_tangent`
+- `rrt_star`
+- `rrt_star_tangent`
+- `voronoi`
 
-#### `demo-3D.py`
+实现细节上还确认到：
+
+- `voronoi` 默认通过 `base_planner=AStar` 构造。
+- 支持 `--inflate-radius`、`--no-tree`、`--no-show`。
+- 规划完成后会额外统计“冗余中间点”，定义是前后两点可直接无碰撞连通的路径点。
+- 输出摘要里除了常规长度/时间外，还会打印：
+  - `Tangent points`
+  - `Redundant points`
+  - `Voronoi anchors`（若是 Voronoi 规划器）
+
+### `demo-3D.py`
 
 用途：
 
@@ -84,69 +98,189 @@ python demo-2D.py --planner voronoi --map map2D5 --start 5 5 --goal 95 95
 - 加载 3D 地图脚本
 - 执行规划
 - 输出规划摘要
-- 可选显示 3D 可视化结果
+- 可选显示 3D 可视化
 
-当前 3D demo 通过注册表选择内容：
+当前 `MAP_FILES`：
 
-- 地图注册：`map3D1`
-- 规划器注册：`astar`、`dijkstra`、`gbfs`、`theta_star`、`lazy_theta_star`、`rrt`、`rrt_connect`、`rrt_connect_tangent3d`、`rrt_star`、`rrt_star_tangent3d`
+- `map3D1`
 
-常见命令示例：
+当前 `PLANNER_REGISTRY`：
 
-```bash
-python demo-3D.py --planner astar --map map3D1
-python demo-3D.py --planner rrt_connect_tangent3d --map map3D1 --max-dist 4.0 --max-sample-step 5000
-python demo-3D.py --planner rrt_star_tangent3d --map map3D1 --start 8 8 6 --goal 92 92 20
-```
+- `astar`
+- `dijkstra`
+- `gbfs`
+- `theta_star`
+- `lazy_theta_star`
+- `rrt`
+- `rrt_connect`
+- `rrt_connect_tangent3d`
+- `rrt_star`
+- `rrt_star_tangent3d`
+- `rrt_star_uav3d`
 
-## 地图说明
+和旧状态相比，最新且重要的一点是：`demo-3D.py` 已经正式接入 `UAVRRTStar3D`，命令名为 `rrt_star_uav3d`。
 
-所有地图脚本目前都遵循同一模式：
+已确认的 3D demo 参数包括：
 
-- 在文件顶部把 `python_motion_planning-2.0/src` 注入 `sys.path`
+- 通用参数：`--seed`、`--start`、`--goal`、`--inflate-radius`、`--no-tree`、`--no-show`
+- 采样规划参数：`--max-dist`、`--max-sample-step`、`--goal-sample-rate`
+- 采样空间模式：`--continuous`（默认仍是离散模式，传入该参数后切换为连续空间）
+- UAV 专用参数：
+  - `--climb-weight`
+  - `--altitude-weight`
+  - `--z-variation-weight`
+  - `--reference-altitude`
+  - `--altitude-band`
+  - `--post-optimize`
+  - `--no-post-optimize`
+
+3D demo 的摘要输出除了常规长度/时间外，还可能包含：
+
+- `Raw path points`
+- `First success step`
+- `Best step`
+- `Total step`
+- `Path cost`
+- `Total climb`
+- `Max altitude`
+- `Final z profile`
+- `Raw z profile`
+- `Post optimized`
+- `Tangent pruned`
+- `Tangent points`
+
+可视化上，3D demo 会：
+
+- 用灰色绘制 `raw_path`
+- 用绿色绘制最终路径
+- 用红点绘制 `tangent_points`
+- 在未关闭时绘制采样扩展树
+
+## 地图脚本现状
+
+### 通用模式
+
+顶层地图脚本目前基本遵循同一套路：
+
+- 在文件顶部注入 `python_motion_planning-2.0/src`
 - 从 `python_motion_planning.common` 导入 `Grid`、`TYPES`、可视化器
-- 提供 `build_map()` 作为统一地图构造入口
-- 在 `main()` 中单独显示地图，便于直接预览
+- 暴露统一的 `build_map()` 入口
+- 在 `main()` 中提供单独预览地图的能力
 
 ### 2D 地图
 
-- `map2D-1.py`：规则条带障碍，适合观察图搜索和采样搜索在狭长通道中的行为。
-- `map2D-2.py` ~ `map2D-5.py`：不同障碍分布密度与布局的离散 2D 栅格场景，适合横向比较算法。
+从命名和 demo 注册方式可以确认：当前 2D 实验地图共有 5 张，统一通过 `build_map()` 被 `demo-2D.py` 动态加载。
 
-### 3D 地图
+### 3D 地图：`map3D-1.py`
 
-- `map3D-1.py`：100 x 100 x 100 的三维栅格地图。
-- 通过规则街区、随机高楼、少量超高地标塔构造城市天际线。
-- 中间保留两条较宽的空中走廊，并在起点/终点附近预留较清晰的起降区域。
-- 最后会调用 `inflate_obstacles(radius=1)`，因此障碍体会被膨胀一圈。
+当前 3D 地图的可确认事实：
 
-## 本地定制点
+- 地图大小为 `100 x 100 x 100`
+- 分辨率为 `1.0`
+- 用规则街区 + 随机楼体宽高 + 局部楼顶塔芯构造城市天际线
+- 额外加入 4 个超高地标塔
+- 保留两条宽走廊：
+  - `x in [46, 54)` 的纵向空域走廊
+  - `y in [46, 54)` 的横向空域走廊
+- 在起点和终点常用角落附近预留低空净空区：
+  - `x,y in [0,18)`、`z in [0,24)`
+  - `x,y in [82,100)`、`z in [0,24)`
+- `build_map(seed=0)` 接受随机种子，并在函数内同时设置 `random.seed` 和 `numpy` 随机种子
+- 最后固定执行 `inflate_obstacles(radius=1)`
 
-相对上游库，当前仓库已经可以确认的本地定制包括：
+## 规划器接入现状
 
-- 新增或接入了顶层 `demo-3D.py`，用于 3D 规划实验。
-- 新增顶层 `map3D-1.py`，提供城市风格 3D 测试地图。
-- 在 `demo-2D.py` 中接入了 `RRTConnectTANGENT`，命令名为 `rrt_connect_tangent`。
-- 在 `python_motion_planning-2.0/src/python_motion_planning/path_planner/sample_search/__init__.py` 中额外导出了：
-  - `RRTConnectTANGENT`
-  - `RRTConnectTANGENT3D`
-  - `RRTStarTangent3D`
-- 当前工作区中可见新增的 tangent 相关实现文件：
+### 顶层导出链
+
+当前导出链已经打通到：
+
+- `python_motion_planning.path_planner.__init__.py`
+  - `from .sample_search import *`
+- `python_motion_planning.path_planner.sample_search.__init__.py`
+  - `rrt.py`
+  - `rrt_star.py`
+  - `rrt_star_uav3d.py`
+  - `rrt_star_tangent.py`
+  - `rrt_star_tangent3D.py`
+  - `rrt_connect.py`
   - `rrt_connect_tangent.py`
   - `rrt_connect_tangent3D.py`
-  - `rrt_star_tangent3D.py`
 
-从代码实现上看，这些 tangent 相关扩展的核心思路是：
+因此，`demo-3D.py` 中 `from python_motion_planning.path_planner import UAVRRTStar3D` 这一用法已经是当前仓库的正式接入方式之一。
 
-- 先用原始采样搜索得到可行路径
-- 再做基于可见性与切线候选点的后处理裁剪
-- 输出 `raw_path`、`tangent_points`、`tangent_pruned` 等额外路径信息
+### tangent 系列
 
-这部分属于本地实验增强，不应默认视为上游库原生稳定接口。
+当前仓库可见的 tangent 相关实现包括：
+
+- `rrt_connect_tangent.py`
+- `rrt_connect_tangent3D.py`
+- `rrt_star_tangent.py`
+- `rrt_star_tangent3D.py`
+
+从 demo 和已有接口约定看，这一类规划器的共同特征是：
+
+- 会保留原始采样路径 `raw_path`
+- 会输出切线候选点 `tangent_points`
+- 会在后处理中尝试做路径裁剪
+- 某些 3D 版本会额外标记 `tangent_pruned`
+
+这些字段已经被顶层 demo 当作可视化/摘要的一部分消费，因此它们虽然更像本地实验接口，但实际上已经影响到了当前仓库对外的 demo 行为。
+
+### `UAVRRTStar3D`
+
+当前活动文件 `rrt_star_uav3d.py` 已确认实现了一个新的 3D RRT* 变体 `UAVRRTStar3D`，核心特点如下：
+
+- 继承自 `RRTStar`
+- 仅适用于 `Grid` 且维度必须为 3
+- 使用 `faiss` 做近邻索引时会沿用父类能力
+- 默认不会在第一次找到可行路径后立刻停止，而是继续优化一段预算
+- 边代价函数不仅考虑欧氏长度，还额外惩罚：
+  - 爬升量 `abs(dz)`
+  - 超出参考巡航高度的平均高度
+  - z 方向局部波动
+- 随机采样不再只是纯均匀采样，而是混合了：
+  - 目标点采样
+  - 低空带采样
+  - 起终点走廊采样
+  - 全局均匀采样
+- 可选执行低空偏好的后处理优化，包括：
+  - 去重
+  - shortcut
+  - flatten
+  - 再次 shortcut
+- 维护了一份线段可见性缓存 `_segment_visibility_cache`，减少重复碰撞检查
+
+`UAVRRTStar3DPathInfoType` 当前会返回的扩展信息包括：
+
+- `raw_path`
+- `optimized_path`
+- `z_profile_raw`
+- `z_profile_final`
+- `total_climb`
+- `raw_total_climb`
+- `max_altitude`
+- `raw_max_altitude`
+- `climb_cost`
+- `altitude_cost`
+- `variation_cost`
+- `post_optimized`
+
+这说明 `rrt_star_uav3d` 不是简单换名的 RRT*，而是一个已经有自己代价函数、采样策略和后处理逻辑的本地实验规划器。
+
+## README 当前反映出的对外用法
+
+根目录 `README.md` 当前已经明确列出：
+
+- 2D planner 命令示例
+- 3D planner 命令示例
+- `rrt_star_uav3d` 的示例命令
+- `--continuous`、`--no-tree`、`--no-show` 等常用参数示例
+
+因此，若后续再改 demo CLI，最好同步更新根目录 `README.md`，否则文档会先于代码或落后于代码。
 
 ## 依赖与环境
 
-根据 `python_motion_planning-2.0/pyproject.toml`，上游项目主要依赖包括：
+根据 `python_motion_planning-2.0/pyproject.toml` 与源码引用，当前仓库至少和这些依赖强相关：
 
 - `numpy`
 - `scipy`
@@ -157,27 +291,41 @@ python demo-3D.py --planner rrt_star_tangent3d --map map3D1 --start 8 8 6 --goal
 - `pyvista`
 - `pyvistaqt`
 
-结合当前仓库用法，可做如下理解：
+结合当前代码可进一步确认：
 
-- 2D demo 主要依赖 `numpy` 与 `matplotlib`。
-- 3D 可视化相关能力更可能依赖 `pyvista` / `pyvistaqt`。
-- 当前仓库脚本是直接加载本地源码，不要求先把本地包正式安装到环境中。
+- 2D demo 依赖 `numpy` 和 `matplotlib`
+- 3D 可视化依赖 `pyvista` / `pyvistaqt`
+- `UAVRRTStar3D` 直接 `import faiss`
+
+如果运行 `rrt_star_uav3d` 时环境里没有 `faiss-cpu`，需要优先怀疑这里。
+
+## 当前工作区状态
+
+本次阅读时，`git status --short` 可见未提交改动为：
+
+- `M demo-3D.py`
+- `M __pycache__/demo-3D.cpython-312.pyc`
+
+这说明：
+
+- `demo-3D.py` 当前是活跃修改点
+- 工作区确实是脏的，协作时不要默认文件处于上游原始状态
+- `__pycache__` 里也有变动，但通常不属于需要人工维护的核心源码
 
 ## 协作注意事项
 
-- 这是一个带未提交改动的工作区。处理问题时应默认“工作区可能脏”，不要轻易覆盖现有修改。
-- 根目录 `README.md` 是当前仓库的命令说明，重点是 demo 用法；更完整的算法/项目背景在 `python_motion_planning-2.0/README.md`。
-- `__pycache__/` 是缓存产物，通常不需要纳入协作重点。
-- 如果新增地图脚本，建议继续保持 `build_map()` 作为统一入口，并同步更新对应 demo 中的 `MAP_FILES` 注册表。
-- 如果新增规划器，除了实现类本身，还需要检查：
-  - `path_planner/.../__init__.py` 是否导出
-  - `demo-2D.py` 或 `demo-3D.py` 是否注册命令名
-  - README/说明文档是否补充示例命令
-- 当前文档只记录已从仓库现状中确认的事实；未逐项验证上游全部算法与教程是否都能在本地环境直接运行。
+- 顶层 demo 和地图脚本采用动态加载，本地改动会直接生效；排查问题时优先看工作区源码，而不是假设已安装包版本。
+- 如果新增地图脚本，建议继续保持 `build_map()` 作为统一入口，并同步更新 demo 中的 `MAP_FILES`。
+- 如果新增规划器，至少检查三处：
+  - 实现文件本身
+  - `path_planner/.../__init__.py` 的导出
+  - `demo-2D.py` 或 `demo-3D.py` 的注册表
+- 若 CLI 参数变化，记得同步更新根目录 `README.md`。
+- tangent 系列和 `UAVRRTStar3D` 都属于本地实验增强，调用方不应把这些额外字段默认当成上游稳定 API。
 
 ## 给后续代理/协作者的建议
 
-- 想快速理解仓库，优先读根目录的 `demo-2D.py`、`demo-3D.py`、`map3D-1.py`。
-- 想看算法接入方式，优先读 `python_motion_planning-2.0/src/python_motion_planning/path_planner/`。
-- 想确认本地改动范围，先看 `git status` 和新增的 tangent 相关文件。
-- 想验证地图或可视化是否正常，可先单独运行对应 `map*.py`，再运行 demo。
+- 想快速看入口，先读 `demo-2D.py`、`demo-3D.py`、`README.md`。
+- 想理解 3D 实验重点，优先读 `map3D-1.py` 和 `rrt_star_uav3d.py`。
+- 想确认规划器如何被顶层导入，读 `path_planner/__init__.py` 与 `path_planner/sample_search/__init__.py`。
+- 想确认当前本地改动范围，先看 `git status`，尤其关注 `demo-3D.py`。

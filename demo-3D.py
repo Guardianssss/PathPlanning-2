@@ -217,8 +217,29 @@ def plot_result(
     path_info: dict,
     show_tree: bool,
 ) -> None:
-    vis = Visualizer3D()
-    vis.plot_grid_map(map_)
+    vis = Visualizer3D(
+        cmap_dict={
+            TYPES.FREE: "#ffffff",
+            TYPES.OBSTACLE: "#808080",
+            TYPES.START: "#ff0000",
+            TYPES.GOAL: "#1155cc",
+            TYPES.INFLATION: "#d9d9d9",
+            TYPES.EXPAND: "#eeeeee",
+            TYPES.CUSTOM: "#bbbbbb",
+        }
+    )
+    vis.plot_grid_map(
+        map_,
+        alpha_3d={
+            TYPES.FREE: 0.0,
+            TYPES.OBSTACLE: 1.0,
+            TYPES.START: 0.8,
+            TYPES.GOAL: 0.8,
+            TYPES.INFLATION: 0.0,
+            TYPES.EXPAND: 0.01,
+            TYPES.CUSTOM: 1.0,
+        },
+    )
     vis.set_title(f"{planner_name} on {map_name}")
 
     raw_path = path_info.get("raw_path")

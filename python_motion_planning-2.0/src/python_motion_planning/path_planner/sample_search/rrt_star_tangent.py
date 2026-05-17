@@ -56,14 +56,19 @@ class RRTStarTangent(RRTStar):
 
     def plan(self) -> PlanResult:
         self._visibility_cache = {}
-        self._prepare_tangent_support_data()
+        use_tangent_pruning = isinstance(self.map_, Grid) and self.map_.dim == 2
+        if use_tangent_pruning:
+            self._prepare_tangent_support_data()
+        else:
+            self._obstacle_points = None
+            self._obstacle_boundary_neighbors = []
         path, base_path_info = super().plan()
         path_info: RRTStarTangentPathInfoType = base_path_info.copy()
 
         if not path_info["success"]:
             return path, path_info
 
-        if not isinstance(self.map_, Grid) or self.map_.dim != 2:
+        if not use_tangent_pruning:
             path_info["tangent_pruned"] = False
             path_info["raw_path"] = path
             path_info["raw_length"] = path_info["length"]

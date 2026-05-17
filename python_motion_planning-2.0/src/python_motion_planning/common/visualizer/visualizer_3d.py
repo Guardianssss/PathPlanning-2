@@ -96,6 +96,7 @@ class Visualizer3D(BaseVisualizer):
             cloud = pv.PolyData(points)
             glyph = cloud.glyph(
                 geom=pv.Cube(),
+                orient=False,
                 scale=False,
                 factor=self.grid_map.resolution
             )
@@ -195,6 +196,38 @@ class Visualizer3D(BaseVisualizer):
             line_width=linewidth
         )
 
+    def plot_points(
+        self,
+        points: List[Union[Tuple[int, ...], Tuple[float, ...]]],
+        color: str = "#000000",
+        point_size: float = 12,
+        render_points_as_spheres: bool = True,
+        map_frame: bool = True,
+    ) -> None:
+        """
+        Plot standalone points.
+
+        Args:
+            points: point list
+            color: point color
+            point_size: rendered point size
+            render_points_as_spheres: whether to render points as spheres
+            map_frame: whether points are in map frame or not
+        """
+        if len(points) == 0:
+            return
+
+        if map_frame:
+            points = [self.grid_map.map_to_world(point) for point in points]
+
+        cloud = pv.PolyData(np.asarray(points))
+        self.pv_plotter.add_mesh(
+            cloud,
+            color=color,
+            point_size=point_size,
+            render_points_as_spheres=render_points_as_spheres,
+        )
+
     def set_title(self, title: str) -> None:
         """
         Set title.
@@ -233,7 +266,7 @@ class Visualizer3D(BaseVisualizer):
         Show plot.
         """
         self.pv_plotter.reset_camera()
-        self.pv_plotter.show(interactive=True, auto_close=False)
+        self.pv_plotter.show(interactive=True, auto_close=True)
 
     def close(self):
         """

@@ -25,6 +25,7 @@ from python_motion_planning.path_planner import (
     RRTConnectTANGENT3D,
     RRTStar,
     RRTStarTangent3D,
+    UAVRRTStar3D,
     ThetaStar,
 )
 
@@ -45,10 +46,12 @@ PLANNER_REGISTRY = {
     "rrt_connect_tangent3d": RRTConnectTANGENT3D,
     "rrt_star": RRTStar,
     "rrt_star_tangent3d": RRTStarTangent3D,
+    "rrt_star_uav3d": UAVRRTStar3D,
 }
 
-SAMPLE_SEARCH_PLANNERS = {"rrt", "rrt_connect", "rrt_connect_tangent3d", "rrt_star", "rrt_star_tangent3d"}
+SAMPLE_SEARCH_PLANNERS = {"rrt", "rrt_connect", "rrt_connect_tangent3d", "rrt_star", "rrt_star_tangent3d", "rrt_star_uav3d"}
 TANGENT_PLANNERS = {"rrt_connect_tangent3d", "rrt_star_tangent3d"}
+UAV_PLANNERS = {"rrt_star_uav3d"}
 
 
 def seed_everything(seed: int) -> None:
@@ -78,6 +81,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-dist", type=float, default=4.0, help="Maximum extension distance per sampling step.")
     parser.add_argument("--max-sample-step", type=int, default=5000, help="Maximum number of sampling iterations.")
     parser.add_argument("--goal-sample-rate", type=float, default=0.05, help="Probability of sampling the goal directly.")
+    parser.add_argument("--climb-weight", type=float, default=1.25, help="Penalty on absolute z change for UAV-oriented planners.")
+    parser.add_argument("--altitude-weight", type=float, default=0.35, help="Penalty on flying above reference altitude for UAV-oriented planners.")
+    parser.add_argument("--z-variation-weight", type=float, default=0.85, help="Penalty on local z-axis ripple for UAV-oriented planners.")
+    parser.add_argument("--reference-altitude", type=float, default=None, help="Preferred cruise altitude for UAV-oriented planners.")
+    parser.add_argument("--altitude-band", type=float, default=8.0, help="Sampling band around the preferred cruise altitude.")
+    parser.add_argument("--post-optimize", dest="post_optimize", action="store_true", help="Enable low-altitude shortcut post-processing for UAV-oriented planners.")
+    parser.add_argument("--no-post-optimize", dest="post_optimize", action="store_false", help="Disable low-altitude shortcut post-processing for UAV-oriented planners.")
+    parser.set_defaults(post_optimize=True)
     parser.add_argument("--continuous", dest="discrete", action="store_false", help="Plan in continuous space instead of discrete grid space.")
     parser.set_defaults(discrete=True)
     parser.add_argument("--no-tree", action="store_true", help="Disable expand tree visualization.")
@@ -128,6 +139,18 @@ def make_planner(args: argparse.Namespace, map_: Grid, start: Point3D, goal: Poi
             }
         )
 
+    if planner_name in UAV_PLANNERS:
+        planner_kwargs.update(
+            {
+                "climb_weight": args.climb_weight,
+                "altitude_weight": args.altitude_weight,
+                "z_variation_weight": args.z_variation_weight,
+                "reference_altitude": args.reference_altitude,
+                "altitude_band": args.altitude_band,
+                "post_optimize": args.post_optimize,
+            }
+        )
+
     return planner_cls(**planner_kwargs)
 
 
@@ -171,6 +194,16 @@ def print_summary(
         print(f"Total step: {path_info.get('total_step')}")
     if "cost" in path_info:
         print(f"Path cost: {float(path_info['cost']):.3f}")
+    if "total_climb" in path_info:
+        print(f"Total climb: {float(path_info['total_climb']):.3f}")
+    if "max_altitude" in path_info:
+        print(f"Max altitude: {float(path_info['max_altitude']):.3f}")
+    if "z_profile_final" in path_info:
+        print(f"Final z profile: {path_info.get('z_profile_final')}")
+    if "z_profile_raw" in path_info:
+        print(f"Raw z profile: {path_info.get('z_profile_raw')}")
+    if "post_optimized" in path_info:
+        print(f"Post optimized: {bool(path_info['post_optimized'])}")
     if "tangent_pruned" in path_info:
         print(f"Tangent pruned: {tangent_pruned}")
     if "tangent_points" in path_info:
@@ -195,9 +228,10 @@ def plot_result(
         if raw_only_points:
             vis.plot_points(raw_only_points, color="#777777", point_size=10)
 
-    vis.plot_path(path, color="#13ae00", linewidth=5)
+    final_path = path_info.get("optimized_path", path)
+    vis.plot_path(final_path, color="#13ae00", linewidth=5)
     if path:
-        vis.plot_points(path, color="#000000", point_size=12)
+        vis.plot_points(final_path, color="#000000", point_size=12)
 
     tangent_points = path_info.get("tangent_points", [])
     if tangent_points:

@@ -65,6 +65,7 @@ python demo-3D.py --planner rrt_connect --map map3D1
 python demo-3D.py --planner rrt_connect_tangent3d --map map3D1
 python demo-3D.py --planner rrt_star --map map3D1
 python demo-3D.py --planner rrt_star_tangent3d --map map3D1
+python demo-3D.py --planner rrt_star_uav3d --map map3D1
 ```
 
 Common options:
@@ -72,6 +73,7 @@ Common options:
 ```bash
 python demo-3D.py --planner astar --map map3D1 --start 8 8 6 --goal 92 92 20
 python demo-3D.py --planner rrt_star_tangent3d --map map3D1 --max-dist 4.0 --max-sample-step 5000
+python demo-3D.py --planner rrt_star_uav3d --map map3D1 --start 5 5 5 --goal 95 95 5
 python demo-3D.py --planner rrt_connect_tangent3d --map map3D1 --max-dist 4.0 --max-sample-step 5000
 python demo-3D.py --planner rrt_connect --map map3D1 --continuous
 python demo-3D.py --planner astar --map map3D1 --no-tree
@@ -90,6 +92,7 @@ Available planners:
 - `rrt_connect_tangent3d`
 - `rrt_star`
 - `rrt_star_tangent3d`
+- `rrt_star_uav3d`
 
 Available maps:
 

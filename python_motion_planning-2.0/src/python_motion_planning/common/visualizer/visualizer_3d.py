@@ -228,6 +228,83 @@ class Visualizer3D(BaseVisualizer):
             render_points_as_spheres=render_points_as_spheres,
         )
 
+    def plot_wind_field(
+        self,
+        grid_map: Grid,
+        stride: Tuple[int, int, int] = (8, 8, 6),
+        z_levels: List[float] = None,
+        bounds: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]] = None,
+        scale: float = 2.0,
+        min_magnitude: float = 0.1,
+        opacity: float = 0.75,
+        cmap: str = "viridis",
+        show_scalar_bar: bool = True,
+        map_frame: bool = True,
+        speed_unit: str = None,
+    ) -> None:
+        points, vectors = grid_map.sample_wind_field(
+            stride=stride,
+            z_levels=z_levels,
+            bounds=bounds,
+            map_frame=map_frame,
+            min_magnitude=min_magnitude,
+        )
+        if len(points) == 0:
+            return
+
+        magnitudes = np.linalg.norm(vectors, axis=1)
+        cloud = pv.PolyData(points)
+        cloud["vectors"] = vectors
+        cloud["magnitude"] = magnitudes
+        glyph = cloud.glyph(orient="vectors", scale="magnitude", factor=scale, geom=pv.Arrow())
+        unit_label = speed_unit or grid_map.wind_metadata.get("speed_unit", "m/s")
+        actor = self.pv_plotter.add_mesh(
+            glyph,
+            scalars="magnitude",
+            cmap=cmap,
+            opacity=opacity,
+            show_scalar_bar=show_scalar_bar,
+            scalar_bar_args={"title": f"Wind Speed ({unit_label})"},
+        )
+        self.pv_actors["wind_field"] = actor
+
+    def plot_wind_layer_boxes(
+        self,
+        grid_map: Grid,
+        opacity: float = 0.12,
+        color: str = "#4ea3ff",
+        show_labels: bool = False,
+    ) -> None:
+        if not grid_map.wind_layers:
+            return
+        actors = []
+        for idx, layer in enumerate(grid_map.wind_layers):
+            bounds = layer["bounds"]
+            center_map = tuple((bounds[d][0] + bounds[d][1]) * 0.5 for d in range(3))
+            size_x = bounds[0][1] - bounds[0][0] + 1.0
+            size_y = bounds[1][1] - bounds[1][0] + 1.0
+            size_z = bounds[2][1] - bounds[2][0] + 1.0
+            center_world = grid_map.map_to_world(tuple(int(round(v)) for v in center_map))
+            box = pv.Cube(center=center_world, x_length=size_x, y_length=size_y, z_length=size_z)
+            actors.append(
+                self.pv_plotter.add_mesh(box, color=color, opacity=opacity, style="wireframe")
+            )
+            if show_labels:
+                label = layer.get("label", f"wind_{idx}")
+                self.pv_plotter.add_point_labels(np.asarray([center_world]), [label], font_size=12, show_points=False)
+        self.pv_actors["wind_layer_boxes"] = actors
+
+    def clear_wind_field(self) -> None:
+        for key in ["wind_field", "wind_layer_boxes"]:
+            actor = self.pv_actors.pop(key, None)
+            if actor is None:
+                continue
+            if isinstance(actor, list):
+                for item in actor:
+                    self.pv_plotter.remove_actor(item)
+            else:
+                self.pv_plotter.remove_actor(actor)
+
     def set_title(self, title: str) -> None:
         """
         Set title.

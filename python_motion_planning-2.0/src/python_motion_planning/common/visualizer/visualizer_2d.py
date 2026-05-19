@@ -38,7 +38,7 @@ class Visualizer2D(BaseVisualizer):
                     TYPES.OBSTACLE: "#000000",
                     TYPES.START: "#ff0000",
                     TYPES.GOAL: "#1155cc",
-                    TYPES.INFLATION: "#ffccff",
+                    TYPES.INFLATION: "#f6b26b",
                     TYPES.EXPAND: "#eeeeee",
                     TYPES.CUSTOM: "#bbbbbb",
                 },

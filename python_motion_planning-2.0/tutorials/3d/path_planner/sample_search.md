@@ -17,7 +17,7 @@ print(path_info)
 vis = Visualizer3D()
 vis.plot_grid_map(map_)
 vis.plot_path(path)
-vis.plot_expand_tree(path_info["expand"])   # sample-search-featured expand tree
+vis.plot_expand_tree(path_info["expand"])   # 采样搜索特有的扩展树
 vis.show()
 vis.close()
 ```

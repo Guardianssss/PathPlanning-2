@@ -1,17 +1,17 @@
-Define start and goal points. Our library directly represents coordinate points using tuples. In discrete grid map frame, the values in the tuple are integers. If it is in world frame, they are floating-point numbers.
+定义起点和终点。库中直接使用元组表示坐标点。在离散栅格地图坐标系下，元组中的值是整数；如果是在世界坐标系下，则为浮点数。
 
 ```python
 start = (25, 5, 5)
 goal = (5, 25, 25)
 ```
 
-Add the start and goal points to the map. This is to help the visualization of the start and goal points, and to clear obstacles at corresponding points to prevent planning failures.
+将起点和终点添加到地图中。这样既便于可视化显示起点和终点，也能清除对应位置上的障碍物，避免规划失败。
 ```python
 map_.type_map[start] = TYPES.START
 map_.type_map[goal] = TYPES.GOAL
 ```
 
-Create the path-planner and plan the path. Here, the A\* algorithm is taken as an example. The planning function returns the path in map frame along with detailed planning information, including whether it was successful, the length of the path, the cost of the path, expanded nodes, and so on.
+创建路径规划器并执行路径规划。这里以 A\* 算法为例。规划函数会返回地图坐标系下的路径，以及包含详细规划信息的字典，例如是否成功、路径长度、路径代价、扩展节点等。
 
 ```python
 planner = AStar(map_=map_, start=start, goal=goal)
@@ -20,13 +20,13 @@ print(path)
 print(path_info)
 ```
 
-Print results:
+输出结果：
 ```
 [(25, 5, 5), (24, 6, 6), (23, 7, 7), (22, 7, 8), (21, 7, 9), (20, 7, 10), (19, 7, 10), (18, 7, 11), (17, 7, 12), (16, 8, 13), (15, 9, 14), (14, 9, 15), (13, 10, 16), (12, 11, 17), (11, 12, 18), (10, 12, 18), (9, 13, 19), (9, 14, 19), (8, 15, 20), (7, 16, 21), (6, 17, 22), (5, 18, 23), (5, 19, 23), (5, 20, 23), (5, 21, 23), (5, 22, 23), (5, 23, 24), (5, 24, 25), (5, 25, 25)]
 {'success': True, 'start': (25, 5, 5), 'goal': (5, 25, 25), 'length': 40.09831818981128, 'cost': 40.09831818981128, 'expand': {(25, 5, 5): Node((25, 5, 5), None, 0, 34.64101615137755), ...}}
 ```
 
-Visualize.
+可视化结果。
 ```python
 map_.fill_expands(path_info["expand"])
 vis = Visualizer3D()
@@ -38,7 +38,7 @@ vis.close()
 
 ![a_star_3d.png](../../../assets/a_star_3d.png)
 
-Runnable complete code:
+可运行的完整代码：
 
 ```python
 import random
@@ -76,4 +76,4 @@ vis.show()
 vis.close()
 ```
 
-For more graph search planners and their arguments, please refer to API Reference.
+更多图搜索规划器及其参数说明，请参考 API Reference。

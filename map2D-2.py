@@ -39,12 +39,13 @@ def build_map() -> Grid:
     ]
     for x0, x1, y0, y1 in obstacles:
         map_.type_map[x0:x1, y0:y1] = TYPES.OBSTACLE
+    map_.inflate_obstacles(radius=1)
     return map_
-
 
 def main() -> None:
     vis = Visualizer2D()
     vis.plot_grid_map(build_map())
+    vis.savefig("map2D-2.png", dpi=300, bbox_inches="tight")
     vis.show()
     vis.close()
 

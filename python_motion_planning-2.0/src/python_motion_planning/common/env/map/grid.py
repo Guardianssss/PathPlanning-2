@@ -4,7 +4,8 @@
 @update: 2025.12.20
 """
 from itertools import product
-from typing import Iterable, Union, Tuple, Callable, List, Dict
+import math
+from typing import Any, Iterable, Optional, Union, Tuple, Callable, List, Dict
 import time
 
 import numpy as np
@@ -185,6 +186,13 @@ class Grid(BaseMap):
         self._esdf = np.zeros(self.shape, dtype=np.float32)
         # self.update_esdf()    # updated in self.inflate_obstacles()
 
+        self.wind_field_enabled = False
+        self.wind_base = np.zeros(3, dtype=float)
+        self.wind_bias = np.zeros(3, dtype=float)
+        self.wind_layers: List[Dict[str, Any]] = []
+        self.wind_metadata: Dict[str, Any] = {}
+        self.reference_altitude: Optional[float] = None
+
         self.inflation_radius = inflation_radius
         if self.inflation_radius >= 1:
             self.inflate_obstacles(self.inflation_radius)
@@ -255,6 +263,128 @@ class Grid(BaseMap):
             point_map = self.point_float_to_int(point_map)
         return point_map
 
+    def set_wind_field(
+        self,
+        wind_base: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        wind_layers: Optional[List[Dict[str, Any]]] = None,
+        wind_bias: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        reference_altitude: Optional[float] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        if self.dim != 3:
+            raise ValueError("Wind field is only supported for 3D Grid maps.")
+        self.wind_base = np.asarray(wind_base, dtype=float)
+        if self.wind_base.shape != (3,):
+            raise ValueError("wind_base must be a 3D vector.")
+        self.wind_bias = np.asarray(wind_bias, dtype=float)
+        if self.wind_bias.shape != (3,):
+            raise ValueError("wind_bias must be a 3D vector.")
+        self.wind_layers = []
+        for layer in wind_layers or []:
+            bounds = layer.get("bounds")
+            vector = np.asarray(layer.get("vector", (0.0, 0.0, 0.0)), dtype=float)
+            if bounds is None or len(bounds) != 3:
+                raise ValueError("Each wind layer must provide 3D bounds.")
+            if vector.shape != (3,):
+                raise ValueError("Each wind layer vector must be a 3D vector.")
+            self.wind_layers.append(
+                {
+                    "bounds": tuple((float(low), float(high)) for low, high in bounds),
+                    "vector": tuple(float(v) for v in vector.tolist()),
+                    **{key: value for key, value in layer.items() if key not in {"bounds", "vector"}},
+                }
+            )
+        self.reference_altitude = None if reference_altitude is None else float(reference_altitude)
+        self.wind_metadata = dict(metadata or {})
+        self.wind_field_enabled = bool(np.linalg.norm(self.wind_base + self.wind_bias) > 1e-9 or self.wind_layers)
+
+    def clear_wind_field(self) -> None:
+        self.wind_field_enabled = False
+        self.wind_base = np.zeros(3, dtype=float)
+        self.wind_bias = np.zeros(3, dtype=float)
+        self.wind_layers = []
+        self.wind_metadata = {}
+        self.reference_altitude = None
+
+    def has_wind_field(self) -> bool:
+        return bool(self.wind_field_enabled)
+
+    def wind_at_point(self, point: Tuple[float, ...], map_frame: bool = True) -> np.ndarray:
+        if self.dim != 3:
+            raise ValueError("Wind field is only supported for 3D Grid maps.")
+        point_map = tuple(float(v) for v in (point if map_frame else self.world_to_map(point, discrete=False)))
+        if not self.within_bounds(self.point_float_to_int(point_map)):
+            raise ValueError(f"Point {point} is outside map bounds.")
+
+        wind = self.wind_base + self.wind_bias
+        for layer in self.wind_layers:
+            if self._point_in_box(point_map, layer["bounds"]):
+                wind = wind + np.asarray(layer["vector"], dtype=float)
+        return np.asarray(wind, dtype=float)
+
+    def average_wind_along_segment(
+        self,
+        p1: Tuple[float, ...],
+        p2: Tuple[float, ...],
+        sample_step: float = 1.0,
+        map_frame: bool = True,
+    ) -> np.ndarray:
+        sample_points = self._segment_sample_points(p1, p2, sample_step=sample_step, map_frame=map_frame)
+        if not sample_points:
+            return np.zeros(3, dtype=float)
+        winds = [self.wind_at_point(point, map_frame=True) for point in sample_points]
+        return np.mean(winds, axis=0)
+
+    def sample_wind_field(
+        self,
+        stride: Tuple[int, int, int] = (8, 8, 6),
+        z_levels: Optional[List[float]] = None,
+        bounds: Optional[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]] = None,
+        map_frame: bool = True,
+        min_magnitude: float = 0.0,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        if self.dim != 3:
+            raise ValueError("Wind field is only supported for 3D Grid maps.")
+        if not self.has_wind_field():
+            return np.empty((0, 3), dtype=float), np.empty((0, 3), dtype=float)
+
+        stride = tuple(max(1, int(v)) for v in stride)
+        if bounds is None:
+            x_bounds = (0.0, float(self.shape[0] - 1))
+            y_bounds = (0.0, float(self.shape[1] - 1))
+            z_bounds = (0.0, float(self.shape[2] - 1))
+        else:
+            x_bounds, y_bounds, z_bounds = bounds
+
+        xs = range(max(0, int(math.floor(x_bounds[0]))), min(self.shape[0], int(math.ceil(x_bounds[1])) + 1), stride[0])
+        ys = range(max(0, int(math.floor(y_bounds[0]))), min(self.shape[1], int(math.ceil(y_bounds[1])) + 1), stride[1])
+        if z_levels is None:
+            zs = range(max(0, int(math.floor(z_bounds[0]))), min(self.shape[2], int(math.ceil(z_bounds[1])) + 1), stride[2])
+        else:
+            zs = [int(round(z)) for z in z_levels]
+
+        points = []
+        vectors = []
+        for x in xs:
+            for y in ys:
+                for z in zs:
+                    if not self.within_bounds((x, y, z)):
+                        continue
+                    point_map = (float(x), float(y), float(z))
+                    vector = self.wind_at_point(point_map, map_frame=True)
+                    magnitude = float(np.linalg.norm(vector))
+                    if magnitude < min_magnitude:
+                        continue
+                    if map_frame:
+                        points.append(point_map)
+                    else:
+                        points.append(self.map_to_world((x, y, z)))
+                    vectors.append(tuple(float(v) for v in vector.tolist()))
+
+        if not points:
+            return np.empty((0, 3), dtype=float), np.empty((0, 3), dtype=float)
+        return np.asarray(points, dtype=float), np.asarray(vectors, dtype=float)
+
     def get_distance(self, p1: Tuple[int, int], p2: Tuple[int, int]) -> float:
         """
         Get the distance between two points.
@@ -289,6 +419,26 @@ class Grid(BaseMap):
             if not (0 <= point[i] < shape[i]):
                 return False
         return True
+
+    def _point_in_box(
+        self,
+        point: Tuple[float, ...],
+        bounds: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]],
+    ) -> bool:
+        return all(bounds[d][0] <= point[d] <= bounds[d][1] for d in range(3))
+
+    def _segment_sample_points(
+        self,
+        p1: Tuple[float, ...],
+        p2: Tuple[float, ...],
+        sample_step: float = 1.0,
+        map_frame: bool = True,
+    ) -> List[Tuple[float, ...]]:
+        start = np.asarray(p1 if map_frame else self.world_to_map(p1, discrete=False), dtype=float)
+        end = np.asarray(p2 if map_frame else self.world_to_map(p2, discrete=False), dtype=float)
+        length = float(np.linalg.norm(end - start))
+        steps = max(2, int(math.ceil(length / max(sample_step, 1e-6))))
+        return [tuple((start + (end - start) * (i / steps)).tolist()) for i in range(steps + 1)]
 
     def is_expandable(self, point: Tuple[int, ...], src_point: Tuple[int, ...] = None) -> bool:
         """

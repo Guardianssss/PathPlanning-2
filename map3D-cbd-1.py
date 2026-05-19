@@ -80,11 +80,35 @@ def build_map(seed: int = 0) -> Grid:
     map_.type_map[0:18, 0:18, 0:24] = TYPES.FREE
     map_.type_map[82:100, 82:100, 0:24] = TYPES.FREE
 
+    map_.set_wind_field(
+        wind_base=(1.6, 0.5, 0.0),
+        reference_altitude=18.0,
+        wind_layers=[
+            {
+                "bounds": ((18.0, 86.0), (18.0, 86.0), (8.0, 34.0)),
+                "vector": (0.8, 0.4, 0.0),
+                "label": "Broad urban prevailing wind",
+            },
+            {
+                "bounds": ((28.0, 72.0), (22.0, 78.0), (10.0, 38.0)),
+                "vector": (-1.2, 0.8, 0.5),
+                "label": "CBD gentle deflection",
+            },
+            {
+                "bounds": ((8.0, 92.0), (42.0, 58.0), (8.0, 28.0)),
+                "vector": (1.0, 0.0, 0.0),
+                "label": "East-west corridor assist",
+            },
+        ],
+        metadata={"default_stride": (14, 14, 10), "default_z_levels": [10, 22, 34], "speed_unit": "m/s"},
+    )
+
     # map_.inflate_obstacles(radius=1)
     return map_
 
 
 def main() -> None:
+    map_ = build_map()
     vis = Visualizer3D(
         cmap_dict={
             TYPES.FREE: "#ffffff",
@@ -97,7 +121,7 @@ def main() -> None:
         }
     )
     vis.plot_grid_map(
-        build_map(),
+        map_,
         alpha_3d={
             TYPES.FREE: 0.0,
             TYPES.OBSTACLE: 1.0,
@@ -108,6 +132,16 @@ def main() -> None:
             TYPES.CUSTOM: 1.0,
         },
     )
+    vis.plot_wind_field(
+        map_,
+        stride=tuple(map_.wind_metadata.get("default_stride", (10, 10, 8))),
+        z_levels=map_.wind_metadata.get("default_z_levels"),
+        scale=5.5,
+        min_magnitude=0.35,
+        opacity=0.58,
+        map_frame=False,
+    )
+    vis.plot_wind_layer_boxes(map_, opacity=0.08, show_labels=False)
     vis.show()
     vis.close()
 

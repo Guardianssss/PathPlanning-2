@@ -42,7 +42,7 @@ def build_map() -> Grid:
     ]
     for x0, x1, y0, y1 in obstacles:
         map_.type_map[x0:x1, y0:y1] = TYPES.OBSTACLE
-    map_.inflate_obstacles(radius=1)
+    # map_.inflate_obstacles(radius=1)
     return map_
 
 
@@ -104,7 +104,7 @@ def plot_wind_field_2d(vis: Visualizer2D, grid_map: Grid, stride: int = 8) -> No
         zorder=85,
     )
     cbar = vis.fig.colorbar(q, ax=vis.ax, fraction=0.035, pad=0.02)
-    cbar.set_label("Wind Speed")
+    cbar.set_label("Wind Speed (m/s)")
 
 
 def main() -> None:
@@ -112,7 +112,6 @@ def main() -> None:
     vis = Visualizer2D()
     vis.plot_grid_map(map_)
     plot_wind_field_2d(vis, map_, stride=8)
-    vis.ax.set_title("map2D2 with Wind Disturbance")
     vis.savefig("map2D-2-wind.png", dpi=300, bbox_inches="tight")
     vis.show()
     vis.close()

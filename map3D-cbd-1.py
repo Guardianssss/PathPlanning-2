@@ -141,7 +141,6 @@ def main() -> None:
         opacity=0.58,
         map_frame=False,
     )
-    vis.plot_wind_layer_boxes(map_, opacity=0.08, show_labels=False)
     vis.show()
     vis.close()
 

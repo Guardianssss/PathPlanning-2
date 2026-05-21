@@ -229,7 +229,7 @@ def plot_result(
     expand_tree = path_info.get("expand")
     if show_tree and expand_tree:
         vis.plot_expand_tree(expand_tree)
-    vis.savefig("map2D-2-rrt_star_tangent.png", dpi=300, bbox_inches="tight")
+    vis.savefig("map2D-2-rrt_connect_tangent.png", dpi=300, bbox_inches="tight")
     # vis.show()
     vis.close()
 

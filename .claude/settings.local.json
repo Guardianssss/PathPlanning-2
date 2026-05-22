@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python demo-2D-wind.py --map map2D2 --seed 0 --max-sample-step 1000 --no-show)"
+    ]
+  }
+}

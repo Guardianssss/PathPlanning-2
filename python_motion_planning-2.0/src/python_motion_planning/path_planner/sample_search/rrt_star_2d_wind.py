@@ -113,6 +113,32 @@ def _adaptive_sample_recursive(
     return (w_left + w_right) * 0.5
 
 
+def _wind_along_segment_uniform(
+    map_: Grid,
+    p1: Tuple[float, ...],
+    p2: Tuple[float, ...],
+    sample_step: float = 2.0,
+    map_frame: bool = True,
+    counter: Optional[List[int]] = None,
+) -> np.ndarray:
+    """Return the simple uniform-step average wind vector along a segment."""
+    start = np.asarray(p1 if map_frame else map_.world_to_map(p1, discrete=False), dtype=float)
+    end = np.asarray(p2 if map_frame else map_.world_to_map(p2, discrete=False), dtype=float)
+    length = float(np.linalg.norm(end - start))
+    if length <= 1e-9:
+        if counter is not None:
+            counter[0] += 1
+        return _wind_at_point_2d(map_, tuple(start.tolist()), map_frame=True)
+    steps = max(2, int(math.ceil(length / max(sample_step, 1e-6))))
+    winds = []
+    for i in range(steps + 1):
+        pt = start + (end - start) * (i / steps)
+        winds.append(_wind_at_point_2d(map_, tuple(pt.tolist()), map_frame=True))
+    if counter is not None:
+        counter[0] += len(winds)
+    return np.mean(np.asarray(winds, dtype=float), axis=0)
+
+
 # ---------------------------------------------------------------------------
 # PathInfo type
 # ---------------------------------------------------------------------------
@@ -166,9 +192,11 @@ class WindAwareRRTStar2D(RRTStar):
         tailwind_speed_bonus: float = 0.45,
         headwind_speed_penalty: float = 0.75,
         # Innovation #1 — sampling bias
+        use_wind_aware_sample: bool = True,
         wind_aware_sample_rate: float = 0.35,
         favorability_stride: int = 12,
         # Innovation #3 — adaptive wind sampling
+        use_adaptive_wind_sampling: bool = True,
         wind_base_step: float = 2.0,
         wind_gradient_threshold: float = 0.40,
         wind_max_refine_depth: int = 4,
@@ -199,10 +227,12 @@ class WindAwareRRTStar2D(RRTStar):
         self.tailwind_speed_bonus = tailwind_speed_bonus
         self.headwind_speed_penalty = headwind_speed_penalty
         # Innovation #1
+        self.use_wind_aware_sample = use_wind_aware_sample
         self.wind_aware_sample_rate = wind_aware_sample_rate
         self.favorability_stride = favorability_stride
         self._favorability_grid: Optional[np.ndarray] = None  # built lazily
         # Innovation #3
+        self.use_adaptive_wind_sampling = use_adaptive_wind_sampling
         self.wind_base_step = wind_base_step
         self.wind_gradient_threshold = wind_gradient_threshold
         self.wind_max_refine_depth = wind_max_refine_depth
@@ -444,7 +474,12 @@ class WindAwareRRTStar2D(RRTStar):
             return Node(self.goal, None, 0, 0)
 
         selector = random.random()
-        if selector < self.wind_aware_sample_rate and _has_wind_2d(self.map_) and self._favorability_cells:
+        if (
+            self.use_wind_aware_sample
+            and selector < self.wind_aware_sample_rate
+            and _has_wind_2d(self.map_)
+            and self._favorability_cells
+        ):
             point = self._sample_from_favorability()
         else:
             point = self._sample_uniform_point_2d()
@@ -487,13 +522,20 @@ class WindAwareRRTStar2D(RRTStar):
         # Innovation #3: gradient-adaptive wind sampling (with query counter)
         if _has_wind_2d(self.map_):
             qcount = [0]
-            avg_wind = _wind_along_segment_adaptive(
-                self.map_, from_point, to_point,
-                base_step=self.wind_base_step,
-                gradient_threshold=self.wind_gradient_threshold,
-                max_depth=self.wind_max_refine_depth,
-                counter=qcount,
-            )
+            if self.use_adaptive_wind_sampling:
+                avg_wind = _wind_along_segment_adaptive(
+                    self.map_, from_point, to_point,
+                    base_step=self.wind_base_step,
+                    gradient_threshold=self.wind_gradient_threshold,
+                    max_depth=self.wind_max_refine_depth,
+                    counter=qcount,
+                )
+            else:
+                avg_wind = _wind_along_segment_uniform(
+                    self.map_, from_point, to_point,
+                    sample_step=self.wind_base_step,
+                    counter=qcount,
+                )
             self._total_wind_queries += qcount[0]
             self._total_wind_samples += 1
             # Uniform-step baseline would use ceil(length / base_step) + 1 samples,

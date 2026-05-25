@@ -23,12 +23,13 @@ class UAVRRTStar3DPathInfoType(RRTStarPathInfoType, total=False):
     z_profile_final: List[float]
     total_climb: float
     raw_total_climb: float
-    max_altitude: float
+    max_altitude: float              
     raw_max_altitude: float
     climb_cost: float
     altitude_cost: float
     variation_cost: float
     post_optimized: bool
+
 
 
 class UAVRRTStar3D(RRTStar):

@@ -152,6 +152,13 @@ def parse_args() -> argparse.Namespace:
 
     # Innovation parameters
     p.add_argument("--wind-aware-sample-rate", type=float, default=0.35)
+    p.add_argument("--use-nn-guided-sample", action="store_true",
+                   help="Enable neural-guided sampling heatmap.")
+    p.add_argument("--nn-guided-sample-rate", type=float, default=0.35)
+    p.add_argument("--nn-model-path", type=str, default=None,
+                   help="PyTorch CNN checkpoint (.pt/.pth) for neural-guided sampling.")
+    p.add_argument("--nn-device", type=str, default="cpu",
+                   help="Device for PyTorch CNN inference, e.g. cpu or cuda.")
     p.add_argument("--wind-base-step", type=float, default=2.0)
     p.add_argument("--wind-gradient-threshold", type=float, default=0.40)
     p.add_argument("--wind-max-refine-depth", type=int, default=4)
@@ -230,6 +237,12 @@ def print_summary(
             print(f"{label:<14} : {float(info[key]):.3f}")
     if "wind_samples_saved" in info:
         print(f"Wind queries saved (vs uniform) : {info['wind_samples_saved']}")
+    if "nn_model_source" in info:
+        print(f"NN sampling source           : {info['nn_model_source']}")
+    if "nn_heatmap_entropy" in info:
+        print(f"NN heatmap entropy           : {float(info['nn_heatmap_entropy']):.3f}")
+    if "nn_peak_probability" in info:
+        print(f"NN peak probability          : {float(info['nn_peak_probability']):.6f}")
 
 
 # ---------------------------------------------------------------------------
@@ -270,13 +283,24 @@ def plot_result(
     optimized_path = info.get("optimized_path", [])
     final_path = optimized_path if optimized_path else path
 
+    # Debug: Print path information
+    print(f"\n[DEBUG] Path visualization:")
+    print(f"  raw_path length: {len(raw_path)}")
+    print(f"  optimized_path length: {len(optimized_path)}")
+    print(f"  final_path length: {len(final_path)}")
+    if final_path and len(final_path) > 0:
+        print(f"  final_path[0]: {final_path[0]}")
+        print(f"  final_path[-1]: {final_path[-1]}")
+
     # Raw path (grey dashed) — only when different from final
     if raw_path and len(raw_path) > 0 and raw_path != final_path:
-        vis.plot_path(raw_path, style="--", color="#999999", linewidth=1.5, label="Raw path")
+        print(f"  Plotting raw path with {len(raw_path)} points")
+        vis.plot_path(raw_path, style="--", color="#999999", linewidth=1.5, label="Raw path", map_frame=True)
 
-    # Final path (green solid)
+    # Final path (green solid) - map_frame=True because path is in map coordinates
     if final_path and len(final_path) > 0:
-        vis.plot_path(final_path, style="-", color="#13ae00", linewidth=2.5, label="Optimized path")
+        print(f"  Plotting final path with {len(final_path)} points")
+        vis.plot_path(final_path, style="-", color="#13ae00", linewidth=2.5, label="Optimized path", map_frame=True)
         # Scatter points on top of the line
         pw = np.asarray([map_.map_to_world(p) for p in final_path], dtype=float)
         vis.ax.scatter(pw[:, 0], pw[:, 1], c="#000000", s=15,
@@ -322,6 +346,10 @@ def main() -> None:
         tailwind_speed_bonus=args.tailwind_speed_bonus,
         headwind_speed_penalty=args.headwind_speed_penalty,
         wind_aware_sample_rate=args.wind_aware_sample_rate,
+        use_nn_guided_sample=args.use_nn_guided_sample,
+        nn_guided_sample_rate=args.nn_guided_sample_rate,
+        nn_model_path=args.nn_model_path,
+        nn_device=args.nn_device,
         wind_base_step=args.wind_base_step,
         wind_gradient_threshold=args.wind_gradient_threshold,
         wind_max_refine_depth=args.wind_max_refine_depth,

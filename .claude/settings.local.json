@@ -1,7 +1,12 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python demo-2D-wind.py --map map2D2 --seed 0 --max-sample-step 1000 --no-show)"
+      "Bash(python demo-2D-wind.py --map map2D2 --seed 0 --max-sample-step 1000 --no-show)",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('python_motion_planning-2.0/src/python_motion_planning/path_planner/sample_search/rrt_star_2d_wind_multi.py', encoding='utf-8'\\).read\\(\\)\\); print\\('multi OK'\\)\")",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('demo-2D-wind-multi.py', encoding='utf-8'\\).read\\(\\)\\); print\\('demo OK'\\)\")",
+      "Bash(python demo-2D-wind-multi.py --max-sample-step 2000 --no-show --seed 42)",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('python_motion_planning-2.0/src/python_motion_planning/path_planner/sample_search/rrt_star_uav3d_wind_enhanced.py', encoding='utf-8'\\).read\\(\\)\\); print\\('enhanced OK'\\)\")",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('demo-3D-wind-enhanced.py', encoding='utf-8'\\).read\\(\\)\\); print\\('demo OK'\\)\")"
     ]
   }
 }

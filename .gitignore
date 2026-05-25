@@ -7,3 +7,6 @@ __pycache__/
 # Generated figures and reports
 *.png
 *.docx
+
+# Generated datasets
+datasets/

@@ -2,23 +2,24 @@
 @file: nn_sampling_patch.py
 @brief: Lightweight 25x25 patch CNN for local sampling quality scoring.
 
-The model scores candidate sampling points by extracting a 4-channel
+The model scores candidate sampling points by extracting a 6-channel
 25x25 patch centered on each candidate and predicting a scalar score.
-~9K parameters, <0.1ms per patch on CPU.
+~12K parameters, <0.1ms per patch on CPU.
 
 Channels:
-  0: traversable     - {0,1} free-space mask
-  1: wind_alignment  - dot(wind, S->G direction) in [-1, 1]
-  2: clearance       - normalised ESDF distance to nearest obstacle
-  3: corridor        - exp(-lateral_offset^2 / 2*sigma^2), sigma=10
-  4: progress        - dot(rel_pos, S->G_unit) / |S->G|, in [0, 1]
+  0: traversable       - {0,1} free-space mask
+  1: wind_alignment    - dot(wind, S->G direction), scaled, range [-s, +s]
+  2: clearance         - normalised ESDF distance to nearest obstacle
+  3: corridor          - exp(-lateral_offset^2 / 2*sigma^2)
+  4: progress          - dot(rel_pos, S->G_unit) / |S->G|, in [0, 1]
+  5: obstacle_density  - fraction of obstacle cells in 25x25 window
 """
 
 from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -33,29 +34,18 @@ except ImportError:  # pragma: no cover
 
 
 # ---------------------------------------------------------------------------
-# Wind helpers (duck-typed 2D)
+# Wind query (dense wind only via Grid API)
 # ---------------------------------------------------------------------------
-
-def _has_wind_2d(map_: Grid) -> bool:
-    return bool(getattr(map_, "wind2d_enabled", False))
-
 
 def _wind_at_point_2d(map_: Grid, point: Tuple[float, ...], map_frame: bool = True) -> np.ndarray:
-    if not _has_wind_2d(map_):
-        return np.zeros(2, dtype=float)
-    pm = tuple(float(v) for v in (point if map_frame else map_.world_to_map(point, discrete=False)))
-    w = np.asarray(getattr(map_, "wind2d_base", np.zeros(2)), dtype=float).copy()
-    for layer in getattr(map_, "wind2d_layers", []):
-        b = layer.get("bounds")
-        if b is None:
-            continue
-        if b[0][0] <= pm[0] <= b[0][1] and b[1][0] <= pm[1] <= b[1][1]:
-            w += np.asarray(layer["vector"], dtype=float)
-    return w
+    """Query wind at *point* using Grid native dense-wind API."""
+    if map_.has_dense_wind_2d():
+        return map_.wind_at_point(point, map_frame=map_frame)
+    return np.zeros(2, dtype=float)
 
 
 # ---------------------------------------------------------------------------
-# Model
+# Model  (single MaxPool — retains 12×12 feature map for corridor detail)
 # ---------------------------------------------------------------------------
 
 if nn is not None:
@@ -63,11 +53,11 @@ if nn is not None:
     class PatchCNN(nn.Module):
         """Lightweight 25x25 patch classifier for sampling quality.
 
-        Input:  (B, 4, 25, 25)
-        Output: (B, 1)  — scalar score in (0, 1) via Sigmoid
+        Input:  (B, C, 25, 25)   C = in_channels (default 6)
+        Output: (B, 1)            scalar score in (0, 1) via Sigmoid
         """
 
-        def __init__(self, in_channels: int = 5) -> None:
+        def __init__(self, in_channels: int = 6) -> None:
             super().__init__()
             self.features = nn.Sequential(
                 nn.Conv2d(in_channels, 16, 3, padding=1, bias=True),
@@ -75,10 +65,9 @@ if nn is not None:
                 nn.MaxPool2d(2),  # 25 -> 12
                 nn.Conv2d(16, 24, 3, padding=1, bias=True),
                 nn.ReLU(inplace=True),
-                nn.MaxPool2d(2),  # 12 -> 6
                 nn.Conv2d(24, 24, 3, padding=1, bias=True),
                 nn.ReLU(inplace=True),
-                nn.AdaptiveAvgPool2d(1),  # 6 -> 1
+                nn.AdaptiveAvgPool2d(1),  # 12 -> 1
             )
             self.head = nn.Sequential(
                 nn.Flatten(),
@@ -98,12 +87,11 @@ else:
 # ---------------------------------------------------------------------------
 
 class PatchFeatureExtractor:
-    """Extract 4-channel 25x25 patches from a Grid map.
+    """Extract 6-channel 25x25 patches from a Grid map.
 
     Uses a two-phase approach for speed in RRT* loops:
-      1. ``build_full_features()`` precomputes a (4, W, H) feature stack once.
-      2. ``extract_patch()`` slices 25x25 patches from the precomputed stack
-         in O(1) time.
+      1. ``build_full_features()`` precomputes a (C, W, H) feature stack.
+      2. ``extract_patch()`` slices 25x25 patches in O(1).
     """
 
     PATCH_SIZE = 25
@@ -120,11 +108,11 @@ class PatchFeatureExtractor:
         start: Tuple[float, ...],
         goal: Tuple[float, ...],
     ) -> np.ndarray:
-        """Precompute (5, W, H) feature stack for the entire map.  Reuse across calls."""
+        """Precompute (6, W, H) feature stack for the entire map."""
         width, height = int(map_.shape[0]), int(map_.shape[1])
-        features = np.zeros((5, width, height), dtype=np.float32)
+        features = np.zeros((6, width, height), dtype=np.float32)
 
-        # ch0: traversable (vectorised over whole map)
+        # ch0: traversable
         for x in range(width):
             for y in range(height):
                 features[0, x, y] = 1.0 if map_.is_expandable((x, y)) else 0.0
@@ -138,7 +126,7 @@ class PatchFeatureExtractor:
             for y in range(height):
                 if not map_.is_expandable((x, y)):
                     continue
-                # ch1: wind_alignment (scaled for stronger wind sensitivity)
+                # ch1: wind_alignment (scaled)
                 w = _wind_at_point_2d(map_, (x, y), map_frame=True)
                 w_norm = float(np.linalg.norm(w))
                 if w_norm > 0.05:
@@ -147,7 +135,7 @@ class PatchFeatureExtractor:
                 esdf_val = float(max(0.0, map_.esdf[(x, y)]))
                 features[2, x, y] = min(1.0, esdf_val / 10.0)
 
-        # ch3: corridor (world-frame lateral distance to S-G line)
+        # ch3: corridor
         xs = np.arange(width, dtype=float)
         ys = np.arange(height, dtype=float)
         xg, yg = np.meshgrid(xs, ys, indexing="ij")
@@ -155,15 +143,22 @@ class PatchFeatureExtractor:
         rel_x = xg - start_arr[0]
         rel_y = yg - start_arr[1]
         proj_len = rel_x * sg_unit[0] + rel_y * sg_unit[1]
-        # lateral distance in world frame: |rel - proj_len * sg_unit|
         lateral_x = rel_x - proj_len * sg_unit[0]
         lateral_y = rel_y - proj_len * sg_unit[1]
         lateral = np.sqrt(lateral_x ** 2 + lateral_y ** 2)
         features[3, :, :] = np.exp(-0.5 * (lateral / self.CORRIDOR_SIGMA) ** 2).astype(np.float32)
 
-        # ch4: progress along S->G direction (0 at start, 1 at goal)
+        # ch4: progress
         progress = proj_len / max(1e-6, sg_len)
         features[4, :, :] = np.clip(progress, 0.0, 1.0).astype(np.float32)
+
+        # ch5: obstacle density in 25x25 window (precomputed via 2D convolution)
+        obst = 1.0 - features[0]  # 1=obstacle, 0=free
+        box_kernel = np.ones((self.PATCH_SIZE, self.PATCH_SIZE), dtype=float) / (self.PATCH_SIZE ** 2)
+        # Use scipy for 2D convolution
+        from scipy.ndimage import convolve
+        density = convolve(obst, box_kernel, mode="constant", cval=1.0)
+        features[5, :, :] = density.astype(np.float32)
 
         self._full_features = features
         return features
@@ -176,7 +171,7 @@ class PatchFeatureExtractor:
         cx: float,
         cy: float,
     ) -> np.ndarray:
-        """Return (4, 25, 25) feature patch.  Builds full features on first call."""
+        """Return (C, 25, 25) feature patch.  Builds full features on first call."""
         if self._full_features is None:
             self.build_full_features(map_, start, goal)
         return self.extract_patch(cx, cy)
@@ -186,17 +181,16 @@ class PatchFeatureExtractor:
         if self._full_features is None:
             raise RuntimeError("build_full_features() must be called first")
         W, H = self._full_features.shape[1], self._full_features.shape[2]
+        C = self._full_features.shape[0]
         ix0 = int(cx) - self.HALF
         iy0 = int(cy) - self.HALF
 
-        # Compute slice boundaries with zero-padding
         sx0 = max(0, ix0)
         sy0 = max(0, iy0)
         sx1 = min(W, ix0 + self.PATCH_SIZE)
         sy1 = min(H, iy0 + self.PATCH_SIZE)
 
-        num_ch = self._full_features.shape[0]
-        patch = np.zeros((num_ch, self.PATCH_SIZE, self.PATCH_SIZE), dtype=np.float32)
+        patch = np.zeros((C, self.PATCH_SIZE, self.PATCH_SIZE), dtype=np.float32)
         dx0 = sx0 - ix0
         dy0 = sy0 - iy0
         patch[:, dx0:dx0 + (sx1 - sx0), dy0:dy0 + (sy1 - sy0)] = (
@@ -226,12 +220,8 @@ class PatchCNNSampler:
         ckpt = torch.load(path, map_location=self.device, weights_only=False)
         if isinstance(ckpt, dict) and "state_dict" in ckpt:
             state = ckpt["state_dict"]
-            cfg = ckpt.get("model_config", {})
         else:
             state = ckpt
-            cfg = {}
-        in_ch = int(cfg.get("in_channels", len(state["features.0.weight"].shape) == 3 and state["features.0.weight"].shape[1] or 4))
-        # Simpler: infer from state_dict
         in_ch = state["features.0.weight"].shape[1]
         model = PatchCNN(in_channels=in_ch)
         model.load_state_dict(state)
@@ -256,23 +246,18 @@ class PatchCNNSampler:
         goal: Tuple[float, ...],
         candidates: List[Tuple[float, float]],
     ) -> np.ndarray:
-        """Score a list of candidate points, return softmax-normalised probs.
-
-        Requires ``ensure_features()`` to have been called first.
-        """
+        """Score a list of candidate points, return softmax-normalised probs."""
         if not candidates:
             return np.array([], dtype=float)
 
         patches = []
         for cx, cy in candidates:
-            p = self.extractor.extract_patch(cx, cy)
-            patches.append(p)
+            patches.append(self.extractor.extract_patch(cx, cy))
 
         batch = torch.from_numpy(np.stack(patches, axis=0)).to(self.device)
         with torch.no_grad():
             scores = self.model(batch).squeeze(-1).cpu().numpy()
 
-        # softmax
         scores = np.asarray(scores, dtype=float)
         scores = np.clip(scores, 1e-12, 1.0)
         ex = np.exp(scores - scores.max())

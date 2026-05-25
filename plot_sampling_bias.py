@@ -28,72 +28,32 @@ if str(LOCAL_PACKAGE_SRC) not in sys.path:
     sys.path.insert(0, str(LOCAL_PACKAGE_SRC))
 
 from python_motion_planning.common import Grid, TYPES
+# (wind built directly in configure_wind for diagonal split)
 
-START = (10, 10)
-GOAL = (90, 90)
+START = (5, 5)
+GOAL = (20, 80)
 MAX_STEP = 2500
-MODEL_PATH = r"D:\UAV\PathPlanning-2\models\patch_cnn_v5.pt"
+MODEL_PATH = r"D:\UAV\PathPlanning-2\models\patch_cnn_v6.pt"
 
 
 def build_map() -> Grid:
-    map_ = Grid(bounds=[[0, 100], [0, 100]])
-    map_.fill_boundary_with_obstacles()
-    map_.type_map[44:56, 44:56] = TYPES.OBSTACLE
-    return map_
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("map2D2src", PROJECT_ROOT / "map2D-2.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.build_map()
 
 
 def configure_wind(map_: Grid) -> None:
-    map_.wind2d_enabled = True
-    map_.wind2d_base = np.asarray((0.0, 0.0), dtype=float)
-    map_.wind2d_layers = [{
-        "kind": "split",
-        "tailwind_vector": (4.5, 4.5),     # lower half: with S->G
-        "headwind_vector": (-4.5, -4.5),   # upper half: against S->G
-    }]
-    map_.wind2d_metadata = {"default_stride": 10, "speed_unit": "m/s"}
+    """Left third (x<33): upward wind. Right two-thirds: downward wind.
+    Corridor channelling near obstacles on top."""
+    from python_motion_planning.common.wind.corridor_wind import generate_multi_source_wind
+    wx, wy = generate_multi_source_wind(map_, sources=[
+        {"zone": ((0.0, 33.0), (0.0, 100.0)),   "vector": (0.0, 5.0)},
+        {"zone": ((33.0, 100.0), (0.0, 100.0)),  "vector": (0.0, -5.0)},
+    ], blend_width=4.0, corridor_strength=0.6)
+    map_.set_dense_wind_2d(wx, wy)
 
-
-def wind_at_point(map_, point, map_frame=True):
-    if not getattr(map_, "wind2d_enabled", False):
-        return np.zeros(2)
-    pm = tuple(float(v) for v in (point if map_frame else map_.world_to_map(point, discrete=False)))
-    w = np.asarray(getattr(map_, "wind2d_base", np.zeros(2)), dtype=float).copy()
-    for layer in getattr(map_, "wind2d_layers", []):
-        if layer.get("kind") == "split":
-            if pm[1] < pm[0]:    # lower half: tailwind
-                w += np.asarray(layer["tailwind_vector"], dtype=float)
-            elif pm[1] > pm[0]:  # upper half: headwind
-                w += np.asarray(layer["headwind_vector"], dtype=float)
-    return w
-
-
-# ---- Monkey-patch ----
-import python_motion_planning.path_planner.sample_search.rrt_star_2d_wind as wind_mod
-
-_orig_wind_at = wind_mod._wind_at_point_2d
-_orig_has_wind = wind_mod._has_wind_2d
-
-
-def _patched_wind_at(map_, point, map_frame=True):
-    layers = getattr(map_, "wind2d_layers", None)
-    if layers and any(l.get("kind") == "split" for l in layers):
-        return wind_at_point(map_, point, map_frame)
-    return _orig_wind_at(map_, point, map_frame)
-
-
-def _patched_has_wind(map_):
-    layers = getattr(map_, "wind2d_layers", None)
-    if layers and any(l.get("kind") == "split" for l in layers):
-        return True
-    return _orig_has_wind(map_)
-
-
-wind_mod._wind_at_point_2d = _patched_wind_at
-wind_mod._has_wind_2d = _patched_has_wind
-
-# Also patch nn_sampling_patch's own copy (used by PatchFeatureExtractor / heatmap)
-import python_motion_planning.path_planner.sample_search.nn_sampling_patch as patch_mod
-patch_mod._wind_at_point_2d = _patched_wind_at
 
 from python_motion_planning.path_planner.sample_search.rrt_star_2d_wind import WindAwareRRTStar2D
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch import (
@@ -106,19 +66,19 @@ from python_motion_planning.path_planner.sample_search.nn_sampling_patch import 
 # ---------------------------------------------------------------------------
 
 def quiver_data(map_):
-    xs = np.arange(5, 100, 10, dtype=float)
-    ys = np.arange(5, 100, 10, dtype=float)
+    xs = np.arange(3, 100, 5, dtype=float)
+    ys = np.arange(3, 100, 5, dtype=float)
     qx, qy, qu, qv, qs = [], [], [], [], []
     for x in xs:
         for y in ys:
             pm = map_.world_to_map((x, y), discrete=True)
             if not map_.within_bounds(pm) or map_.type_map[pm] != TYPES.FREE:
                 continue
-            w = wind_at_point(map_, (x, y), map_frame=False)
+            w = map_.wind_at_point((x, y), map_frame=False)
             s = float(np.linalg.norm(w))
-            if s > 0.3:
+            if s > 0.5:
                 qx.append(x); qy.append(y)
-                qu.append(w[0]); qv.append(w[1]); qs.append(s)
+                qu.append(w[0] / s); qv.append(w[1] / s); qs.append(s)
     return np.array(qx), np.array(qy), np.array(qu), np.array(qv), np.array(qs)
 
 
@@ -152,14 +112,27 @@ def compute_heatmap(map_, start, goal):
         for iy in range(hi):
             cx = min(ix * stride + stride // 2, W - 1)
             cy = min(iy * stride + stride // 2, H - 1)
+            # If center falls on obstacle, search nearby free cell
             if not map_.is_expandable((cx, cy)):
-                continue
+                cx2, cy2 = int(cx), int(cy)
+                found = False
+                for r in range(1, 6):
+                    for dx in range(-r, r + 1):
+                        for dy in range(-r, r + 1):
+                            nx, ny = cx2 + dx, cy2 + dy
+                            if 0 <= nx < W and 0 <= ny < H and map_.is_expandable((nx, ny)):
+                                cx, cy = float(nx), float(ny)
+                                found = True; break
+                        if found: break
+                    if found: break
+                if not found:
+                    continue
             if use_cnn:
                 patch = extractor.extract_patch(float(cx), float(cy))
                 with torch.no_grad():
                     scores[ix, iy] = model(torch.from_numpy(patch[None, ...])).item()
             else:
-                w = wind_at_point(map_, (cx, cy), map_frame=True)
+                w = map_.wind_at_point((cx, cy), map_frame=True)
                 w_norm = float(np.linalg.norm(w))
                 if w_norm > 0.05:
                     fav = float(np.dot(w, sg_unit)) / (w_norm + 0.01)
@@ -200,21 +173,22 @@ def plot_panel(ax, map_, path, tree, title, heatmap=None, heatmap_stride=None, s
               extent=[*map_.bounds[0], *map_.bounds[1]], zorder=1)
     ax.set_aspect("equal")
 
-    # y=x dividing line
-    ax.plot([0, 100], [0, 100], "--", color="#555555", linewidth=1.2, alpha=0.5, zorder=2)
+    # Vertical wind boundary
+    ax.axvline(x=33, color="#555555", linewidth=0.8, linestyle="--", alpha=0.4, zorder=2)
 
     # heatmap overlay
     has_hm = heatmap is not None and heatmap_stride is not None and np.any(~np.isnan(heatmap))
     if has_hm:
         hm = ax.imshow(heatmap.T, cmap="plasma", origin="lower", alpha=0.30,
-                       extent=[0, 100, 0, 100], zorder=2, vmin=0, vmax=1)
+                       extent=[0, 100, 0, 100], zorder=2, vmin=0, vmax=1,
+                       interpolation="nearest")
         plt.colorbar(hm, ax=ax, fraction=0.04, pad=0.02, label="CNN score")
 
     # wind quiver (right panel only)
     if show_wind:
         qx, qy, qu, qv, qs = quiver_data(map_)
-        ax.quiver(qx, qy, qu, qv, qs, cmap="coolwarm", angles="xy", scale_units="xy",
-                  scale=0.55, width=0.005, alpha=0.65, zorder=3)
+        ax.quiver(qx, qy, qu, qv, qs, cmap="YlOrRd", angles="xy", scale_units="xy",
+                  scale=0.36, width=0.003, alpha=0.82, zorder=3, pivot="middle")
 
     # tree edges — color by CNN score if heatmap available
     if has_hm:
@@ -333,7 +307,7 @@ def main():
                heatmap=hm, heatmap_stride=hm_stride, show_wind=True)
 
     fig.suptitle("Sampling: Original RRT*  vs  CNN-guided RRT*\n"
-                 "(y=x divides: upper=headwind, lower=tailwind; heatmap = CNN score; post-processing OFF)",
+                 "(map2D-2, left↑ up, right↓ down; corridor channelling; no post-proc)",
                  fontsize=13, fontweight="bold")
 
     fname = "sampling_bias_comparison.png"

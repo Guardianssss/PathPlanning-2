@@ -29,19 +29,14 @@ from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar, 
 # ---------------------------------------------------------------------------
 
 def _has_wind_2d(map_: Grid) -> bool:
-    return bool(getattr(map_, "wind2d_enabled", False))
+    return map_.has_dense_wind_2d()
 
 
 def _wind_at_point_2d(map_: Grid, point: Tuple[float, ...], map_frame: bool = True) -> np.ndarray:
-    if not _has_wind_2d(map_):
-        return np.zeros(2, dtype=float)
-    point_map = tuple(float(v) for v in (point if map_frame else map_.world_to_map(point, discrete=False)))
-    wind = np.asarray(getattr(map_, "wind2d_base", np.zeros(2, dtype=float)), dtype=float).copy()
-    for layer in getattr(map_, "wind2d_layers", []):
-        bounds = layer["bounds"]
-        if bounds[0][0] <= point_map[0] <= bounds[0][1] and bounds[1][0] <= point_map[1] <= bounds[1][1]:
-            wind += np.asarray(layer["vector"], dtype=float)
-    return wind
+    """Query wind via Grid native dense-wind API."""
+    if map_.has_dense_wind_2d():
+        return map_.wind_at_point(point, map_frame=map_frame)
+    return np.zeros(2, dtype=float)
 
 
 def _point_in_bounds_2d(point: Tuple[float, ...], bounds: Tuple[Tuple[float, float], Tuple[float, float]]) -> bool:

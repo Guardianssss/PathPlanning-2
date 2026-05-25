@@ -58,46 +58,25 @@ def build_map() -> Grid:
 
 
 def configure_wind(map_: Grid) -> None:
-    """Upper half -> rightward, lower half <- leftward. Same magnitude."""
-    map_.wind2d_enabled = True
-    map_.wind2d_base = np.asarray((0.0, 0.0), dtype=float)
-    map_.wind2d_layers = [
-        {
-            "bounds": ((0.0, 100.0), (50.0, 100.0)),
-            "vector": (-5.0, 0.0),
-            "label": "Upper half — leftward (5 m/s)",
-        },
-        {
-            "bounds": ((0.0, 100.0), (0.0, 50.0)),
-            "vector": (5.0, 0.0),
-            "label": "Lower half — rightward (5 m/s)",
-        },
-    ]
-    map_.wind2d_metadata = {"default_stride": 10, "speed_unit": "m/s"}
+    """Upper half leftward, lower half rightward.  Equal magnitude."""
+    map_.set_wind_layers_2d(base=(0.0, 0.0), layers=[
+        {"bounds": ((0.0, 100.0), (50.0, 100.0)), "vector": (-5.0, 0.0)},
+        {"bounds": ((0.0, 100.0), (0.0, 50.0)), "vector": (5.0, 0.0)},
+    ])
 
 
 # ---------------------------------------------------------------------------
 # wind helpers
 # ---------------------------------------------------------------------------
 
-def _has_wind(m):
-    return bool(getattr(m, "wind2d_enabled", False))
-
-
 def _wind_at(m, pt, map_frame=True):
-    if not _has_wind(m):
-        return np.zeros(2)
-    pm = tuple(float(v) for v in (pt if map_frame else m.world_to_map(pt, discrete=False)))
-    w = np.asarray(getattr(m, "wind2d_base", np.zeros(2)), dtype=float).copy()
-    for layer in getattr(m, "wind2d_layers", []):
-        b = layer["bounds"]
-        if b[0][0] <= pm[0] <= b[0][1] and b[1][0] <= pm[1] <= b[1][1]:
-            w += np.asarray(layer["vector"], dtype=float)
-    return w
+    if m.has_dense_wind_2d():
+        return m.wind_at_point(pt, map_frame=map_frame)
+    return np.zeros(2)
 
 
 def sample_wind(m, stride=10):
-    if not _has_wind(m):
+    if not m.has_dense_wind_2d():
         return np.empty((0, 2)), np.empty((0, 2)), np.empty(0)
     xs = np.arange(m.bounds[0, 0] + stride * 0.5, m.bounds[0, 1], stride)
     ys = np.arange(m.bounds[1, 0] + stride * 0.5, m.bounds[1, 1], stride)

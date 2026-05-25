@@ -192,6 +192,9 @@ class Grid(BaseMap):
         self.wind_layers: List[Dict[str, Any]] = []
         self.wind_metadata: Dict[str, Any] = {}
         self.reference_altitude: Optional[float] = None
+        # Per-cell dense 2D wind arrays (shape (W,H)), set by set_dense_wind_2d()
+        self._dense_wind_x: Optional[np.ndarray] = None
+        self._dense_wind_y: Optional[np.ndarray] = None
 
         self.inflation_radius = inflation_radius
         if self.inflation_radius >= 1:
@@ -305,13 +308,66 @@ class Grid(BaseMap):
         self.wind_layers = []
         self.wind_metadata = {}
         self.reference_altitude = None
+        self._dense_wind_x = None
+        self._dense_wind_y = None
+
+    def set_dense_wind_2d(self, wind_x: "np.ndarray", wind_y: "np.ndarray") -> None:
+        """Attach per-cell 2D wind vectors directly.
+
+        ``wind_x`` and ``wind_y`` must be float arrays of shape ``(W, H)``
+        matching the grid dimensions.  After calling, ``has_wind_field()``
+        returns True and ``wind_at_point`` queries these arrays in O(1).
+        """
+        if wind_x.shape != (self.shape[0], self.shape[1]) or wind_y.shape != wind_x.shape:
+            raise ValueError(
+                f"wind arrays must have shape {tuple(self.shape)}, got {wind_x.shape} / {wind_y.shape}"
+            )
+        self._dense_wind_x = np.asarray(wind_x, dtype=float)
+        self._dense_wind_y = np.asarray(wind_y, dtype=float)
+        self.wind2d_enabled = True   # for 2D duck-typing compatibility
+        self.wind_field_enabled = True
+
+    def set_wind_layers_2d(
+        self,
+        base: tuple = (0.0, 0.0),
+        layers: list = None,
+    ) -> None:
+        """Bridge: accept old-style duck-typed layers, convert to dense wind.
+
+        ``layers`` is a list of dicts with ``"bounds"`` and ``"vector"`` keys
+        (the pre-dense-wind format).  Internally rasterises all layers into
+        a dense array and calls ``set_dense_wind_2d``.
+        """
+        W, H = int(self.shape[0]), int(self.shape[1])
+        wx = np.full((W, H), float(base[0]), dtype=float)
+        wy = np.full((W, H), float(base[1]), dtype=float)
+        for layer in (layers or []):
+            v = np.asarray(layer["vector"], dtype=float)
+            (x0, x1), (y0, y1) = layer["bounds"]
+            x0i, x1i = max(0, int(x0)), min(W, int(x1) + 1)
+            y0i, y1i = max(0, int(y0)), min(H, int(y1) + 1)
+            wx[x0i:x1i, y0i:y1i] += v[0]
+            wy[x0i:x1i, y0i:y1i] += v[1]
+        self.set_dense_wind_2d(wx, wy)
+
+    def has_dense_wind_2d(self) -> bool:
+        return self._dense_wind_x is not None
 
     def has_wind_field(self) -> bool:
-        return bool(self.wind_field_enabled)
+        return bool(self.wind_field_enabled or self._dense_wind_x is not None)
 
     def wind_at_point(self, point: Tuple[float, ...], map_frame: bool = True) -> np.ndarray:
+        # --- 2D dense wind: O(1) per-cell lookup ---
+        if self._dense_wind_x is not None:
+            pm = tuple(float(v) for v in (point if map_frame else self.world_to_map(point, discrete=False)))
+            x, y = int(pm[0]), int(pm[1])
+            if 0 <= x < self.shape[0] and 0 <= y < self.shape[1] and self.is_expandable((x, y)):
+                return np.array([self._dense_wind_x[x, y], self._dense_wind_y[x, y]], dtype=float)
+            return np.zeros(max(2, self.dim), dtype=float)
+
+        # --- 3D layer-based wind ---
         if self.dim != 3:
-            raise ValueError("Wind field is only supported for 3D Grid maps.")
+            raise ValueError("Wind field is only supported for 3D Grid maps or via set_dense_wind_2d().")
         point_map = tuple(float(v) for v in (point if map_frame else self.world_to_map(point, discrete=False)))
         if not self.within_bounds(self.point_float_to_int(point_map)):
             raise ValueError(f"Point {point} is outside map bounds.")

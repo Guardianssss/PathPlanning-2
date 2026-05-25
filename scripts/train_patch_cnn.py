@@ -102,10 +102,12 @@ def parse_args():
     p = argparse.ArgumentParser(description="Train lightweight PatchCNN.")
     p.add_argument("-d", "--dataset", type=str,
                    default=str(PROJECT_ROOT / "datasets" / "sampling_patch_v1"))
-    p.add_argument("-e", "--epochs", type=int, default=30)
+    p.add_argument("-e", "--epochs", type=int, default=40)
     p.add_argument("--batch-size", type=int, default=128)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--weight-decay", type=float, default=1e-4)
+    p.add_argument("--early-stop", type=int, default=10,
+                   help="Stop if val_loss doesn't improve for N epochs")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("-o", "--output", type=str,
                    default=str(PROJECT_ROOT / "models" / "patch_cnn.pt"))
@@ -139,7 +141,9 @@ def main():
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
 
     best_val_loss = float("inf")
+    best_epoch = 0
     best_state = None
+    no_improve = 0
 
     for epoch in range(1, args.epochs + 1):
         model.train()
@@ -174,9 +178,17 @@ def main():
         print(f"epoch {epoch:03d}  train_loss={train_loss:.4f}  "
               f"val_loss={val_loss:.4f}  val_auc={auc:.4f}")
 
-        if val_loss < best_val_loss:
+        if val_loss < best_val_loss - 1e-6:
             best_val_loss = val_loss
+            best_epoch = epoch
             best_state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
+            no_improve = 0
+        else:
+            no_improve += 1
+
+        if no_improve >= args.early_stop:
+            print(f"Early stopping at epoch {epoch} (no improvement for {args.early_stop} epochs)")
+            break
 
     if best_state is None:
         raise RuntimeError("Training did not produce a checkpoint.")
@@ -192,7 +204,7 @@ def main():
         out_path,
     )
     print(f"Saved: {out_path}")
-    print(f"Best val loss: {best_val_loss:.4f}")
+    print(f"Best val loss: {best_val_loss:.4f}  (epoch {best_epoch})")
     print(f"Parameters: {sum(p.numel() for p in model.parameters())}")
 
 

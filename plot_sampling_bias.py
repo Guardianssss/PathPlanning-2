@@ -31,7 +31,7 @@ from python_motion_planning.common import Grid, TYPES
 # (wind built directly in configure_wind for diagonal split)
 
 START = (5, 5)
-GOAL = (20, 80)
+GOAL = (20, 90)
 MAX_STEP = 2500
 MODEL_PATH = r"D:\UAV\PathPlanning-2\models\patch_cnn_v6.pt"
 

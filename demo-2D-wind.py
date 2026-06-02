@@ -152,13 +152,6 @@ def parse_args() -> argparse.Namespace:
 
     # Innovation parameters
     p.add_argument("--wind-aware-sample-rate", type=float, default=0.35)
-    p.add_argument("--use-nn-guided-sample", action="store_true",
-                   help="Enable neural-guided sampling heatmap.")
-    p.add_argument("--nn-guided-sample-rate", type=float, default=0.35)
-    p.add_argument("--nn-model-path", type=str, default=None,
-                   help="PyTorch CNN checkpoint (.pt/.pth) for neural-guided sampling.")
-    p.add_argument("--nn-device", type=str, default="cpu",
-                   help="Device for PyTorch CNN inference, e.g. cpu or cuda.")
     p.add_argument("--wind-base-step", type=float, default=2.0)
     p.add_argument("--wind-gradient-threshold", type=float, default=0.40)
     p.add_argument("--wind-max-refine-depth", type=int, default=4)
@@ -237,12 +230,6 @@ def print_summary(
             print(f"{label:<14} : {float(info[key]):.3f}")
     if "wind_samples_saved" in info:
         print(f"Wind queries saved (vs uniform) : {info['wind_samples_saved']}")
-    if "nn_model_source" in info:
-        print(f"NN sampling source           : {info['nn_model_source']}")
-    if "nn_heatmap_entropy" in info:
-        print(f"NN heatmap entropy           : {float(info['nn_heatmap_entropy']):.3f}")
-    if "nn_peak_probability" in info:
-        print(f"NN peak probability          : {float(info['nn_peak_probability']):.6f}")
 
 
 # ---------------------------------------------------------------------------
@@ -346,10 +333,6 @@ def main() -> None:
         tailwind_speed_bonus=args.tailwind_speed_bonus,
         headwind_speed_penalty=args.headwind_speed_penalty,
         wind_aware_sample_rate=args.wind_aware_sample_rate,
-        use_nn_guided_sample=args.use_nn_guided_sample,
-        nn_guided_sample_rate=args.nn_guided_sample_rate,
-        nn_model_path=args.nn_model_path,
-        nn_device=args.nn_device,
         wind_base_step=args.wind_base_step,
         wind_gradient_threshold=args.wind_gradient_threshold,
         wind_max_refine_depth=args.wind_max_refine_depth,

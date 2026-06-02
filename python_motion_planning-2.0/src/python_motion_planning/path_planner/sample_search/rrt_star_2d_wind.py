@@ -18,7 +18,6 @@ import numpy as np
 
 from python_motion_planning.common import Grid, Node
 from python_motion_planning.path_planner.base_path_planner import PlanResult
-from python_motion_planning.path_planner.sample_search.nn_sampling_2d import NeuralSamplingHeatmap2D
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch import PatchCNNSampler
 from python_motion_planning.path_planner.sample_search.rrt import TreeType
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar, RRTStarPathInfoType
@@ -153,11 +152,6 @@ class WindAwareRRTStar2DPathInfoType(RRTStarPathInfoType, total=False):
     energy_like_cost: float
     wind_samples_saved: int
     post_optimized: bool
-    nn_guided_sampling: bool
-    nn_model_source: str
-    nn_model_path: Optional[str]
-    nn_heatmap_entropy: float
-    nn_peak_probability: float
 
 
 # ---------------------------------------------------------------------------
@@ -197,16 +191,13 @@ class WindAwareRRTStar2D(RRTStar):
         use_wind_aware_sample: bool = True,
         wind_aware_sample_rate: float = 0.35,
         favorability_stride: int = 12,
-        use_nn_guided_sample: bool = False,
-        nn_guided_sample_rate: float = 0.35,
-        nn_model_path: Optional[str] = None,
-        nn_device: str = "cpu",
         # Patch CNN (25x25 lightweight)
         use_nn_patch_sample: bool = False,
         nn_patch_sample_rate: float = 0.35,
         nn_patch_model_path: Optional[str] = None,
         nn_patch_device: str = "cpu",
         nn_patch_num_candidates: int = 20,
+        nn_patch_use_wind_gradient: bool = True,
         # Innovation #3 — adaptive wind sampling
         use_adaptive_wind_sampling: bool = True,
         wind_base_step: float = 2.0,
@@ -243,19 +234,13 @@ class WindAwareRRTStar2D(RRTStar):
         self.wind_aware_sample_rate = wind_aware_sample_rate
         self.favorability_stride = favorability_stride
         self._favorability_grid: Optional[np.ndarray] = None  # built lazily
-        self.use_nn_guided_sample = use_nn_guided_sample
-        self.nn_guided_sample_rate = nn_guided_sample_rate
-        self.nn_model_path = nn_model_path
-        self.nn_device = nn_device
-        self.nn_model: Optional[NeuralSamplingHeatmap2D] = None
-        self._nn_probability_grid: Optional[np.ndarray] = None
-        self._nn_metadata: Dict[str, object] = {}
         # Patch CNN
         self.use_nn_patch_sample = use_nn_patch_sample
         self.nn_patch_sample_rate = nn_patch_sample_rate
         self.nn_patch_model_path = nn_patch_model_path
         self.nn_patch_device = nn_patch_device
         self.nn_patch_num_candidates = nn_patch_num_candidates
+        self.nn_patch_use_wind_gradient = nn_patch_use_wind_gradient
         self._patch_sampler: Optional[PatchCNNSampler] = None
         # Innovation #3
         self.use_adaptive_wind_sampling = use_adaptive_wind_sampling
@@ -288,7 +273,6 @@ class WindAwareRRTStar2D(RRTStar):
         self._total_wind_samples = 0
         self._total_wind_queries = 0
         self._build_favorability_grid()
-        self._build_nn_guidance_grid()
 
         self.best_results = (
             self.failed_info[0],
@@ -411,12 +395,6 @@ class WindAwareRRTStar2D(RRTStar):
         best_info["total_step"] = i
         best_info["expand"] = self._tree
         best_info["wind_samples_saved"] = self._estimate_saved_samples()
-        if self._nn_metadata:
-            best_info["nn_guided_sampling"] = bool(self.use_nn_guided_sample)
-            best_info["nn_model_source"] = str(self._nn_metadata.get("source", "pytorch-cnn"))
-            best_info["nn_model_path"] = cast(Optional[str], self._nn_metadata.get("model_path"))
-            best_info["nn_heatmap_entropy"] = float(self._nn_metadata.get("entropy", 0.0))
-            best_info["nn_peak_probability"] = float(self._nn_metadata.get("peak_probability", 0.0))
         return self.best_results[0], best_info
 
     # ------------------------------------------------------------------
@@ -475,27 +453,6 @@ class WindAwareRRTStar2D(RRTStar):
 
         self._favorability_grid = grid
 
-    def _build_nn_guidance_grid(self) -> None:
-        self._nn_probability_grid = None
-        self._nn_metadata = {}
-        if not self.use_nn_guided_sample:
-            return
-        if not self.nn_model_path:
-            raise ValueError("nn_model_path is required when use_nn_guided_sample=True.")
-        if self.nn_model is None:
-            self.nn_model = NeuralSamplingHeatmap2D(
-                model_path=self.nn_model_path,
-                device=self.nn_device,
-            )
-        probs, metadata = self.nn_model.predict_distribution(
-            self.map_,
-            cast(Tuple[int, int], tuple(int(v) for v in self.start[:2])),
-            cast(Tuple[int, int], tuple(int(v) for v in self.goal[:2])),
-        )
-        if np.any(probs > 0):
-            self._nn_probability_grid = probs
-            self._nn_metadata = self.nn_model.metadata_dict(metadata)
-
     def _sample_from_favorability(self) -> Tuple[float, float]:
         """Sample a point from the favorability-weighted cells.
 
@@ -523,11 +480,6 @@ class WindAwareRRTStar2D(RRTStar):
         y = random.uniform(-0.5, self.map_.shape[1] - 0.5)
         return (x, y)
 
-    def _sample_from_nn_guidance(self) -> Tuple[float, float]:
-        if self._nn_probability_grid is None:
-            return self._sample_uniform_point_2d()
-        return self.nn_model.sample_point(self._nn_probability_grid, discrete=self.discrete)
-
     def _init_patch_sampler(self) -> None:
         if self._patch_sampler is not None:
             return
@@ -536,6 +488,8 @@ class WindAwareRRTStar2D(RRTStar):
         self._patch_sampler = PatchCNNSampler(
             model_path=self.nn_patch_model_path,
             device=self.nn_patch_device,
+            use_sampling_history=not self.nn_patch_use_wind_gradient,
+            use_wind_gradient=self.nn_patch_use_wind_gradient,
         )
 
     def _sample_from_nn_patch(self) -> Tuple[float, float]:
@@ -556,15 +510,12 @@ class WindAwareRRTStar2D(RRTStar):
 
         selector = random.random()
 
-        # Build cumulative thresholds (priority: PatchCNN > U-Net > Favorability > Uniform)
+        # Build cumulative thresholds (priority: PatchCNN > Favorability > Uniform)
         th_patch = self.nn_patch_sample_rate if self.use_nn_patch_sample and self.nn_patch_model_path else 0.0
-        th_nn = th_patch + self.nn_guided_sample_rate if self.use_nn_guided_sample and self._nn_probability_grid is not None else th_patch
-        th_fav = th_nn + self.wind_aware_sample_rate if self.use_wind_aware_sample and _has_wind_2d(self.map_) and self._favorability_cells else th_nn
+        th_fav = th_patch + self.wind_aware_sample_rate if self.use_wind_aware_sample and _has_wind_2d(self.map_) and self._favorability_cells else th_patch
 
         if selector < th_patch:
             point = self._sample_from_nn_patch()
-        elif selector < th_nn:
-            point = self._sample_from_nn_guidance()
         elif selector < th_fav:
             point = self._sample_from_favorability()
         else:
@@ -811,12 +762,6 @@ class WindAwareRRTStar2D(RRTStar):
         info["length_cost"] = totals["length_cost"]
         info["energy_like_cost"] = totals["energy_like_cost"]
         info["post_optimized"] = final_path != raw_path
-        if self._nn_metadata:
-            info["nn_guided_sampling"] = bool(self.use_nn_guided_sample)
-            info["nn_model_source"] = str(self._nn_metadata.get("source", "pytorch-cnn"))
-            info["nn_model_path"] = cast(Optional[str], self._nn_metadata.get("model_path"))
-            info["nn_heatmap_entropy"] = float(self._nn_metadata.get("entropy", 0.0))
-            info["nn_peak_probability"] = float(self._nn_metadata.get("peak_probability", 0.0))
         return info
 
     # ------------------------------------------------------------------
@@ -867,12 +812,6 @@ class WindAwareRRTStar2D(RRTStar):
             "energy_like_cost": totals["energy_like_cost"],
             "post_optimized": False,
         }
-        if self._nn_metadata:
-            info["nn_guided_sampling"] = bool(self.use_nn_guided_sample)
-            info["nn_model_source"] = str(self._nn_metadata.get("source", "pytorch-cnn"))
-            info["nn_model_path"] = cast(Optional[str], self._nn_metadata.get("model_path"))
-            info["nn_heatmap_entropy"] = float(self._nn_metadata.get("entropy", 0.0))
-            info["nn_peak_probability"] = float(self._nn_metadata.get("peak_probability", 0.0))
         return path, info
 
     def _propagate_wind_costs(self, node: Node) -> None:

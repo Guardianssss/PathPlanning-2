@@ -30,7 +30,7 @@ python demo-2D.py --planner voronoi --map map2D1
 ```bash
 python demo-2D.py --planner astar --map map2D5 --start 5 5 --goal 95 95
 python demo-2D.py --planner rrt_star_tangent --map map2D3 --inflate-radius 1
-python demo-2D.py --planner rrt_connect --map map2D4 --no-tree
+python demo-2D.py --planner rrt_connect --map map2D3 --no-tree
 python demo-2D.py --planner astar --map map2D2 --no-show
 ```
 
@@ -230,7 +230,7 @@ python demo-3D-complex.py --planner astar --no-show --headwind-weight 1.5 --risk
 | `map2D1` | `map2D-1.py` | 水平条状障碍物 |
 | `map2D2` | `map2D-2.py` | 密集随机矩形障碍 |
 | `map2D3` | `map2D-3.py` | 密集障碍变体 |
-| `map2D4` | `map2D-4.py` | 密集障碍变体 |
+| `map2D4` | `map2D-4.py` | 中心块+对角簇障碍 |
 | `map2D5` | `map2D-5.py` | 密集障碍变体 |
 
 ### 3D 地图

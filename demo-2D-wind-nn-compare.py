@@ -1,16 +1,16 @@
 """
 @file: demo-2D-wind-nn-compare.py
-@brief: Side-by-side — Favorability (linear) vs PatchCNN v2 (5ch, continuous labels).
+@brief: Side-by-side — Favorability (linear) vs PatchCNN v7 (6ch, wind_gradient).
 
 Left:  Wind-aware RRT* with linear favorability bias.
-Right: Wind-aware RRT* with PatchCNN v2 — 5ch input, wind-cost-weighted
+Right: Wind-aware RRT* with PatchCNN v7 — 6ch input (wind_gradient channel),
        continuous labels, hard negatives, progress channel.
        Background heatmap = PatchCNN score per cell (plasma colormap).
 
 Usage:
   python demo-2D-wind-nn-compare.py
   python demo-2D-wind-nn-compare.py --map map2D2 --seed 42 --save --no-show
-  python demo-2D-wind-nn-compare.py --nn-patch-model models/patch_cnn_v2.pt
+  python demo-2D-wind-nn-compare.py --nn-patch-model models/patch_cnn_v7.pt
 """
 
 import argparse
@@ -48,7 +48,7 @@ MAP_FILES = {
     "map2D5": PROJECT_ROOT / "map2D-5.py",
 }
 
-DEFAULT_MODEL = str(PROJECT_ROOT / "models" / "patch_cnn_v2.pt")
+DEFAULT_MODEL = str(PROJECT_ROOT / "models" / "patch_cnn_v7.pt")
 
 # ---------------------------------------------------------------------------
 # Wind helpers
@@ -60,15 +60,34 @@ def configure_wind_field(map_: Grid) -> None:
     y0, y1 = float(bounds[1, 0]), float(bounds[1, 1])
     cx, cy = x0 + 0.52 * (x1 - x0), y0 + 0.48 * (y1 - y0)
     w, h = x1 - x0, y1 - y0
-    map_.wind2d_enabled = True
-    map_.wind2d_base = np.asarray((1.2, 0.25), dtype=float)
-    map_.wind2d_layers = [
+    # Build dense wind arrays
+    W, H = int(map_.shape[0]), int(map_.shape[1])
+    base_wx, base_wy = 1.2, 0.25
+    wx = np.full((W, H), base_wx, dtype=np.float32)
+    wy = np.full((W, H), base_wy, dtype=np.float32)
+    layers = [
         {"bounds": ((x0 + 0.20 * w, x0 + 0.82 * w), (y0 + 0.18 * h, y0 + 0.82 * h)),
-         "vector": (0.55, 0.15), "label": "Urban flow"},
+         "vector": (0.55, 0.15)},
         {"bounds": ((cx - 0.16 * w, cx + 0.16 * w), (cy - 0.15 * h, cy + 0.15 * h)),
-         "vector": (-1.85, 0.70), "label": "Disturbed zone"},
+         "vector": (-1.85, 0.70)},
         {"bounds": ((x0 + 0.10 * w, x0 + 0.92 * w), (cy - 0.08 * h, cy + 0.08 * h)),
-         "vector": (0.85, 0.0), "label": "Corridor assist"},
+         "vector": (0.85, 0.0)},
+    ]
+    for ix in range(W):
+        for iy in range(H):
+            for layer in layers:
+                bx, by = layer["bounds"]
+                if bx[0] <= ix <= bx[1] and by[0] <= iy <= by[1]:
+                    vx, vy = layer["vector"]
+                    wx[ix, iy] += vx
+                    wy[ix, iy] += vy
+    map_.set_dense_wind_2d(wx, wy)
+    # Also set duck-typed layers for quiver visualization
+    map_.wind2d_enabled = True
+    map_.wind2d_base = np.asarray((base_wx, base_wy), dtype=float)
+    map_.wind2d_layers = [
+        {"bounds": l["bounds"], "vector": l["vector"], "label": ""}
+        for l in layers
     ]
     map_.wind2d_metadata = {"default_stride": 10, "speed_unit": "m/s"}
 
@@ -111,7 +130,7 @@ def compute_patch_cnn_heatmap(map_, start, goal, model_path, stride=4):
     model.load_state_dict(ckpt["state_dict"])
     model.eval()
 
-    extractor = PatchFeatureExtractor()
+    extractor = PatchFeatureExtractor(use_sampling_history=False, use_wind_gradient=True)
     extractor.build_full_features(map_, start, goal)
 
     W, H = int(map_.shape[0]), int(map_.shape[1])
@@ -266,7 +285,7 @@ def main():
     # ===== Print =====
     print(f"\nFavorability:     cost={d_fav.get('cost',0):.1f}  len={d_fav.get('length',0):.1f}  "
           f"wind={d_fav.get('wind_cost',0):.1f}  time={t_fav:.1f}s  tree={len(tree_fav)} edges")
-    print(f"PatchCNN v2:      cost={d_nn.get('cost',0):.1f}  len={d_nn.get('length',0):.1f}  "
+    print(f"PatchCNN v7:      cost={d_nn.get('cost',0):.1f}  len={d_nn.get('length',0):.1f}  "
           f"wind={d_nn.get('wind_cost',0):.1f}  time={t_nn:.1f}s  tree={len(tree_nn)} edges")
 
     # ===== Plot =====
@@ -277,11 +296,11 @@ def main():
                f"len={d_fav.get('length',0):.0f}  wind={d_fav.get('wind_cost',0):.0f}")
 
     plot_panel(axes[1], map_R, path_nn, tree_nn,
-               f"Scheme B: PatchCNN v2 (learned)  |  cost={d_nn.get('cost',0):.0f}  "
+               f"Scheme B: PatchCNN v7 (wind_gradient)  |  cost={d_nn.get('cost',0):.0f}  "
                f"len={d_nn.get('length',0):.0f}  wind={d_nn.get('wind_cost',0):.0f}",
                heatmap=hm)
 
-    fig.suptitle("Sampling: Favorability  vs  PatchCNN v2  (same map, same seed)",
+    fig.suptitle("Sampling: Favorability  vs  PatchCNN v7  (same map, same seed)",
                  fontsize=13, fontweight="bold")
 
     if args.save:

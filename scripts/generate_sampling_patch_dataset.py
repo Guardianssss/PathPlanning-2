@@ -243,7 +243,7 @@ def main():
     train_dir.mkdir(parents=True, exist_ok=True)
     val_dir.mkdir(parents=True, exist_ok=True)
 
-    extractor = PatchFeatureExtractor(wind_scale=1.5)
+    extractor = PatchFeatureExtractor(wind_scale=1.5, use_sampling_history=False, use_wind_gradient=True)
     num_val = max(1, int(args.num_maps * args.val_ratio))
     num_train = args.num_maps - num_val
 

@@ -31,6 +31,7 @@ if str(LOCAL_PACKAGE_SRC) not in sys.path:
     sys.path.insert(0, str(LOCAL_PACKAGE_SRC))
 
 from python_motion_planning.common import Grid, TYPES
+from python_motion_planning.common.visualizer.wind_quiver import plot_wind_quiver
 from python_motion_planning.path_planner.sample_search.rrt_star_2d_wind import (
     WindAwareRRTStar2D,
 )
@@ -173,9 +174,7 @@ def plot_panel(ax, map_, path, tree, title, heatmap=None):
                        extent=[0, 100, 0, 100], zorder=2, vmin=0, vmax=1)
         plt.colorbar(hm, ax=ax, fraction=0.04, pad=0.02, label="PatchCNN score")
 
-    qx, qy, qu, qv, qs = quiver_data(map_)
-    ax.quiver(qx, qy, qu, qv, qs, cmap="coolwarm", angles="xy", scale_units="xy",
-              scale=0.6, width=0.005, alpha=0.65, zorder=3)
+    plot_wind_quiver(ax, map_, stride=5, min_speed=0.5)
 
     for node in tree.values():
         if node.parent is not None:

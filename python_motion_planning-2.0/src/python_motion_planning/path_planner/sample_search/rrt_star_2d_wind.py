@@ -153,6 +153,8 @@ class WindAwareRRTStar2DPathInfoType(RRTStarPathInfoType, total=False):
     energy_like_cost: float
     wind_samples_saved: int
     post_optimized: bool
+    tree_adaptive_updates: int
+    steer_adapt_ratio: float
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +194,14 @@ class WindAwareRRTStar2D(RRTStar):
         use_wind_aware_sample: bool = True,
         wind_aware_sample_rate: float = 0.35,
         favorability_stride: int = 12,
+        # Innovation #1 enhanced — local directional favorability
+        use_local_favorability: bool = True,
+        esdf_blend_clearance: float = 5.0,
+        # Innovation #4 — tree-topology adaptive sampling
+        use_tree_adaptive_sample: bool = True,
+        tree_adaptive_interval: int = 200,
+        tree_density_sigma: float = 15.0,
+        tree_exploration_weight: float = 0.3,
         # Patch CNN (25x25 lightweight)
         use_nn_patch_sample: bool = False,
         nn_patch_sample_rate: float = 0.35,
@@ -217,6 +227,13 @@ class WindAwareRRTStar2D(RRTStar):
         # Optimization budget (continue after first success)
         optimize_after_first_success_factor: float = 3.0,
         min_optimize_steps: int = 1200,
+        # Informed-RRT* ellipsoidal sampling
+        use_informed_sampling: bool = False,
+        # Innovation #5 — adaptive steer distance based on wind gradient
+        use_adaptive_steer: bool = False,
+        adaptive_min_step: float = 1.5,
+        steer_gradient_threshold: float = 0.40,
+        steer_gradient_sample_dist: float = 2.0,
         **kwargs,
     ) -> None:
         default_stop = kwargs.pop("stop_func", None)
@@ -241,6 +258,16 @@ class WindAwareRRTStar2D(RRTStar):
         self.wind_aware_sample_rate = wind_aware_sample_rate
         self.favorability_stride = favorability_stride
         self._favorability_grid: Optional[np.ndarray] = None  # built lazily
+        self._favorability_cell_weights: Optional[np.ndarray] = None  # dynamic weights for tree-adaptive
+        # Innovation #1 enhanced — local directional favorability
+        self.use_local_favorability = use_local_favorability
+        self.esdf_blend_clearance = esdf_blend_clearance
+        # Innovation #4 — tree-topology adaptive sampling
+        self.use_tree_adaptive_sample = use_tree_adaptive_sample
+        self.tree_adaptive_interval = tree_adaptive_interval
+        self.tree_density_sigma = tree_density_sigma
+        self.tree_exploration_weight = tree_exploration_weight
+        self._tree_adaptive_updates: int = 0
         # Patch CNN
         self.use_nn_patch_sample = use_nn_patch_sample
         self.nn_patch_sample_rate = nn_patch_sample_rate
@@ -268,6 +295,20 @@ class WindAwareRRTStar2D(RRTStar):
         # Optimization budget
         self.optimize_after_first_success_factor = optimize_after_first_success_factor
         self.min_optimize_steps = min_optimize_steps
+        # Informed-RRT*
+        self.use_informed_sampling = use_informed_sampling
+        self._informed_c_max: float = float("inf")
+        self._informed_c_max_wind: float = float("inf")
+        self._informed_c_min: float = float(np.linalg.norm(
+            np.asarray(self.goal, dtype=float) - np.asarray(self.start, dtype=float)
+        ))
+        # Innovation #5 — adaptive steer distance
+        self.use_adaptive_steer = use_adaptive_steer
+        self.adaptive_min_step = adaptive_min_step
+        self.steer_gradient_threshold = steer_gradient_threshold
+        self.steer_gradient_sample_dist = steer_gradient_sample_dist
+        self._steer_adapt_count: int = 0
+        self._steer_total_count: int = 0
         # Internal state
         self._total_wind_samples: int = 0
         self._total_wind_queries: int = 0
@@ -317,6 +358,13 @@ class WindAwareRRTStar2D(RRTStar):
             if self.stop_func(i, first_success_i, self.max_sample_step):
                 break
             i += 1
+
+            # Innovation #4: periodic tree-topology adaptive weight update
+            if (self.use_tree_adaptive_sample
+                    and self.use_wind_aware_sample
+                    and self._favorability_cells
+                    and i % self.tree_adaptive_interval == 0):
+                self._update_tree_adaptive_weights()
 
             node_rand = self._generate_random_node()
             if node_rand.current in self._tree:
@@ -403,25 +451,135 @@ class WindAwareRRTStar2D(RRTStar):
                         final_info["total_step"] = i
                         final_info["expand"] = self._tree
                         final_info["wind_samples_saved"] = self._estimate_saved_samples()
+                        final_info["tree_adaptive_updates"] = self._tree_adaptive_updates
+                        final_info["steer_adapt_ratio"] = (
+                            self._steer_adapt_count / max(1, self._steer_total_count)
+                        )
                         self.best_results = final_path, final_info
+                        self._update_informed_cost()
 
         best_info = cast(WindAwareRRTStar2DPathInfoType, dict(self.best_results[1]))
         best_info["total_step"] = i
         best_info["expand"] = self._tree
         best_info["wind_samples_saved"] = self._estimate_saved_samples()
+        best_info["tree_adaptive_updates"] = self._tree_adaptive_updates
+        best_info["steer_adapt_ratio"] = (
+            self._steer_adapt_count / max(1, self._steer_total_count)
+        )
         return self.best_results[0], best_info
 
     # ------------------------------------------------------------------
     # Innovation #1: Wind-aware sampling bias
     # ------------------------------------------------------------------
 
+    def _compute_nav_directions(
+        self, stride: int, nx: int, ny: int,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Compute Navigation Function gradient directions and ESDF gradient
+        directions at each favorability grid cell center.
+
+        The Navigation Function is the distance transform of free space from
+        the goal — its gradient points toward the goal while naturally flowing
+        around obstacles (like water finding the path of least resistance).
+
+        Returns:
+            nav_dirs: shape (nx, ny, 2) — unit direction toward goal via
+                      Navigation Function gradient. Zero where undefined.
+            esdf_dirs: shape (nx, ny, 2) — unit direction away from nearest
+                       obstacle (ESDF gradient). Zero where undefined.
+        """
+        from scipy import ndimage as _nd
+
+        x_bounds = self.map_.bounds[0]
+        y_bounds = self.map_.bounds[1]
+        gx, gy = self.map_.world_to_map(self.goal, discrete=True)
+        gx = int(np.clip(gx, 0, self.map_.shape[0] - 1))
+        gy = int(np.clip(gy, 0, self.map_.shape[1] - 1))
+
+        # --- Navigation Function: distance from each free cell to goal ---
+        free_mask = (self.map_.type_map.data == 0).astype(np.float64)
+        free_mask_inv = 1.0 - free_mask  # obstacles=1, free=0
+        # distance_transform_edt on inverted mask: obstacle cells get 0,
+        # free cells get distance to nearest obstacle cell (which is 0 in the
+        # inverted sense).  We want distance *from* goal, so we place a seed.
+        goal_dist = _nd.distance_transform_edt(free_mask_inv)
+        # Invert: cells close to goal get small values, far cells get large.
+        # Actually, we want: for each free cell, the shortest-path distance to
+        # the goal through free space. The simplest proxy is the EDT of the
+        # complement of the goal point within free space.
+        # Build a binary mask with only the goal cell as "source":
+        goal_mask = np.ones_like(free_mask)
+        goal_mask[gx, gy] = 0.0
+        # EDT: each cell gets distance to nearest 0-cell (the goal)
+        # But obstacles should be infinite (blocked). Use free_mask to filter.
+        raw_dist = _nd.distance_transform_edt(goal_mask)
+        # Block obstacle interiors — set to large value
+        raw_dist[free_mask < 0.5] = raw_dist.max() + 100.0
+        nav_fn = raw_dist
+
+        # Gradient of navigation function (points away from goal in terms of
+        # distance, so negate to get direction *toward* goal)
+        gy_grad, gx_grad = np.gradient(nav_fn)  # np.gradient returns [axis0, axis1]
+        nav_dx = -gx_grad  # negate: toward goal
+        nav_dy = -gy_grad
+        nav_mag = np.sqrt(nav_dx ** 2 + nav_dy ** 2)
+        nav_mag_safe = np.where(nav_mag > 1e-8, nav_mag, 1.0)
+        nav_dx /= nav_mag_safe
+        nav_dy /= nav_mag_safe
+        nav_dx[nav_mag < 1e-8] = 0.0
+        nav_dy[nav_mag < 1e-8] = 0.0
+
+        # --- ESDF gradient: direction away from nearest obstacle ---
+        esdf = self.map_.esdf
+        if esdf is None or esdf.size == 0:
+            esdf_dirs = np.zeros((nx, ny, 2), dtype=float)
+        else:
+            # Smooth ESDF slightly for stable gradients
+            esdf_smooth = _nd.gaussian_filter(esdf.astype(np.float64), sigma=1.0)
+            esdf_gy, esdf_gx = np.gradient(esdf_smooth)
+            esdf_mag = np.sqrt(esdf_gx ** 2 + esdf_gy ** 2)
+            esdf_mag_safe = np.where(esdf_mag > 1e-6, esdf_mag, 1.0)
+            esdf_dx = esdf_gx / esdf_mag_safe
+            esdf_dy = esdf_gy / esdf_mag_safe
+            esdf_dx[esdf_mag < 1e-6] = 0.0
+            esdf_dy[esdf_mag < 1e-6] = 0.0
+
+        # Sample at favorability grid cell centers
+        nav_dirs = np.zeros((nx, ny, 2), dtype=float)
+        esdf_dirs = np.zeros((nx, ny, 2), dtype=float)
+
+        for ix in range(nx):
+            for iy in range(ny):
+                cx = x_bounds[0] + (ix + 0.5) * stride
+                cy = y_bounds[0] + (iy + 0.5) * stride
+                pm = self.map_.world_to_map((cx, cy), discrete=True)
+                if not self.map_.within_bounds(pm):
+                    continue
+                mx, my = int(pm[0]), int(pm[1])
+                if nav_mag[mx, my] > 1e-8:
+                    nav_dirs[ix, iy, 0] = nav_dx[mx, my]
+                    nav_dirs[ix, iy, 1] = nav_dy[mx, my]
+                if esdf is not None and esdf.size > 0:
+                    esdf_dirs[ix, iy, 0] = esdf_dx[mx, my]
+                    esdf_dirs[ix, iy, 1] = esdf_dy[mx, my]
+
+        return nav_dirs, esdf_dirs
+
     def _build_favorability_grid(self) -> None:
         """Pre-compute a low-resolution favorability heatmap over free space.
 
-        favorability = dot(wind_vector, direction_start→goal) / (|wind| + ε)
+        When *use_local_favorability* is enabled, the direction used for the
+        dot product is a blend of:
+          - Navigation Function gradient (toward goal, flowing around obstacles)
+          - ESDF gradient (away from nearest obstacle, weighted by proximity)
 
-        Positive → tailwind region (favorable).
-        Negative → headwind region (should be sampled less).
+        This replaces the fixed global start→goal direction with a locally
+        obstacle-aware direction, so the favorability reflects the *actual*
+        best heading at each point rather than the idealized straight line.
+
+        Additionally, when *use_tree_adaptive_sample* is enabled, dynamic
+        weights are applied that penalize tree-dense regions and boost
+        under-explored regions (updated periodically during planning).
         """
         if not _has_wind_2d(self.map_):
             self._favorability_grid = None
@@ -442,9 +600,20 @@ class WindAwareRRTStar2D(RRTStar):
         nx = max(2, int((x_bounds[1] - x_bounds[0]) / stride))
         ny = max(2, int((y_bounds[1] - y_bounds[0]) / stride))
 
+        # Pre-compute local directions (Navigation Function + ESDF gradient)
+        nav_dirs = None
+        esdf_dirs = None
+        if self.use_local_favorability:
+            # Ensure ESDF is available
+            if self.map_.esdf is None or self.map_.esdf.size == 0:
+                self.map_.update_esdf()
+            nav_dirs, esdf_dirs = self._compute_nav_directions(stride, nx, ny)
+
         grid = np.full((nx, ny), -np.inf, dtype=float)
         self._favorability_cells: List[Tuple[Tuple[float, float], Tuple[float, float], float]] = []
+        self._favorability_cell_weights = np.ones(nx * ny, dtype=float)  # over-allocate, trimmed later
 
+        cell_idx = 0
         for ix in range(nx):
             for iy in range(ny):
                 cx = x_bounds[0] + (ix + 0.5) * stride
@@ -452,20 +621,124 @@ class WindAwareRRTStar2D(RRTStar):
                 pm = self.map_.world_to_map((cx, cy), discrete=True)
                 if not self.map_.within_bounds(pm) or self.map_.type_map[pm] != 0:
                     continue
+
+                # Determine local direction for favorability dot product
+                if nav_dirs is not None and esdf_dirs is not None:
+                    nav_d = nav_dirs[ix, iy]
+                    nav_d_norm = float(np.linalg.norm(nav_d))
+                    if nav_d_norm < 1e-8:
+                        local_dir = goal_unit  # fallback
+                    else:
+                        nav_d = nav_d / nav_d_norm
+                        # Blend with ESDF gradient near obstacles
+                        esdf_d = esdf_dirs[ix, iy]
+                        esdf_d_norm = float(np.linalg.norm(esdf_d))
+                        if esdf_d_norm > 1e-8:
+                            esdf_d = esdf_d / esdf_d_norm
+                            # Proximity weight: close to obstacle → more ESDF influence
+                            esdf_val = float(self.map_.esdf[int(pm[0]), int(pm[1])])
+                            alpha = np.exp(-max(0.0, esdf_val) / max(self.esdf_blend_clearance, 0.1))
+                            blend = (1.0 - alpha) * nav_d + alpha * esdf_d
+                            blend_norm = float(np.linalg.norm(blend))
+                            if blend_norm > 1e-8:
+                                local_dir = blend / blend_norm
+                            else:
+                                local_dir = nav_d
+                        else:
+                            local_dir = nav_d
+                else:
+                    local_dir = goal_unit  # original behavior
+
                 w = _wind_at_point_2d(self.map_, (cx, cy), map_frame=False)
                 w_norm = float(np.linalg.norm(w))
                 if w_norm < 0.05:
                     favorability = 0.0  # calm region — neutral
                 else:
-                    favorability = float(np.dot(w, goal_unit)) / (w_norm + 0.01)
+                    favorability = float(np.dot(w, local_dir)) / (w_norm + 0.01)
                 grid[ix, iy] = favorability
                 x0 = x_bounds[0] + ix * stride
                 x1 = x0 + stride
                 y0 = y_bounds[0] + iy * stride
                 y1 = y0 + stride
                 self._favorability_cells.append(((x0, x1), (y0, y1), favorability))
+                cell_idx += 1
 
+        # Trim dynamic weights to actual cell count
+        self._favorability_cell_weights = np.ones(len(self._favorability_cells), dtype=float)
+        self._tree_adaptive_updates = 0
         self._favorability_grid = grid
+
+    def _update_tree_adaptive_weights(self) -> None:
+        """Adjust favorability cell weights based on tree density.
+
+        Regions already explored by the tree (high node density) get lower
+        weights; under-explored regions get higher weights.  This encourages
+        the planner to sample in frontier areas rather than re-sampling where
+        the tree is already dense.
+
+        Uses a Gaussian kernel density estimate: each tree node contributes a
+        Gaussian bump centered at its position.  Cells with high accumulated
+        density are penalized; cells with low density are boosted.
+        """
+        if not self._favorability_cells or self._favorability_cell_weights is None:
+            return
+        if not self._tree:
+            return
+
+        stride = self.favorability_stride
+        x_bounds = self.map_.bounds[0]
+        y_bounds = self.map_.bounds[1]
+        sigma = self.tree_density_sigma
+
+        # Collect tree node positions
+        tree_positions = np.asarray(
+            [pos for pos in self._tree.keys()], dtype=float
+        )
+        if len(tree_positions) < 10:
+            return  # too few nodes to be meaningful
+
+        # Compute cell density on a coarse grid
+        nx = max(2, int((x_bounds[1] - x_bounds[0]) / stride))
+        ny = max(2, int((y_bounds[1] - y_bounds[0]) / stride))
+
+        density_grid = np.zeros((nx, ny), dtype=float)
+        for tx, ty in tree_positions:
+            ix = int((tx - x_bounds[0]) / stride)
+            iy = int((ty - y_bounds[0]) / stride)
+            if 0 <= ix < nx and 0 <= iy < ny:
+                density_grid[ix, iy] += 1.0
+
+        # Gaussian smooth the density grid
+        from scipy import ndimage as _nd
+        density_smooth = _nd.gaussian_filter(density_grid, sigma=sigma / stride)
+
+        # Normalize density to [0, 1]
+        d_max = float(density_smooth.max())
+        if d_max > 1e-9:
+            density_norm = density_smooth / d_max
+        else:
+            density_norm = density_smooth
+
+        # Compute per-cell weights:
+        # High density → low weight (penalize), low density → high weight (boost)
+        # Formula: weight = 1.0 - exploration_weight * density
+        # This keeps weights in [1 - exploration_weight, 1.0]
+        w = self.tree_exploration_weight
+        new_weights = np.ones(len(self._favorability_cells), dtype=float)
+        for idx, ((x0, x1), (y0, y1), _) in enumerate(self._favorability_cells):
+            ix = int(((x0 + x1) * 0.5 - x_bounds[0]) / stride)
+            iy = int(((y0 + y1) * 0.5 - y_bounds[0]) / stride)
+            ix = np.clip(ix, 0, nx - 1)
+            iy = np.clip(iy, 0, ny - 1)
+            d = float(density_norm[ix, iy])
+            new_weights[idx] = 1.0 - w * d
+
+        # Smooth update: blend with existing weights for stability
+        blend = 0.6  # how much of the new weights to apply
+        self._favorability_cell_weights = (
+            (1.0 - blend) * self._favorability_cell_weights + blend * new_weights
+        )
+        self._tree_adaptive_updates += 1
 
     def _sample_from_favorability(self) -> Tuple[float, float]:
         """Sample a point from the favorability-weighted cells.
@@ -473,11 +746,20 @@ class WindAwareRRTStar2D(RRTStar):
         Cells with higher favorability (tailwind) get higher selection probability.
         Cells with negative favorability (headwind) still get a chance with
         a minimum floor, so we don't completely exclude viable detour routes.
+
+        When tree-adaptive sampling is active, each cell's weight is further
+        multiplied by a dynamic factor that penalizes tree-dense regions and
+        boosts under-explored frontier regions.
         """
         if not self._favorability_cells:
             return self._sample_uniform_point_2d()
 
-        weights = np.asarray([max(0.05, f + 1.0) for _, _, f in self._favorability_cells], dtype=float)
+        base_weights = np.asarray([max(0.05, f + 1.0) for _, _, f in self._favorability_cells], dtype=float)
+        # Apply tree-adaptive dynamic weights if available
+        if self._favorability_cell_weights is not None and len(self._favorability_cell_weights) == len(base_weights):
+            weights = base_weights * self._favorability_cell_weights
+        else:
+            weights = base_weights
         total = float(weights.sum())
         if total <= 1e-9:
             return self._sample_uniform_point_2d()
@@ -494,6 +776,105 @@ class WindAwareRRTStar2D(RRTStar):
         y = random.uniform(-0.5, self.map_.shape[1] - 0.5)
         return (x, y)
 
+    def _sample_from_informed_ellipsoid(self) -> Tuple[float, float]:
+        """Informed-RRT* sampling within the wind-aware prolate hyperspheroid.
+
+        After finding a feasible path with cost c_max, sampling is restricted
+        to the ellipsoid with foci at start and goal.  When a wind field is
+        present, the semi-major axis is scaled by
+        ``wind_scale = c_max_wind / c_max_geom`` so that the ellipsoid covers
+        regions where a geometrically longer path may have lower wind cost.
+
+        If the sample falls outside map bounds, falls back to uniform.
+        """
+        c_max = self._informed_c_max
+        c_min = self._informed_c_min
+
+        if c_max >= float("inf") or c_max <= c_min:
+            return self._sample_uniform_point_2d()
+
+        # Wind-aware scaling: expand semi-major axis to account for wind cost
+        wind_scale = 1.0
+        if _has_wind_2d(self.map_) and self._informed_c_max_wind < float("inf") and c_max > 1e-9:
+            wind_scale = max(1.0, self._informed_c_max_wind / c_max)
+
+        # Ellipsoid parameters
+        a = (c_max / 2.0) * wind_scale
+        b_sq = a * a - (c_min / 2.0) ** 2
+        if b_sq <= 0:
+            return self._sample_uniform_point_2d()
+        b = math.sqrt(b_sq)
+
+        # Sample in unit ball (rejection sampling)
+        for _ in range(20):
+            u = random.gauss(0, 1)
+            v = random.gauss(0, 1)
+            r_sq = u * u + v * v
+            if r_sq > 1.0 or r_sq < 1e-12:
+                continue
+            # Unit ball sample: (u, v) / sqrt(r_sq) * sqrt(random) for uniform
+            scale = math.sqrt(random.random()) / math.sqrt(r_sq)
+            x_ball = u * scale  # in [-1, 1]
+            y_ball = v * scale  # in [-1, 1]
+
+            # Transform to ellipsoid
+            # Rotation to align with start-goal axis
+            start_arr = np.asarray(self.start[:2], dtype=float)
+            goal_arr = np.asarray(self.goal[:2], dtype=float)
+            center = (start_arr + goal_arr) / 2.0
+            diff = goal_arr - start_arr
+            d = float(np.linalg.norm(diff))
+            if d < 1e-9:
+                return self._sample_uniform_point_2d()
+
+            # Rotation matrix columns: major axis direction, minor axis direction
+            cos_t = diff[0] / d
+            sin_t = diff[1] / d
+
+            # Scale by ellipsoid radii and rotate
+            px = center[0] + a * x_ball * cos_t - b * y_ball * sin_t
+            py = center[1] + a * x_ball * sin_t + b * y_ball * cos_t
+
+            # Check bounds
+            W = float(self.map_.shape[0])
+            H = float(self.map_.shape[1])
+            if -0.5 <= px < W - 0.5 and -0.5 <= py < H - 0.5:
+                return (px, py)
+
+        return self._sample_uniform_point_2d()
+
+    def _update_informed_cost(self) -> None:
+        """Update the informed ellipsoid from the current best path.
+
+        Tracks two costs:
+          - ``_informed_c_max``: geometric path length (for ellipsoid shape)
+          - ``_informed_c_max_wind``: wind-aware cost (for scaling the ellipsoid
+            to cover wind-distorted optimal regions)
+
+        The wind-aware ellipsoid is the geometric ellipsoid scaled along the
+        start→goal axis by ``wind_scale = c_max_wind / c_max_geom``.
+        This prevents premature contraction when the wind-aware optimal path
+        is geometrically longer than the straight line.
+        """
+        if self.use_informed_sampling and self.goal in self._tree:
+            goal_node = self._tree[self.goal]
+            geom_length = 0.0
+            node = goal_node
+            while node.parent is not None and node.parent in self._tree:
+                parent = self._tree[node.parent]
+                geom_length += float(np.linalg.norm(
+                    np.asarray(node.current) - np.asarray(parent.current)
+                ))
+                node = parent
+            self._informed_c_max = geom_length
+
+            # Wind-aware cost of the same path
+            if _has_wind_2d(self.map_):
+                wind_cost = self._path_cost_from_tree(goal_node)
+                self._informed_c_max_wind = wind_cost
+            else:
+                self._informed_c_max_wind = geom_length
+
     def _init_patch_sampler(self) -> None:
         if self._patch_sampler is not None:
             return
@@ -505,6 +886,16 @@ class WindAwareRRTStar2D(RRTStar):
             use_sampling_history=not self.nn_patch_use_wind_gradient,
             use_wind_gradient=self.nn_patch_use_wind_gradient,
         )
+
+    def _path_cost_from_tree(self, goal_node: Node) -> float:
+        """Walk back from goal to start, summing wind-aware edge costs."""
+        total = 0.0
+        node = goal_node
+        while node.parent is not None and node.parent in self._tree:
+            parent = self._tree[node.parent]
+            total += self._edge_cost(parent.current, node.current, parent.parent)
+            node = parent
+        return total
 
     def _sample_from_nn_patch(self) -> Tuple[float, float]:
         if self._patch_sampler is None:
@@ -543,6 +934,75 @@ class WindAwareRRTStar2D(RRTStar):
             discrete=self.discrete,
         )
 
+    # ------------------------------------------------------------------
+    # Innovation #5: Wind-gradient-adaptive steer distance
+    # ------------------------------------------------------------------
+
+    def _local_max_dist(self, from_point: Tuple[float, ...]) -> float:
+        """Compute a locally-adapted extension distance based on wind gradient.
+
+        Near obstacles and in narrow corridors the wind field changes rapidly;
+        a smaller step size lets the tree track these variations precisely.
+        In open, uniform-wind regions the full ``max_dist`` is retained for
+        fast expansion.
+
+        The gradient is estimated by querying the wind at two offset points
+        (one step in +x, one in +y) and computing the finite-difference
+        gradient magnitude.  The result is mapped nonlinearly:
+
+            ratio  = clip(grad_mag / threshold, 0, 1)
+            step   = max_dist * (1 - ratio) + min_step * ratio
+
+        So ratio=0 (calm) → step=max_dist, ratio=1 (strong gradient) → step=min_step.
+        """
+        if not _has_wind_2d(self.map_):
+            return self.max_dist
+
+        w0 = _wind_at_point_2d(self.map_, from_point, map_frame=False)
+        d = self.steer_gradient_sample_dist
+
+        w_x = _wind_at_point_2d(self.map_, (from_point[0] + d, from_point[1]), map_frame=False)
+        w_y = _wind_at_point_2d(self.map_, (from_point[0], from_point[1] + d), map_frame=False)
+
+        grad_mag = math.sqrt(
+            float(np.linalg.norm(w_x - w0)) ** 2
+            + float(np.linalg.norm(w_y - w0)) ** 2
+        ) / d
+
+        ratio = min(1.0, grad_mag / max(self.steer_gradient_threshold, 1e-6))
+        return self.max_dist * (1.0 - ratio) + self.adaptive_min_step * ratio
+
+    def _steer(self, node_near: Node, node_rand: Node) -> Optional[Node]:
+        """Override RRT._steer to use wind-gradient-adaptive step length.
+
+        When ``use_adaptive_steer`` is enabled, the maximum extension distance
+        is computed per-call from the local wind gradient at ``node_near``.
+        Otherwise falls back to the fixed ``max_dist`` from the base class.
+        """
+        self._steer_total_count += 1
+
+        if self.use_adaptive_steer and _has_wind_2d(self.map_):
+            local_dist = self._local_max_dist(node_near.current)
+            if local_dist < self.max_dist - 0.01:
+                self._steer_adapt_count += 1
+        else:
+            local_dist = self.max_dist
+
+        diffs = [node_rand.current[i] - node_near.current[i] for i in range(self.dim)]
+        dist = math.sqrt(sum(d * d for d in diffs))
+
+        if math.isclose(dist, 0):
+            return None
+
+        if dist <= local_dist:
+            return node_rand
+
+        scale = local_dist / dist
+        new_point = tuple(node_near.current[i] + scale * diffs[i] for i in range(self.dim))
+        if self.discrete:
+            new_point = self.map_.point_float_to_int(new_point)
+        return Node(new_point, None, 0, 0)
+
     def _generate_random_node(self) -> Node:
         if random.random() < self.goal_sample_rate:
             return Node(self.goal, None, 0, 0)
@@ -560,6 +1020,8 @@ class WindAwareRRTStar2D(RRTStar):
             point = self._sample_from_nn_patch()
         elif selector < th_fav:
             point = self._sample_from_favorability()
+        elif self.use_informed_sampling and self._informed_c_max < float("inf"):
+            point = self._sample_from_informed_ellipsoid()
         else:
             point = self._sample_uniform_point_2d()
 

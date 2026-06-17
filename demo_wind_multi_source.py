@@ -1,10 +1,6 @@
 """
 @file: demo_wind_multi_source.py
-@brief: Multi-source converging wind field demo.
-
-Left half -> rightward wind (5,0)
-Top half -> downward wind (0,-4)
-Convergence zone in top-right quadrant with wind shear.
+@brief: Left-to-right wind field with corridor Venturi effect demo.
 
 Usage:
   python demo_wind_multi_source.py
@@ -30,22 +26,40 @@ from python_motion_planning.common.wind.corridor_wind import generate_multi_sour
 def make_map() -> Grid:
     rng = np.random.RandomState(42)
     map_ = Grid(bounds=[[0, 100], [0, 100]])
-    map_.fill_boundary_with_obstacles()
-    for _ in range(rng.randint(10, 18)):
-        w = rng.randint(4, 14); h = rng.randint(4, 14)
+
+    # --- Sparse random obstacles (open areas stay calm) ---
+    for _ in range(rng.randint(10, 16)):
+        w = rng.randint(2, 6); h = rng.randint(2, 6)
         x0 = rng.randint(2, 98 - w); y0 = rng.randint(2, 98 - h)
         map_.type_map[x0:x0 + w, y0:y0 + h] = TYPES.OBSTACLE
+
+    # --- Corridor walls: horizontal walls spanning left-to-right (rightward wind squeezes) ---
+    corridor_walls = [
+        #  (y,  x_start, x_end, gap_cx)
+        (25,  10, 85, 35),    # wall at y=25, gap at x=35
+        (45,  15, 90, 55),    # wall at y=45, gap at x=55
+        (65,  10, 85, 45),    # wall at y=65, gap at x=45
+        (80,  20, 88, 70),    # wall at y=80, gap at x=70
+    ]
+    for y, x0, x1, gap_cx in corridor_walls:
+        wall_h = 2
+        for dx in range(x0, x1):
+            for dy in range(-wall_h // 2, wall_h // 2 + 1):
+                px, py = dx, y + dy
+                if 1 <= px < 99 and 1 <= py < 99:
+                    if not (gap_cx - 2 <= px <= gap_cx + 2):
+                        map_.type_map[px, py] = TYPES.OBSTACLE
+
     return map_
 
 
 def main():
     map_ = make_map()
 
-    # Multi-source: left half rightward, top half downward — converge in top-right
+    # Single source: uniform left-to-right wind across the whole map
     wx, wy = generate_multi_source_wind(map_, sources=[
-        {"zone": ((0, 100), (0, 50)),   "vector": (5, 0)},   # lower half -> right
-        {"zone": ((0, 50), (0, 100)),   "vector": (0, -5)},   # left half -> down
-    ], blend_width=12.0, corridor_strength=0.6)
+        {"zone": ((0, 100), (0, 100)),  "vector": (3, 0)},   # full map → rightward
+    ], blend_width=10.0, corridor_strength=0.6, venturi_factor=2.0)
     map_.set_dense_wind_2d(wx, wy)
 
     fig, axes = plt.subplots(1, 2, figsize=(14, 6.5), constrained_layout=True)
@@ -68,14 +82,7 @@ def main():
     if qx: ax.quiver(np.array(qx), np.array(qy), np.array(qu), np.array(qv), np.array(qs),
                       cmap="YlOrRd", angles="xy", scale_units="xy",
                       scale=0.36, width=0.003, alpha=0.82, zorder=3, pivot="middle")
-    # Source zone boundaries
-    ax.axhline(y=50, color="#1a3a5c", linewidth=1.0, linestyle="--", alpha=0.4)
-    ax.axvline(x=50, color="#1a3a5c", linewidth=1.0, linestyle="--", alpha=0.4)
-    ax.text(25, 75, "ZONE 2\n(0,-5)", fontsize=9, ha="center", color="#1a3a5c", fontweight="bold")
-    ax.text(75, 25, "ZONE 1\n(5,0)", fontsize=9, ha="center", color="#1a3a5c", fontweight="bold")
-    ax.text(65, 65, "CONVERGENCE\nZONE", fontsize=9, ha="center", color="#d73027", fontweight="bold",
-            bbox=dict(boxstyle="round", facecolor="white", alpha=0.8))
-    ax.set_title("Multi-Source Wind: Left-rightward + Top-downward\n(arrows=wind direction, color=speed)", fontsize=11, fontweight="bold")
+    ax.set_title("Wind Quiver Field", fontsize=11, fontweight="bold")
 
     # ---- Panel 2: Wind speed heatmap ----
     ax = axes[1]
@@ -91,14 +98,11 @@ def main():
             bg[y, x] = [0.18, 0.18, 0.18] if not map_.is_expandable((x, y)) else [1, 1, 1]
     ax.imshow(bg, origin="lower", extent=[0, 100, 0, 100], zorder=1)
     hm = ax.imshow(speed_m, cmap="YlOrRd", origin="lower", alpha=0.85,
-                   extent=[0, 100, 0, 100], zorder=2, vmin=0, vmax=8)
+                   extent=[0, 100, 0, 100], zorder=2, vmin=0, vmax=5)
     plt.colorbar(hm, ax=ax, fraction=0.04, pad=0.02, label="Wind speed (m/s)")
-    ax.axhline(y=50, color="#555", linewidth=1.0, linestyle="--", alpha=0.4)
-    ax.axvline(x=50, color="#555", linewidth=1.0, linestyle="--", alpha=0.4)
     ax.set_aspect("equal")
-    ax.set_title("Wind Speed Heatmap\n(bright = fast in corridors + convergence)", fontsize=11, fontweight="bold")
+    ax.set_title("Wind Speed Heatmap", fontsize=11, fontweight="bold")
 
-    fig.suptitle("Multi-Source Converging Wind Field", fontsize=13, fontweight="bold")
     fname = "wind_multi_source.png"
     fig.savefig(fname, dpi=300, bbox_inches="tight")
     print(f"Saved: {fname}")

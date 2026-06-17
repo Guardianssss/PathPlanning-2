@@ -274,6 +274,7 @@ def main():
         post_optimize=False,
         use_wind_aware_sample=True,
         use_adaptive_wind_sampling=True,
+        use_informed_sampling=True,
     )
 
     # ===== Right: CNN-guided RRT* =====
@@ -315,22 +316,17 @@ def main():
     print(f"CNN-guided:         cost={d_cnn.get('cost',0):.1f}  len={d_cnn.get('length',0):.1f}  wind={d_cnn.get('wind_cost',0):.1f}")
 
     # ===== Plot =====
-    fig, axes = plt.subplots(1, 3, figsize=(25, 8), constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(17, 8), constrained_layout=True)
 
     plot_panel(axes[0], map_orig, path_orig, tree_orig,
                f"Original RRT*  |  cost={d_orig.get('cost',0):.0f}  len={d_orig.get('length',0):.0f}",
                show_wind=False)
 
-    plot_panel(axes[1], map_teacher, path_teacher, tree_teacher,
-               f"Teacher (Favor.)  |  cost={d_teacher.get('cost',0):.0f}  len={d_teacher.get('length',0):.0f}  wind={d_teacher.get('wind_cost',0):.0f}",
-               show_wind=True)
-
-    plot_panel(axes[2], map_cnn, path_cnn, tree_cnn,
+    plot_panel(axes[1], map_cnn, path_cnn, tree_cnn,
                f"CNN-guided RRT*  |  cost={d_cnn.get('cost',0):.0f}  len={d_cnn.get('length',0):.0f}  wind={d_cnn.get('wind_cost',0):.0f}",
                heatmap=hm, heatmap_stride=hm_stride, show_wind=True)
 
-    fig.suptitle("Sampling: Original RRT*  vs  Teacher (Favorability)  vs  CNN-guided RRT*\n"
-                 "(map2D-2, left up / right down; corridor channelling; no post-proc)",
+    fig.suptitle("Sampling: Original RRT*  vs  CNN-guided RRT*",
                  fontsize=13, fontweight="bold")
 
     fname = "sampling_bias_comparison.png"

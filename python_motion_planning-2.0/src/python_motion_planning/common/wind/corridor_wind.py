@@ -106,6 +106,10 @@ def generate_corridor_wind(
 # ---------------------------------------------------------------------------
 # LBM D2Q9 fluid wind field
 # ---------------------------------------------------------------------------
+# Array layout: [x, y]  (axis 0 = x, axis 1 = y)
+# E[i] = (dx, dy): dx shifts axis 0, dy shifts axis 1
+# cu = E[i,0]*ux + E[i,1]*uy
+# ux = Σ(f·E[:,0])/ρ,  uy = Σ(f·E[:,1])/ρ
 
 _LBM_E = np.array([
     [0, 0], [1, 0], [-1, 0], [0, 1], [0, -1],
@@ -116,24 +120,18 @@ _LBM_OPP = [0, 2, 1, 4, 3, 8, 7, 6, 5]
 
 
 def _lbm_equilibrium(rho, ux, uy):
-    """Compute D2Q9 equilibrium distribution.
-
-    Array layout is [y, x] (axis 0 = y, axis 1 = x).
-    E[i,0] shifts along axis 0 (y), E[i,1] shifts along axis 1 (x).
-    Macroscopic decode: ux = Σ(f·E[:,1])/ρ, uy = Σ(f·E[:,0])/ρ.
-    To match: cu = E[i,1]*ux + E[i,0]*uy.
-    """
+    """Compute D2Q9 equilibrium distribution.  Arrays shaped [x, y]."""
     usqr = ux**2 + uy**2
     f_eq = np.zeros((9, rho.shape[0], rho.shape[1]))
     for i in range(9):
-        cu = _LBM_E[i, 1] * ux + _LBM_E[i, 0] * uy
-        f_eq[i] = _LBM_W[i] * rho * (1.0 + 3.0*cu + 4.5*cu**2 - 1.5*usqr)
+        cu = _LBM_E[i, 0] * ux + _LBM_E[i, 1] * uy
+        f_eq[i] = _LBM_W[i] * rho * (1.0 + 3.0 * cu + 4.5 * cu**2 - 1.5 * usqr)
     return f_eq
 
 
 def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
-    """Core LBM D2Q9 solver.  obs[y,x]. u_x_init/u_y_init are scalar lattice velocities."""
-    W, H = obs.shape[1], obs.shape[0]  # obs is [y, x]
+    """Core LBM D2Q9 solver.  obs[x, y], axis 0=x, axis 1=y."""
+    W, H = obs.shape[0], obs.shape[1]
     OPP = _LBM_OPP
 
     rho = np.ones_like(obs, dtype=np.float64)
@@ -141,113 +139,83 @@ def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
     uy = np.where(obs, 0.0, u_y_init)
     f = _lbm_equilibrium(rho, ux, uy)
 
-    # Detect which axis is the flow axis
     flow_x = abs(u_x_init) >= abs(u_y_init)
 
     for step in range(n_steps):
+        # 1. Collision
         f_eq = _lbm_equilibrium(rho, ux, uy)
         f_post = f + omega * (f_eq - f)
 
-        # Streaming — non-periodic: use pad+slice instead of np.roll
-        #   np.roll creates periodic wraparound between opposite walls,
-        #   which breaks symmetry. Pad with zeros, then slice to shift.
-        #   Convention: E[i]=(dx,dy), dx shifts axis=1 (x), dy shifts axis=0 (y)
-        #   Positive dy = shift up = values move from row r to row r+1
-        #     → pad BOTTOM (axis=0, after), take [:H]
-        #   Negative dy = shift down = values move from row r to row r-1
-        #     → pad TOP (axis=0, before), take [(-dy):]
+        # 1b. Body force — sustains flow against viscous dissipation
+        if flow_x:
+            g_force = 0.15e-4
+            for i in range(9):
+                f_post[i][~obs] += _LBM_W[i] * 3.0 * _LBM_E[i, 0] * g_force
+        else:
+            g_force = 0.15e-4
+            for i in range(9):
+                f_post[i][~obs] += _LBM_W[i] * 3.0 * _LBM_E[i, 1] * g_force
+
+        # 2. Streaming: E[i,0]→axis0(x), E[i,1]→axis1(y)
         f_new = np.zeros_like(f_post)
         for i in range(9):
-            dx = int(_LBM_E[i, 0])  # x-shift (axis=1)
-            dy = int(_LBM_E[i, 1])  # y-shift (axis=0)
-            src = f_post[i]
-            # Shift along x (axis=1)
-            if dx > 0:
-                src = np.pad(src, ((0,0),(dx,0)), mode='constant')[:, :W]
-            elif dx < 0:
-                src = np.pad(src, ((0,0),(0,-dx)), mode='constant')[:, -dx:]
-            # Shift along y (axis=0)
-            if dy > 0:
-                src = np.pad(src, ((0,dy),(0,0)), mode='constant')[:H, :]
-            elif dy < 0:
-                src = np.pad(src, ((-dy,0),(0,0)), mode='constant')[-dy:, :]
-            f_new[i] = src
+            f_new[i] = np.roll(np.roll(f_post[i], int(_LBM_E[i, 0]), axis=0),
+                               int(_LBM_E[i, 1]), axis=1)
 
-        # Obstacle bounce-back
+        # 3. Obstacle bounce-back
         for i in range(9):
             f_new[OPP[i]][obs] = f_post[i][obs]
 
-        # Wall free-slip (on walls perpendicular to flow)
-        #   obs layout [y,x]: axis 0 = y, axis 1 = x
+        # 4. Wall boundary: open (zero-gradient) on sides perpendicular to flow
         if flow_x:
-            # Horizontal flow → free-slip on top/bottom (y=0, y=H-1)
-            for d in [(3,4),(4,3),(5,8),(8,5),(6,7),(7,6)]:
-                f_new[d[0], :, 0] = f_post[d[1], :, 0]
-                f_new[d[0], :, H-1] = f_post[d[1], :, H-1]
+            # Horizontal flow → open boundaries at y=0 and y=H-1
+            f_new[:, :, 0] = f_new[:, :, 1]
+            f_new[:, :, H - 1] = f_new[:, :, H - 2]
         else:
-            # Vertical flow → free-slip on left/right (x=0, x=W-1)
-            for d in [(1,2),(2,1),(5,6),(6,5),(7,8),(8,7)]:
-                f_new[d[0], 0, :] = f_post[d[1], 0, :]
-                f_new[d[0], W-1, :] = f_post[d[1], W-1, :]
-            # Also apply free-slip on the OUTLET side only (not inlet)
-            if u_y_init > 0:
-                # Upward: outlet at y=H-1, skip y=0 (inlet)
-                for d in [(3,4),(4,3),(5,8),(8,5),(6,7),(7,6)]:
-                    f_new[d[0], :, H-1] = f_post[d[1], :, H-1]
-            else:
-                # Downward: outlet at y=0, skip y=H-1 (inlet)
-                for d in [(3,4),(4,3),(5,8),(8,5),(6,7),(7,6)]:
-                    f_new[d[0], :, 0] = f_post[d[1], :, 0]
+            # Vertical flow → open boundaries at x=0 and x=W-1
+            f_new[:, 0, :] = f_new[:, 1, :]
+            f_new[:, W - 1, :] = f_new[:, W - 2, :]
 
         f = f_new
 
-        # Inlet BC — set equilibrium at inlet, simple copy at outlet
-        #   For diagonal winds, BOTH components are applied at the inlet face.
+        # 5. Inlet BC + outlet
         if flow_x:
-            rho_col = np.ones((1, H))
-            ux_col = np.full((1, H), abs(u_x_init))
-            uy_col = np.full((1, H), u_y_init)
-            f[:, 0, :] = _lbm_equilibrium(rho_col, ux_col, uy_col).reshape(9, H)
-            f[:, W-1, :] = f[:, W-2, :]
+            # Inlet at x=0, outlet at x=W-1
+            col = np.ones((1, H))
+            eq = _lbm_equilibrium(
+                col, np.full_like(col, abs(u_x_init)), np.zeros_like(col)
+            )  # (9, 1, H)
+            for i in range(9):
+                f[i, 0, :] = eq[i, 0, :]
+            f[:, W - 1, :] = f[:, W - 2, :]
         else:
-            rho_row = np.ones((W, 1))
-            ux_row = np.full((W, 1), u_x_init)
-            uy_row = np.full((W, 1), u_y_init)
+            row = np.ones((W, 1))
             if u_y_init > 0:
-                # Upward flow: inlet at bottom (y=0), outlet at top (y=H-1)
-                f[:, :, 0] = _lbm_equilibrium(rho_row, ux_row, uy_row).reshape(9, W)
-                f[:, :, H-1] = f[:, :, H-2]
+                eq = _lbm_equilibrium(
+                    row, np.zeros_like(row), np.full_like(row, abs(u_y_init))
+                )  # (9, W, 1)
+                for i in range(9):
+                    f[i, :, 0] = eq[i, :, 0]
+                f[:, :, H - 1] = f[:, :, H - 2]
             else:
-                # Downward flow: inlet at top (y=H-1), outlet at bottom (y=0)
-                f[:, :, H-1] = _lbm_equilibrium(rho_row, ux_row, uy_row).reshape(9, W)
+                eq = _lbm_equilibrium(
+                    row, np.zeros_like(row), np.full_like(row, abs(u_y_init))
+                )
+                for i in range(9):
+                    f[i, :, H - 1] = eq[i, :, 0]
                 f[:, :, 0] = f[:, :, 1]
 
-        # Macroscopic — E[:,1]=x-component → ux, E[:,0]=y-component → uy
+        # 6. Macroscopic
         rho = np.maximum(np.sum(f, axis=0), 0.5)
-        ux = np.clip(np.sum(f * _LBM_E[:, 1].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
-        uy = np.clip(np.sum(f * _LBM_E[:, 0].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
+        ux = np.clip(np.sum(f * _LBM_E[:, 0].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
+        uy = np.clip(np.sum(f * _LBM_E[:, 1].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
         ux[obs] = 0.0
         uy[obs] = 0.0
-
-        # Enforce inlet BC on macroscopic fields (prevent numerical drift)
-        if flow_x:
-            # Horizontal flow: inlet at x=0 (first column)
-            ux[:, 0] = abs(u_x_init)
-            uy[:, 0] = u_y_init
-        else:
-            if u_y_init > 0:
-                # Upward flow: inlet at y=0 (first row)
-                ux[0, :] = u_x_init
-                uy[0, :] = u_y_init
-            else:
-                # Downward flow: inlet at y=H-1 (last row)
-                ux[H-1, :] = u_x_init
-                uy[H-1, :] = u_y_init
 
         if verbose and (step + 1) % 2000 == 0:
             free = ~obs
             spd = np.sqrt(ux**2 + uy**2)
-            print(f"  LBM step {step+1}/{n_steps}  "
+            print(f"  LBM step {step + 1}/{n_steps}  "
                   f"max={spd[free].max():.4f}  mean={spd[free].mean():.4f}")
 
     return ux, uy
@@ -268,13 +236,11 @@ def generate_lbm_wind(
     ----------
     map_ : Grid
     wind_speed : float          Target inlet wind speed in m/s.
-    direction : str             Preset direction: "right" (0°), "down" (270°),
-                                "left" (180°), "up" (90°).
-    direction_deg : float       Arbitrary direction in degrees (0°=right, 90°=up,
-                                180°=left, 270°=down). Overrides ``direction``.
-    n_steps : int               LBM iterations (~15000 for 100×100).
+    direction : str             Preset: "right", "down", "left", "up".
+    direction_deg : float       Arbitrary angle (0°=right, 90°=up). Overrides ``direction``.
+    n_steps : int               LBM iterations.
     omega : float               BGK relaxation parameter.
-    verbose : bool              Print convergence info.
+    verbose : bool
 
     Returns
     -------
@@ -282,46 +248,37 @@ def generate_lbm_wind(
     """
     W, H = int(map_.shape[0]), int(map_.shape[1])
 
-    # Obstacle mask [y, x] for LBM
-    obs = np.zeros((H, W), dtype=bool)
+    # Obstacle mask [x, y]
+    obs = np.zeros((W, H), dtype=bool)
     for x in range(W):
         for y in range(H):
             if not map_.is_expandable((x, y)):
-                obs[y, x] = True
+                obs[x, y] = True
 
-    # Determine wind direction vector
+    # Direction vector
     if direction_deg is not None:
         angle_rad = math.radians(direction_deg)
         dx = math.cos(angle_rad)
-        dy = -math.sin(angle_rad)  # screen coords: y-down
+        dy = -math.sin(angle_rad)
     else:
         _dir_map = {"right": (1, 0), "down": (0, -1), "left": (-1, 0), "up": (0, 1)}
         dx, dy = _dir_map.get(direction, (1, 0))
 
-    # LBM lattice velocity (cap at 0.09 for stability)
     u_inlet = min(0.09, wind_speed / 50.0)
     u_x_init = dx * u_inlet
     u_y_init = dy * u_inlet
 
-    # Run LBM
+    # Run LBM (obs is [x, y], ux/uy returned as [x, y])
     ux, uy = _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose)
 
     # Scale to real wind speed
-    scale = wind_speed / u_inlet
+    scale = wind_speed / u_inlet if u_inlet > 0 else 1.0
     wind_x = ux * scale
     wind_y = uy * scale
     wind_x[obs] = 0.0
     wind_y[obs] = 0.0
 
-    # Convert from [y, x] to [x, y] output format
-    out_x = np.zeros((W, H), dtype=np.float64)
-    out_y = np.zeros((W, H), dtype=np.float64)
-    for x in range(W):
-        for y in range(H):
-            out_x[x, y] = wind_x[y, x]
-            out_y[x, y] = wind_y[y, x]
-
-    return out_x, out_y
+    return wind_x, wind_y
 
 
 # ---------------------------------------------------------------------------
@@ -339,19 +296,6 @@ def generate_lbm_wind_for_map(
     """Generate LBM wind and store it directly into the Grid object.
 
     After calling this, ``map_.wind_at_point((x, y))`` returns the wind vector.
-
-    Parameters
-    ----------
-    map_ : Grid
-    wind_speed : float
-    direction : str
-    direction_deg : float       Overrides ``direction`` if set.
-    n_steps : int
-    verbose : bool
-
-    Returns
-    -------
-    wind_x, wind_y : np.ndarray  shape (W, H)
     """
     wx, wy = generate_lbm_wind(
         map_, wind_speed=wind_speed, direction=direction,
@@ -369,23 +313,7 @@ def generate_wind_batch(
     seed: int = 0,
     verbose: bool = False,
 ) -> List[Tuple[np.ndarray, np.ndarray]]:
-    """Batch generate wind fields for a list of maps (for training datasets).
-
-    Each map gets a random wind speed and direction drawn from the given ranges.
-
-    Parameters
-    ----------
-    maps : list of Grid
-    wind_speed_range : tuple   (min_speed, max_speed) in m/s.
-    direction_range : tuple    (min_deg, max_deg) for wind direction.
-    n_steps : int              LBM iterations per map.
-    seed : int                 Random seed for reproducibility.
-    verbose : bool
-
-    Returns
-    -------
-    results : list of (wind_x, wind_y) tuples
-    """
+    """Batch generate wind fields for training datasets."""
     rng = np.random.RandomState(seed)
     results = []
     for i, map_ in enumerate(maps):
@@ -403,18 +331,7 @@ def generate_wind_batch(
 
 
 def compute_wind_gradient(wind_x: np.ndarray, wind_y: np.ndarray) -> np.ndarray:
-    """Compute wind gradient magnitude for adaptive step size.
-
-    Uses Sobel filter to compute the gradient of the wind speed field.
-
-    Parameters
-    ----------
-    wind_x, wind_y : np.ndarray  shape (W, H)
-
-    Returns
-    -------
-    gradient : np.ndarray  shape (W, H), normalized to [0, 1].
-    """
+    """Compute wind gradient magnitude for adaptive step size.  Returns [0,1]."""
     speed = np.sqrt(wind_x**2 + wind_y**2)
     gx = sobel(speed, axis=0)
     gy = sobel(speed, axis=1)
@@ -437,22 +354,7 @@ def generate_multi_source_wind(
     venturi_factor: float = 2.0,
     smooth_sigma: float = 0.8,
 ):
-    """Multi-source wind field with smooth blending and corridor channelling.
-
-    Parameters
-    ----------
-    map_ : Grid
-    sources : list of dict
-        Each source: ``{"zone": ((x0,x1),(y0,y1)), "vector": (vx,vy)}``.
-    blend_width : float
-    corridor_strength : float
-    venturi_factor : float
-    smooth_sigma : float
-
-    Returns
-    -------
-    wind_x, wind_y : np.ndarray  shape (W, H)
-    """
+    """Multi-source wind field with smooth blending and corridor channelling."""
     W, H = int(map_.shape[0]), int(map_.shape[1])
 
     zone_masks = []

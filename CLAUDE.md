@@ -262,3 +262,90 @@ WindAwareRRTStar2D(..., use_nn_patch_sample=True, nn_patch_model_path="models/pa
 CNN 相关: `torch` (PyTorch)
 
 `UAVRRTStar3D` 强依赖 `faiss` 做近邻索引。3D 可视化依赖 `pyvistaqt`。PatchCNN 训练和推理依赖 `torch`。
+
+## LBM 风场开发注意事项
+
+### 数组布局
+
+**必须统一使用 `[x, y]` 布局**（axis 0 = x, axis 1 = y），与 `Grid.type_map[x, y]` 一致。
+
+D2Q9 速度向量 `E[i] = (dx, dy)`：
+- `E[i,0]` 沿 axis 0（x 方向）移位
+- `E[i,1]` 沿 axis 1（y 方向）移位
+
+编解码必须一致：
+```python
+# 编码
+cu = E[i,0] * ux + E[i,1] * uy
+# 解码
+ux = sum(f * E[:,0]) / rho   # E[:,0] 对应 ux
+uy = sum(f * E[:,1]) / rho   # E[:,1] 对应 uy
+```
+
+**曾犯错误**：使用 `[y, x]` 布局导致 `E[1]=(1,0)` 被解释为 y 方向而非 x 方向，风向旋转 90°，入口 BC 设在错误的边界。
+
+### 入口边界条件
+
+入口 BC 必须设置在**正确的边界**：
+- 水平流（right/left）：入口在 x=0 或 x=W-1（axis 0 的首/末列）
+- 垂直流（up/down）：入口在 y=0 或 y=H-1（axis 1 的首/末行）
+
+```python
+# 水平右风：入口在 x=0
+eq = _lbm_equilibrium(col_ones, ux_col, uy_zero)  # shape (9, 1, H)
+for i in range(9):
+    f[i, 0, :] = eq[i, 0, :]   # 注意：不是 f[:, 0, :]
+```
+
+**曾犯错误**：入口 BC 用 `f[:, 0, :] = ...` 赋值，但 `f` 的 shape 是 `(9, W, H)`，`f[:, 0, :]` 是 `(9, H)` 而 equilibrium 返回 `(9, 1, H)`，需要逐方向赋值。
+
+### 边界条件选择
+
+- **自由滑移（free-slip）**：镜像切向分量，会产生**向内汇聚**的效果，不适合左→右均匀风场
+- **开放边界（零梯度）**：`f_new[:, :, 0] = f_new[:, :, 1]`，风可自由穿过，适合均匀风场
+- **反弹边界（bounce-back）**：用于障碍物表面，产生无滑移条件
+
+**曾犯错误**：顶部/底部用 free-slip 导致风从四周向中间汇聚。改为开放边界后风向正确。
+
+### 障碍物处理
+
+- **边界围墙**：`fill_boundary_with_obstacles()` 会阻止风从入口进入，生成 LBM 风场前必须清除
+- **入口通道**：入口附近需要一段无障碍物的区域让风充分发展，否则风速极低
+- **密集障碍物**：LBM 气流无法穿透密集迷宫（如 map2D-2 的 78 个障碍物），这是物理特性不是 bug
+
+### 风速衰减与驱动力
+
+LBM 中流体经过障碍物后动量自然衰减（数值粘性）。加入微小**水平驱动力**可维持风速：
+
+```python
+g_force = 0.15e-4  # 需要根据地图调整
+for i in range(9):
+    f_post[i][~obs] += W[i] * 3.0 * E[i, 0] * g_force  # x方向
+```
+
+驱动力过大 → 风速持续增加；过小 → 衰减明显。需要针对具体地图调参。
+
+### 可视化坐标系
+
+`imshow` 期望 `[row=y, col=x]`，而 LBM 输出是 `[x, y]`，需要转置：
+
+```python
+# 背景图
+bg = np.ones((H, W, 3))          # shape [y, x]
+for x in range(W):
+    for y in range(H):
+        bg[y, x] = ...            # 注意索引顺序
+
+# quiver 箭头
+ax.quiver(qx, qy, qu, qv, ...)   # qx, qy 是物理坐标，直接使用
+```
+
+**曾犯错误**：`bg[x, y]` 填充但 `imshow` 把 axis 0 当 y 轴，导致障碍物被转置 90°。
+
+### Python 缓存
+
+修改 `corridor_wind.py` 后必须清除 `__pycache__`，否则 Python 加载旧的编译字节码：
+
+```bash
+rm -rf python_motion_planning-2.0/src/python_motion_planning/common/wind/__pycache__
+```

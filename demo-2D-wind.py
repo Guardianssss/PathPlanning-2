@@ -33,11 +33,11 @@ from python_motion_planning.path_planner.sample_search.rrt_star_2d_wind import W
 Point2D = Tuple[int, int]
 
 MAP_FILES = {
-    "map2D1": PROJECT_ROOT / "map2D-1.py",
-    "map2D2": PROJECT_ROOT / "map2D-2.py",
-    "map2D3": PROJECT_ROOT / "map2D-3.py",
-    "map2D4": PROJECT_ROOT / "map2D-4.py",
-    "map2D5": PROJECT_ROOT / "map2D-5.py",
+    "map2D1": PROJECT_ROOT / "maps" / "2D" / "map2D-1.py",
+    "map2D2": PROJECT_ROOT / "maps" / "2D" / "map2D-2.py",
+    "map2D3": PROJECT_ROOT / "maps" / "2D" / "map2D-3.py",
+    "map2D4": PROJECT_ROOT / "maps" / "2D" / "map2D-4.py",
+    "map2D5": PROJECT_ROOT / "maps" / "2D" / "map2D-5.py",
 }
 
 DEFAULT_CMAP_DICT = {

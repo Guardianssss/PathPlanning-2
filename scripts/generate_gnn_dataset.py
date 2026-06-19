@@ -97,7 +97,7 @@ def make_random_map(seed: int) -> Grid:
 
 def make_template_map(name: str) -> Grid:
     import importlib.util
-    map_path = PROJECT_ROOT / f"{name}.py"
+    map_path = PROJECT_ROOT / "maps" / "2D" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"gnn_dsgen_{name}", map_path)
     if spec is None or spec.loader is None:
         return make_random_map(0)

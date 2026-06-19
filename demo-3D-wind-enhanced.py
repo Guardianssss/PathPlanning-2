@@ -40,8 +40,8 @@ from python_motion_planning.path_planner.sample_search.rrt_star_uav3d_wind_enhan
 Point3D = Tuple[int, int, int]
 
 MAP_FILES = {
-    "map3D1": PROJECT_ROOT / "map3D-1.py",
-    "map3DWind1": PROJECT_ROOT / "map3D-wind-1.py",
+    "map3D1": PROJECT_ROOT / "maps" / "3D" / "map3D-1.py",
+    "map3DWind1": PROJECT_ROOT / "maps" / "3D" / "map3D-wind-1.py",
 }
 
 

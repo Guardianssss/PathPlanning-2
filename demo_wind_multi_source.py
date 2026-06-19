@@ -1,16 +1,14 @@
 """
 @file: demo_wind_multi_source.py
-@brief: Left-to-right wind field with corridor Venturi effect demo.
+@brief: LBM fluid wind field demo — unidirectional left-to-right wind.
 
 Usage:
   python demo_wind_multi_source.py
 """
 
-import random
 import sys
 from pathlib import Path
 
-import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -20,92 +18,84 @@ if str(LOCAL_PACKAGE_SRC) not in sys.path:
     sys.path.insert(0, str(LOCAL_PACKAGE_SRC))
 
 from python_motion_planning.common import Grid, TYPES
-from python_motion_planning.common.wind.corridor_wind import generate_multi_source_wind
+from python_motion_planning.common.wind.corridor_wind import generate_lbm_wind
 
 
 def make_map() -> Grid:
     rng = np.random.RandomState(42)
     map_ = Grid(bounds=[[0, 100], [0, 100]])
-
-    # --- Sparse random obstacles (open areas stay calm) ---
-    for _ in range(rng.randint(10, 16)):
-        w = rng.randint(2, 6); h = rng.randint(2, 6)
-        x0 = rng.randint(2, 98 - w); y0 = rng.randint(2, 98 - h)
+    for _ in range(rng.randint(8, 14)):
+        w = rng.randint(3, 8); h = rng.randint(3, 8)
+        x0 = rng.randint(5, 95 - w); y0 = rng.randint(5, 95 - h)
         map_.type_map[x0:x0 + w, y0:y0 + h] = TYPES.OBSTACLE
-
-    # --- Corridor walls: horizontal walls spanning left-to-right (rightward wind squeezes) ---
-    corridor_walls = [
-        #  (y,  x_start, x_end, gap_cx)
-        (25,  10, 85, 35),    # wall at y=25, gap at x=35
-        (45,  15, 90, 55),    # wall at y=45, gap at x=55
-        (65,  10, 85, 45),    # wall at y=65, gap at x=45
-        (80,  20, 88, 70),    # wall at y=80, gap at x=70
-    ]
-    for y, x0, x1, gap_cx in corridor_walls:
-        wall_h = 2
+    for y, x0, x1, gap_cx in [(30, 10, 80, 40), (55, 15, 85, 60), (75, 10, 70, 35)]:
         for dx in range(x0, x1):
-            for dy in range(-wall_h // 2, wall_h // 2 + 1):
+            for dy in range(-1, 2):
                 px, py = dx, y + dy
                 if 1 <= px < 99 and 1 <= py < 99:
                     if not (gap_cx - 2 <= px <= gap_cx + 2):
                         map_.type_map[px, py] = TYPES.OBSTACLE
-
     return map_
 
 
 def main():
     map_ = make_map()
-
-    # Single source: uniform left-to-right wind across the whole map
-    wx, wy = generate_multi_source_wind(map_, sources=[
-        {"zone": ((0, 100), (0, 100)),  "vector": (3, 0)},   # full map → rightward
-    ], blend_width=10.0, corridor_strength=0.6, venturi_factor=2.0)
+    print("Generating LBM wind field...")
+    wx, wy = generate_lbm_wind(map_, wind_speed=3.0, n_steps=15000, verbose=True)
     map_.set_dense_wind_2d(wx, wy)
+
+    W, H = int(map_.shape[0]), int(map_.shape[1])
+    speed = np.sqrt(wx**2 + wy**2)
+
+    # Background: bg[y, x] for imshow
+    bg = np.ones((H, W, 3))
+    for x in range(W):
+        for y in range(H):
+            if not map_.is_expandable((x, y)):
+                bg[y, x] = [0.18, 0.18, 0.18]
+
+    # Speed heatmap: img[y, x]
+    speed_img = np.zeros((H, W))
+    for x in range(W):
+        for y in range(H):
+            speed_img[y, x] = speed[x, y]
 
     fig, axes = plt.subplots(1, 2, figsize=(14, 6.5), constrained_layout=True)
 
-    # ---- Panel 1: Wind quiver ----
+    # ---- Quiver ----
     ax = axes[0]
-    obs = np.zeros((100, 100));
-    for x in range(100):
-        for y in range(100): obs[y, x] = 0.0 if map_.is_expandable((x, y)) else 1.0
-    ax.imshow(obs, cmap=mcolors.ListedColormap(["#fafafa", "#2d2d2d"]),
-              origin="lower", interpolation="nearest", extent=[0, 100, 0, 100], zorder=1)
+    ax.imshow(bg, origin="lower", extent=[0, W, 0, H], zorder=1)
     ax.set_aspect("equal")
+    stride = 3
+    qx, qy, qu, qv, qs = [], [], [], [], []
+    for sx in range(stride // 2, W, stride):
+        for sy in range(stride // 2, H, stride):
+            if map_.is_expandable((sx, sy)) and speed[sx, sy] > 0.05:
+                s = speed[sx, sy]
+                qx.append(sx); qy.append(sy)
+                qu.append(wx[sx, sy] / s); qv.append(wy[sx, sy] / s); qs.append(s)
+    if qx:
+        q = ax.quiver(np.array(qx), np.array(qy), np.array(qu), np.array(qv),
+                      np.array(qs), cmap="YlOrRd", angles="xy", scale_units="xy",
+                      scale=0.35, width=0.0035, alpha=0.9, zorder=3, pivot="mid")
+        plt.colorbar(q, ax=ax, fraction=0.03, pad=0.02, label="Wind speed (m/s)")
+    ax.annotate("", xy=(5, 50), xytext=(-3, 50),
+                arrowprops=dict(arrowstyle="->", color="#1a3a5c", lw=2.5))
+    ax.text(-2, 55, "Inlet", fontsize=9, color="#1a3a5c", fontweight="bold")
+    ax.set_xlim(-3, W); ax.set_ylim(0, H)
+    ax.set_title("LBM Wind Quiver (left → right)", fontsize=11, fontweight="bold")
 
-    stride = 4; qx, qy, qu, qv, qs = [], [], [], [], []
-    for y in range(stride//2, 100, stride):
-        for x in range(stride//2, 100, stride):
-            if not map_.is_expandable((x, y)): continue
-            s = np.sqrt(wx[x,y]**2 + wy[x,y]**2)
-            if s > 0.3: qx.append(float(x)); qy.append(float(y)); qu.append(wx[x,y]/s); qv.append(wy[x,y]/s); qs.append(s)
-    if qx: ax.quiver(np.array(qx), np.array(qy), np.array(qu), np.array(qv), np.array(qs),
-                      cmap="YlOrRd", angles="xy", scale_units="xy",
-                      scale=0.36, width=0.003, alpha=0.82, zorder=3, pivot="middle")
-    ax.set_title("Wind Quiver Field", fontsize=11, fontweight="bold")
-
-    # ---- Panel 2: Wind speed heatmap ----
+    # ---- Heatmap ----
     ax = axes[1]
-    speed = np.sqrt(wx**2 + wy**2)
-    mask = np.zeros_like(speed, dtype=bool)
-    for x in range(100):
-        for y in range(100):
-            if not map_.is_expandable((x, y)): mask[x, y] = True
-    speed_m = np.ma.array(speed.T, mask=mask.T)
-    bg = np.zeros((100, 100, 3))
-    for x in range(100):
-        for y in range(100):
-            bg[y, x] = [0.18, 0.18, 0.18] if not map_.is_expandable((x, y)) else [1, 1, 1]
-    ax.imshow(bg, origin="lower", extent=[0, 100, 0, 100], zorder=1)
-    hm = ax.imshow(speed_m, cmap="YlOrRd", origin="lower", alpha=0.85,
-                   extent=[0, 100, 0, 100], zorder=2, vmin=0, vmax=5)
-    plt.colorbar(hm, ax=ax, fraction=0.04, pad=0.02, label="Wind speed (m/s)")
+    ax.imshow(bg, origin="lower", extent=[0, W, 0, H], zorder=1)
+    hm = ax.imshow(speed_img, cmap="YlOrRd", origin="lower", alpha=0.85,
+                   extent=[0, W, 0, H], zorder=2, vmin=0)
+    plt.colorbar(hm, ax=ax, fraction=0.03, pad=0.02, label="Wind speed (m/s)")
     ax.set_aspect("equal")
-    ax.set_title("Wind Speed Heatmap", fontsize=11, fontweight="bold")
+    ax.set_title("LBM Wind Speed Heatmap", fontsize=11, fontweight="bold")
 
-    fname = "wind_multi_source.png"
-    fig.savefig(fname, dpi=300, bbox_inches="tight")
-    print(f"Saved: {fname}")
+    fig.savefig("wind_multi_source.png", dpi=300, bbox_inches="tight")
+    print("Saved: wind_multi_source.png")
     plt.close(fig)
 
 

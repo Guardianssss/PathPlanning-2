@@ -116,11 +116,17 @@ _LBM_OPP = [0, 2, 1, 4, 3, 8, 7, 6, 5]
 
 
 def _lbm_equilibrium(rho, ux, uy):
-    """Compute D2Q9 equilibrium distribution."""
+    """Compute D2Q9 equilibrium distribution.
+
+    Array layout is [y, x] (axis 0 = y, axis 1 = x).
+    E[i,0] shifts along axis 0 (y), E[i,1] shifts along axis 1 (x).
+    Macroscopic decode: ux = Σ(f·E[:,1])/ρ, uy = Σ(f·E[:,0])/ρ.
+    To match: cu = E[i,1]*ux + E[i,0]*uy.
+    """
     usqr = ux**2 + uy**2
     f_eq = np.zeros((9, rho.shape[0], rho.shape[1]))
     for i in range(9):
-        cu = _LBM_E[i, 0] * ux + _LBM_E[i, 1] * uy
+        cu = _LBM_E[i, 1] * ux + _LBM_E[i, 0] * uy
         f_eq[i] = _LBM_W[i] * rho * (1.0 + 3.0*cu + 4.5*cu**2 - 1.5*usqr)
     return f_eq
 
@@ -142,11 +148,30 @@ def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
         f_eq = _lbm_equilibrium(rho, ux, uy)
         f_post = f + omega * (f_eq - f)
 
-        # Streaming — obs layout is [y, x], so axis 0 = y, axis 1 = x
+        # Streaming — non-periodic: use pad+slice instead of np.roll
+        #   np.roll creates periodic wraparound between opposite walls,
+        #   which breaks symmetry. Pad with zeros, then slice to shift.
+        #   Convention: E[i]=(dx,dy), dx shifts axis=1 (x), dy shifts axis=0 (y)
+        #   Positive dy = shift up = values move from row r to row r+1
+        #     → pad BOTTOM (axis=0, after), take [:H]
+        #   Negative dy = shift down = values move from row r to row r-1
+        #     → pad TOP (axis=0, before), take [(-dy):]
         f_new = np.zeros_like(f_post)
         for i in range(9):
-            f_new[i] = np.roll(np.roll(f_post[i], int(_LBM_E[i, 1]), axis=0),
-                               int(_LBM_E[i, 0]), axis=1)
+            dx = int(_LBM_E[i, 0])  # x-shift (axis=1)
+            dy = int(_LBM_E[i, 1])  # y-shift (axis=0)
+            src = f_post[i]
+            # Shift along x (axis=1)
+            if dx > 0:
+                src = np.pad(src, ((0,0),(dx,0)), mode='constant')[:, :W]
+            elif dx < 0:
+                src = np.pad(src, ((0,0),(0,-dx)), mode='constant')[:, -dx:]
+            # Shift along y (axis=0)
+            if dy > 0:
+                src = np.pad(src, ((0,dy),(0,0)), mode='constant')[:H, :]
+            elif dy < 0:
+                src = np.pad(src, ((-dy,0),(0,0)), mode='constant')[-dy:, :]
+            f_new[i] = src
 
         # Obstacle bounce-back
         for i in range(9):
@@ -154,16 +179,25 @@ def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
 
         # Wall free-slip (on walls perpendicular to flow)
         #   obs layout [y,x]: axis 0 = y, axis 1 = x
-        #   flow_x → walls at y=0 and y=H-1 (top/bottom)
-        #   flow_y → walls at x=0 and x=W-1 (left/right)
         if flow_x:
+            # Horizontal flow → free-slip on top/bottom (y=0, y=H-1)
             for d in [(3,4),(4,3),(5,8),(8,5),(6,7),(7,6)]:
                 f_new[d[0], :, 0] = f_post[d[1], :, 0]
                 f_new[d[0], :, H-1] = f_post[d[1], :, H-1]
         else:
+            # Vertical flow → free-slip on left/right (x=0, x=W-1)
             for d in [(1,2),(2,1),(5,6),(6,5),(7,8),(8,7)]:
                 f_new[d[0], 0, :] = f_post[d[1], 0, :]
                 f_new[d[0], W-1, :] = f_post[d[1], W-1, :]
+            # Also apply free-slip on the OUTLET side only (not inlet)
+            if u_y_init > 0:
+                # Upward: outlet at y=H-1, skip y=0 (inlet)
+                for d in [(3,4),(4,3),(5,8),(8,5),(6,7),(7,6)]:
+                    f_new[d[0], :, H-1] = f_post[d[1], :, H-1]
+            else:
+                # Downward: outlet at y=0, skip y=H-1 (inlet)
+                for d in [(3,4),(4,3),(5,8),(8,5),(6,7),(7,6)]:
+                    f_new[d[0], :, 0] = f_post[d[1], :, 0]
 
         f = f_new
 
@@ -179,15 +213,36 @@ def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
             rho_row = np.ones((W, 1))
             ux_row = np.full((W, 1), u_x_init)
             uy_row = np.full((W, 1), u_y_init)
-            f[:, :, H-1] = _lbm_equilibrium(rho_row, ux_row, uy_row).reshape(9, W)
-            f[:, :, 0] = f[:, :, 1]
+            if u_y_init > 0:
+                # Upward flow: inlet at bottom (y=0), outlet at top (y=H-1)
+                f[:, :, 0] = _lbm_equilibrium(rho_row, ux_row, uy_row).reshape(9, W)
+                f[:, :, H-1] = f[:, :, H-2]
+            else:
+                # Downward flow: inlet at top (y=H-1), outlet at bottom (y=0)
+                f[:, :, H-1] = _lbm_equilibrium(rho_row, ux_row, uy_row).reshape(9, W)
+                f[:, :, 0] = f[:, :, 1]
 
-        # Macroscopic — obs layout [y,x], axis 0 = y, axis 1 = x
+        # Macroscopic — E[:,1]=x-component → ux, E[:,0]=y-component → uy
         rho = np.maximum(np.sum(f, axis=0), 0.5)
         ux = np.clip(np.sum(f * _LBM_E[:, 1].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
         uy = np.clip(np.sum(f * _LBM_E[:, 0].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
         ux[obs] = 0.0
         uy[obs] = 0.0
+
+        # Enforce inlet BC on macroscopic fields (prevent numerical drift)
+        if flow_x:
+            # Horizontal flow: inlet at x=0 (first column)
+            ux[:, 0] = abs(u_x_init)
+            uy[:, 0] = u_y_init
+        else:
+            if u_y_init > 0:
+                # Upward flow: inlet at y=0 (first row)
+                ux[0, :] = u_x_init
+                uy[0, :] = u_y_init
+            else:
+                # Downward flow: inlet at y=H-1 (last row)
+                ux[H-1, :] = u_x_init
+                uy[H-1, :] = u_y_init
 
         if verbose and (step + 1) % 2000 == 0:
             free = ~obs

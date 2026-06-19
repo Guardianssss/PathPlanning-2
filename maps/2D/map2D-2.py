@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 LOCAL_PACKAGE_SRC = PROJECT_ROOT / "python_motion_planning-2.0" / "src"
 
 if str(LOCAL_PACKAGE_SRC) not in sys.path:
@@ -14,7 +14,7 @@ MAP_NAME = "map2D2"
 
 def build_map() -> Grid:
     map_ = Grid(bounds=[[0, 100], [0, 100]])
-    map_.fill_boundary_with_obstacles()
+    # map_.fill_boundary_with_obstacles()
     obstacles = [
         (6, 14, 34, 42), (52, 62, 39, 48), (75, 84, 28, 35), (37, 47, 18, 22),
         (69, 72, 91, 97), (13, 17, 10, 16), (72, 79, 13, 22), (41, 48, 79, 87),

@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
@@ -52,42 +54,20 @@ DEFAULT_CMAP_DICT = {
 
 
 # ---------------------------------------------------------------------------
-# 2D wind field configuration (same model as map2D-2-wind.py)
+# 2D wind field configuration — LBM fluid wind (left → right)
 # ---------------------------------------------------------------------------
 
-def configure_wind_field(map_: Grid) -> None:
-    bounds = map_.bounds
-    x0, x1 = float(bounds[0, 0]), float(bounds[0, 1])
-    y0, y1 = float(bounds[1, 0]), float(bounds[1, 1])
-    cx = x0 + 0.52 * (x1 - x0)
-    cy = y0 + 0.48 * (y1 - y0)
-    w = x1 - x0
-    h = y1 - y0
+from python_motion_planning.common.wind.corridor_wind import generate_lbm_wind_for_map
 
-    map_.wind2d_enabled = True
-    map_.wind2d_base = np.asarray((1.2, 0.25), dtype=float)
-    map_.wind2d_layers = [
-        {
-            "bounds": ((x0 + 0.20 * w, x0 + 0.82 * w), (y0 + 0.18 * h, y0 + 0.82 * h)),
-            "vector": (0.55, 0.15),
-            "label": "Prevailing urban flow",
-        },
-        {
-            "bounds": ((cx - 0.16 * w, cx + 0.16 * w), (cy - 0.15 * h, cy + 0.15 * h)),
-            "vector": (-1.85, 0.70),
-            "label": "Central disturbed zone",
-        },
-        {
-            "bounds": ((x0 + 0.10 * w, x0 + 0.92 * w), (cy - 0.08 * h, cy + 0.08 * h)),
-            "vector": (0.85, 0.0),
-            "label": "Main corridor assist",
-        },
-    ]
-    map_.wind2d_metadata = {"default_stride": 10, "speed_unit": "m/s"}
+
+def configure_wind_field(map_: Grid, wind_speed: float = 5.0) -> None:
+    """Generate LBM fluid wind field and store in Grid."""
+    generate_lbm_wind_for_map(map_, wind_speed=wind_speed, direction="right",
+                              n_steps=15000, verbose=True)
 
 
 def sample_wind_field(map_: Grid, stride: int = 10, min_speed: float = 0.1):
-    if not getattr(map_, "wind2d_enabled", False):
+    if not map_.has_dense_wind_2d():
         return np.empty((0, 2)), np.empty((0, 2)), np.empty((0,))
     xs = np.arange(map_.bounds[0, 0] + stride * 0.5, map_.bounds[0, 1], stride, dtype=float)
     ys = np.arange(map_.bounds[1, 0] + stride * 0.5, map_.bounds[1, 1], stride, dtype=float)
@@ -97,7 +77,7 @@ def sample_wind_field(map_: Grid, stride: int = 10, min_speed: float = 0.1):
             pm = map_.world_to_map((x, y), discrete=True)
             if not map_.within_bounds(pm) or map_.type_map[pm] != TYPES.FREE:
                 continue
-            v = _wind_at_point(map_, (x, y), map_frame=False)
+            v = map_.wind_at_point((x, y), map_frame=False)
             sp = float(np.linalg.norm(v))
             if sp < min_speed:
                 continue
@@ -105,16 +85,6 @@ def sample_wind_field(map_: Grid, stride: int = 10, min_speed: float = 0.1):
             vecs.append(v)
             spds.append(sp)
     return np.asarray(pts), np.asarray(vecs), np.asarray(spds)
-
-
-def _wind_at_point(map_: Grid, point, map_frame: bool = True) -> np.ndarray:
-    pm = tuple(float(v) for v in (point if map_frame else map_.world_to_map(point, discrete=False)))
-    wind = np.asarray(getattr(map_, "wind2d_base", np.zeros(2, dtype=float)), dtype=float).copy()
-    for layer in getattr(map_, "wind2d_layers", []):
-        b = layer["bounds"]
-        if b[0][0] <= pm[0] <= b[0][1] and b[1][0] <= pm[1] <= b[1][1]:
-            wind += np.asarray(layer["vector"], dtype=float)
-    return wind
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +161,21 @@ def prepare_map(map_name: str, start: Point2D, goal: Point2D, inflate_radius: in
     map_ = mod.build_map()
     if inflate_radius > 0:
         map_.inflate_obstacles(radius=inflate_radius)
+
+    # Remove boundary obstacles so LBM wind can enter from the left side
+    W, H = int(map_.shape[0]), int(map_.shape[1])
+    for x in range(W):
+        for y in range(H):
+            if x == 0 or x == W - 1 or y == 0 or y == H - 1:
+                if not map_.is_expandable((x, y)):
+                    map_.type_map[x, y] = TYPES.FREE
+
+    # Clear obstacles near the left edge (x < 20) to create a wide inlet channel
+    for x in range(20):
+        for y in range(H):
+            if not map_.is_expandable((x, y)):
+                map_.type_map[x, y] = TYPES.FREE
+
     map_.type_map[start] = TYPES.START
     map_.type_map[goal] = TYPES.GOAL
     configure_wind_field(map_)
@@ -254,16 +239,19 @@ def plot_result(
     if show_tree and info.get("expand"):
         vis.plot_expand_tree(info["expand"])
 
-    # Wind field quiver — must be above grid (zorder=10) and below path (zorder=50)
+    # Wind field quiver — small arrows with YlOrRd colormap
     if show_wind:
-        pts, vecs, spds = sample_wind_field(map_, stride=10)
+        pts, vecs, spds = sample_wind_field(map_, stride=4, min_speed=0.1)
         if len(pts) > 0:
+            # Normalize to unit arrows, color by speed
+            norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+            unit = vecs / np.maximum(norms, 1e-6)
             q = vis.ax.quiver(
-                pts[:, 0], pts[:, 1], vecs[:, 0], vecs[:, 1], spds,
-                cmap="viridis", angles="xy", scale_units="xy", scale=0.9,
-                width=0.004, alpha=0.8, zorder=15,
+                pts[:, 0], pts[:, 1], unit[:, 0], unit[:, 1], spds,
+                cmap="YlOrRd", angles="xy", scale_units="xy", scale=0.35,
+                width=0.002, alpha=0.85, zorder=15, pivot="mid",
             )
-            cbar = vis.fig.colorbar(q, ax=vis.ax, fraction=0.04, pad=0.03)
+            cbar = vis.fig.colorbar(q, ax=vis.ax, fraction=0.03, pad=0.02)
             cbar.set_label("Wind speed (m/s)")
 
     raw_path = info.get("raw_path", [])
@@ -298,7 +286,9 @@ def plot_result(
         vis.ax.legend(loc="upper right", fontsize=9)
 
     vis.fig.tight_layout()
-    vis.show()
+    fname = f"{map_name}_wind_planning.png"
+    vis.fig.savefig(fname, dpi=300, bbox_inches="tight")
+    print(f"Saved: {fname}")
     vis.close()
 
 
@@ -345,9 +335,8 @@ def main() -> None:
 
     print_summary(str(planner), args.map_name, elapsed, path, dict(info))
 
-    if not args.no_show:
-        plot_result(map_, str(planner), args.map_name, path, dict(info),
-                    show_tree=not args.no_tree, show_wind=args.show_wind_field)
+    plot_result(map_, str(planner), args.map_name, path, dict(info),
+                show_tree=not args.no_tree, show_wind=args.show_wind_field)
 
 
 if __name__ == "__main__":

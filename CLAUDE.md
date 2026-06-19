@@ -13,44 +13,43 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 # 2D 基础规划
 python demo-2D.py --planner astar --map map2D1
-python demo-2D.py --planner rrt_star_tangent --map map2D3 --inflate-radius 1
 
-# 2D 风场感知 (单目标)
+# 2D 风场感知规划
 python demo-2D-wind.py --map map2D2
-python demo-2D-wind-single.py --map map2D2
-python demo-2D-wind-compare.py --map map2D2
-python demo-2D-wind-v2.py --map map2D2
-
-# 2D 多目标点风场规划
 python demo-2D-wind-multi.py --map map2D2 --goals 80 80 20 80
-python demo-2D-wind-order-compare.py
-
-# 2D NN 采样对比 (Favorability vs PatchCNN)
-python demo-2D-wind-nn-compare.py --map map2D2
 
 # 3D 基础规划
 python demo-3D.py --planner rrt_star_uav3d --map map3D1 --start 5 5 5 --goal 95 95 5
-python demo-3D.py --planner rrt_star_tangent3d --map map3D1 --max-dist 4.0
 
-# 风场扰动 3D 规划
+# 3D 风场规划
 python demo-3D-wind.py --planner rrt_star_uav3d_wind --map map3DWind1
 python demo-3D-wind-enhanced.py --map map3DWind1
 
-# 复杂场景 3D 规划
-python demo-3D-complex.py --planner complex_uav_rrt_star3d --map map3DComplex1
-
-# 3D 多目标点风场对比
-python demo-3D-wind-multi-compare.py
-
-# 风场可视化
-python demo_wind_gradient.py
+# LBM 流体风场生成与可视化
+python demo_lbm_wind.py
 python demo_wind_multi_source.py
-python demo_wind_corridor_planner.py
-python demo_dataset_maps_preview.py
+```
 
-# 采样策略对比图
-python plot_sampling_bias.py
-python plot_adaptive_sampling.py
+## 目录结构
+
+```
+├── maps/                          # 地图文件
+│   ├── 2D/                        # 二维地图 (100×100)
+│   │   ├── map2D-1.py ~ map2D-6.py
+│   │   ├── map2D-2-wind.py        # map2D-2 + 解析风场
+│   │   └── map2D-2-wind-corridor.py
+│   └── 3D/                        # 三维地图
+│       ├── map3D-1.py, map3D-wind-1.py, map3D-complex-1.py, map3D-cbd-1.py
+├── demo-*.py                      # 实验入口脚本 (8个)
+├── demo_lbm_wind.py               # LBM 风场生成测试
+├── demo_wind_multi_source.py      # LBM 风场可视化
+├── demo_map2D2_wind.py            # map2D-2 上的 LBM 风场
+├── scripts/                       # CNN 训练脚本
+├── datasets/                      # PatchCNN 训练数据集
+├── models/                        # 训练好的 CNN 模型
+├── paper/                         # 论文 LaTeX 源文件
+├── _archive_demos/                # 归档的过时脚本 (12个)
+└── python_motion_planning-2.0/    # 底层规划库源码
 ```
 
 ## 核心架构
@@ -175,12 +174,16 @@ BasePathPlanner
 **风场生成工具** (`common/wind/corridor_wind.py`)：
 - `generate_corridor_wind(map_, base_wind, open_threshold, venturi_factor, smooth_sigma)` — ESDF 走廊风场
 - `generate_multi_source_wind(map_, sources, blend_width, corridor_strength)` — 多源分区风场
+- `generate_lbm_wind(map_, wind_speed, direction, direction_deg, n_steps)` — LBM D2Q9 流体风场（推荐）
+- `generate_lbm_wind_for_map(map_, wind_speed, direction, direction_deg)` — 一行生成+存入 Grid
+- `generate_wind_batch(maps, wind_speed_range, direction_range, n_steps, seed)` — 批量生成（训练数据集）
+- `compute_wind_gradient(wind_x, wind_y)` — 计算风场梯度幅值（归一化 [0,1]）
 
 ### 地图脚本
 
-顶层 `map2D-*.py` / `map3D-*.py` 统一暴露 `build_map(seed=...)` 入口。
+地图文件位于 `maps/` 目录，统一暴露 `build_map(seed=...)` 入口。demo 脚本通过 `PROJECT_ROOT / "maps" / "2D" / "map2D-2.py"` 加载。
 
-**2D 地图** (均 100×100)：
+**2D 地图** (`maps/2D/`，均 100×100)：
 
 | 文件 | 地图名 | 特点 |
 |---|---|---|
@@ -191,8 +194,9 @@ BasePathPlanner
 | `map2D-3.py` | map2D3 | 随机矩形障碍变体 |
 | `map2D-4.py` | map2D4 | 中心块+对角簇障碍 (~62个)，强制绕行 |
 | `map2D-5.py` | map2D5 | 随机矩形障碍变体 |
+| `map2D-6.py` | map2D6 | 随机矩形障碍变体 |
 
-**3D 地图**：
+**3D 地图** (`maps/3D/`)：
 
 | 文件 | 地图名 | 大小 | 特点 |
 |---|---|---|---|
@@ -209,7 +213,7 @@ BasePathPlanner
 - `utils/geometry.py` — `Geometry` 静态工具 (碰撞检测、路径可见性)
 - `utils/child_tree.py` — `ChildTree` 父子树结构 (RRT* cost propagation)
 - `utils/frame_transformer.py` — `FrameTransformer` 坐标变换
-- `wind/corridor_wind.py` — 走廊风场生成
+- `wind/corridor_wind.py` — 风场生成（ESDF走廊 + 多源分区 + LBM流体）
 - `visualizer/visualizer_2d.py` — `Visualizer2D` (matplotlib, 含风场 quiver)
 - `visualizer/visualizer_3d.py` — `Visualizer3D` (pyvista, 含风场箭头/层框)
 
@@ -225,10 +229,6 @@ python scripts/train_patch_cnn.py -d datasets/sampling_patch_v6 -e 40 -o models/
 # 方式二: 顶层快速脚本
 python generate_nn_dataset.py --num_maps 50 --num_samples 500
 python train_patchcnn.py --dataset dataset/ --epochs 30 --batch_size 64
-
-# 方式三: 一键脚本
-quick_start_nn_training.bat    # Windows
-quick_start_nn_training.sh     # Linux/macOS
 ```
 
 数据集格式: `datasets/sampling_patch_v6/{train,val}/shard-*.npz`，每个 shard 含 `features: (N, C, 25, 25)` + `labels: (N,)`。

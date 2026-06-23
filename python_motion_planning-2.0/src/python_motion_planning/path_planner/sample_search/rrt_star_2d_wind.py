@@ -202,6 +202,10 @@ class WindAwareRRTStar2D(RRTStar):
         tree_adaptive_interval: int = 200,
         tree_density_sigma: float = 15.0,
         tree_exploration_weight: float = 0.3,
+        # Innovation #4b — wind gradient-guided sampling (frontier-based)
+        use_wind_gradient_sample: bool = False,
+        wind_gradient_sample_rate: float = 0.30,
+        wind_gradient_stride: int = 8,
         # Patch CNN (25x25 lightweight)
         use_nn_patch_sample: bool = False,
         nn_patch_sample_rate: float = 0.35,
@@ -268,6 +272,10 @@ class WindAwareRRTStar2D(RRTStar):
         self.tree_density_sigma = tree_density_sigma
         self.tree_exploration_weight = tree_exploration_weight
         self._tree_adaptive_updates: int = 0
+        # Wind gradient-guided sampling (frontier-based)
+        self.use_wind_gradient_sample = use_wind_gradient_sample
+        self.wind_gradient_sample_rate = wind_gradient_sample_rate
+        self.wind_gradient_stride = wind_gradient_stride
         # Patch CNN
         self.use_nn_patch_sample = use_nn_patch_sample
         self.nn_patch_sample_rate = nn_patch_sample_rate
@@ -771,6 +779,54 @@ class WindAwareRRTStar2D(RRTStar):
         y = random.uniform(y0, y1)
         return (x, y)
 
+    def _get_frontier_nodes(self) -> list:
+        """Return leaf nodes of the tree (not parents of any other node)."""
+        parent_set = set()
+        for node in self._tree.values():
+            if node.parent is not None:
+                parent_set.add(node.parent)
+        frontier = [pt for pt in self._tree if pt not in parent_set]
+        return frontier if frontier else list(self._tree.keys())
+
+    def _sample_from_frontier(self, score_fn) -> Tuple[float, float]:
+        """Select a frontier node weighted by score_fn, extend in random direction."""
+        if not self._tree:
+            return self._sample_uniform_point_2d()
+        frontier = self._get_frontier_nodes()
+        scores = np.asarray([max(0.01, score_fn(pt)) for pt in frontier], dtype=float)
+        total = float(scores.sum())
+        if total <= 1e-9:
+            anchor = frontier[random.randint(0, len(frontier) - 1)]
+        else:
+            probs = scores / total
+            idx = int(np.random.choice(len(frontier), p=probs))
+            anchor = frontier[idx]
+        ax, ay = anchor[0], anchor[1]
+        angle = random.uniform(0, 2 * math.pi)
+        cx = ax + self.max_dist * math.cos(angle)
+        cy = ay + self.max_dist * math.sin(angle)
+        cx = max(0.5, min(cx, self.map_.shape[0] - 1.5))
+        cy = max(0.5, min(cy, self.map_.shape[1] - 1.5))
+        return (cx, cy)
+
+    def _sample_from_wind_gradient(self) -> Tuple[float, float]:
+        """Select frontier nodes in high wind-gradient regions."""
+        if not _has_wind_2d(self.map_):
+            return self._sample_uniform_point_2d()
+        from python_motion_planning.common.wind.corridor_wind import compute_wind_gradient
+        wx = getattr(self.map_, '_dense_wind_x', None)
+        wy = getattr(self.map_, '_dense_wind_y', None)
+        if wx is None or wy is None:
+            return self._sample_uniform_point_2d()
+        grad = compute_wind_gradient(wx, wy)
+
+        def gradient_score(pt):
+            x, y = int(pt[0]), int(pt[1])
+            x = max(0, min(x, grad.shape[0] - 1))
+            y = max(0, min(y, grad.shape[1] - 1))
+            return float(grad[x, y]) + 0.05
+        return self._sample_from_frontier(gradient_score)
+
     def _sample_uniform_point_2d(self) -> Tuple[float, float]:
         x = random.uniform(-0.5, self.map_.shape[0] - 0.5)
         y = random.uniform(-0.5, self.map_.shape[1] - 0.5)
@@ -898,15 +954,46 @@ class WindAwareRRTStar2D(RRTStar):
         return total
 
     def _sample_from_nn_patch(self) -> Tuple[float, float]:
+        """CNN-guided sampling: generate candidates near frontier nodes.
+
+        1. Pick a random frontier (leaf) node as anchor
+        2. Generate candidates within 3×max_dist radius
+        3. CNN scores each candidate
+        4. Softmax selection
+        """
         if self._patch_sampler is None:
             self._init_patch_sampler()
         assert self._patch_sampler is not None
-        return self._patch_sampler.sample_point(
-            self.map_,
-            self.start,
-            self.goal,
-            num_candidates=self.nn_patch_num_candidates,
-            discrete=self.discrete,
+
+        if not self._tree:
+            return self._sample_uniform_point_2d()
+
+        # Find frontier (leaf) nodes
+        parent_set = set()
+        for node in self._tree.values():
+            if node.parent is not None:
+                parent_set.add(node.parent)
+        frontier = [pt for pt in self._tree if pt not in parent_set]
+        if not frontier:
+            frontier = list(self._tree.keys())
+
+        anchor = frontier[random.randint(0, len(frontier) - 1)]
+        ax, ay = anchor[0], anchor[1]
+
+        local_radius = self.max_dist * 3.0
+        K = self.nn_patch_num_candidates
+        candidates = []
+        for _ in range(K):
+            angle = random.uniform(0, 2 * math.pi)
+            r = random.uniform(0, local_radius)
+            cx = ax + r * math.cos(angle)
+            cy = ay + r * math.sin(angle)
+            cx = max(0.5, min(cx, self.map_.shape[0] - 1.5))
+            cy = max(0.5, min(cy, self.map_.shape[1] - 1.5))
+            candidates.append((cx, cy))
+
+        return self._patch_sampler.sample_point_from_candidates(
+            self.map_, self.start, self.goal, candidates
         )
 
     def _init_gnn_sampler(self) -> None:
@@ -1009,15 +1096,19 @@ class WindAwareRRTStar2D(RRTStar):
 
         selector = random.random()
 
-        # Build cumulative thresholds (priority: GNN > PatchCNN > Favorability > Uniform)
+        # Build cumulative thresholds
+        # Priority: GNN > PatchCNN > WindGradient > Favorability > Uniform
         th_gnn = self.nn_gnn_sample_rate if self.use_nn_gnn_sample and self.nn_gnn_model_path else 0.0
         th_patch = th_gnn + (self.nn_patch_sample_rate if self.use_nn_patch_sample and self.nn_patch_model_path else 0.0)
-        th_fav = th_patch + (self.wind_aware_sample_rate if self.use_wind_aware_sample and _has_wind_2d(self.map_) and self._favorability_cells else 0.0)
+        th_wgrad = th_patch + (self.wind_gradient_sample_rate if self.use_wind_gradient_sample and _has_wind_2d(self.map_) else 0.0)
+        th_fav = th_wgrad + (self.wind_aware_sample_rate if self.use_wind_aware_sample and _has_wind_2d(self.map_) and self._favorability_cells else 0.0)
 
         if selector < th_gnn:
             point = self._sample_from_nn_gnn()
         elif selector < th_patch:
             point = self._sample_from_nn_patch()
+        elif selector < th_wgrad:
+            point = self._sample_from_wind_gradient()
         elif selector < th_fav:
             point = self._sample_from_favorability()
         elif self.use_informed_sampling and self._informed_c_max < float("inf"):

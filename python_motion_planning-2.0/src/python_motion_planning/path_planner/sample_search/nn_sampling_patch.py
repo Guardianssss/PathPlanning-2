@@ -6,20 +6,28 @@ The model scores candidate sampling points by extracting a 5-6 channel
 25x25 patch centered on each candidate and predicting a scalar score.
 ~12K parameters, <0.1ms per patch on CPU.
 
-Optimized Channel Architecture (5-6 channels):
+Optimized Channel Architecture (7 channels):
   0: traversable         - {0,1} free-space mask (static)
-  1: wind_alignment      - dot(wind, S->G direction), scaled, range [-s, +s] (static)
+  1: wind_alignment      - dot(wind, S->G direction), scaled (static)
   2: clearance           - normalised ESDF distance to nearest obstacle (static)
   3: corridor_progress   - merged: Gaussian corridor × normalized progress (dynamic)
   4: goal_proximity      - normalized inverse distance to goal (static)
-  5: sampling_history    - spatially/temporally decayed sample density (optional, dynamic)
+  5: wind_speed          - normalized wind speed magnitude [0, 1] (static)
+  6: wind_gradient       - Sobel gradient magnitude of wind speed [0, 1] (static)
 
-Channel Merging Rationale:
+Channel Rationale for LBM Wind Fields:
+  - wind_speed captures Venturi acceleration (high speed in gaps, low in wakes)
+  - wind_gradient captures critical planning regions (obstacle edges, corridor entrances)
+  - Together they let CNN distinguish "same direction, different speed" regions
+
+Channel Design Rationale:
   - Corridor + Progress → Corridor-Progress: Multiplicative fusion preserves both
     lateral offset and goal advancement information in a single channel
-  - Traversable + Obstacle Density → Traversable: CNN receptive field naturally
-    captures local obstacle density through convolution operations
-  - Wind Gradient: Removed from base configuration (can be optionally added)
+  - wind_speed + wind_gradient: Complementary pair — speed tells "how fast",
+    gradient tells "how fast it's changing"; together they identify Venturi zones
+    and wake regions that are critical for energy-efficient path planning
+  - wind_alignment captures direction relative to goal; wind_speed captures magnitude
+    — CNN can learn that "high speed + aligned direction" = best sampling target
 
 Breaking Change: This is a new architecture with no backward compatibility to
 the previous 7-channel model. Models must be retrained with the new configuration.
@@ -181,37 +189,21 @@ if nn is not None:
     class PatchCNN(nn.Module):
         """Lightweight 25x25 patch classifier for sampling quality.
 
-        Input:  (B, C, 25, 25)   C = in_channels (5 or 6)
+        Input:  (B, C, 25, 25)   C = in_channels (5, 6, or 7)
         Output: (B, 1)            scalar score in (0, 1) via Sigmoid
-        
+
         Parameter count: ~12K (±20%)
         - 5 channels: ~9,449 parameters
         - 6 channels: ~10,593 parameters
-        
-        Breaking Change: This architecture only supports 5-6 input channels.
-        The 7-channel architecture is no longer supported and requires model retraining.
+        - 7 channels: ~11,737 parameters
         """
 
-        def __init__(self, in_channels: int = 5) -> None:
-            """
-            Initialize PatchCNN model.
-            
-            Args:
-                in_channels: Number of input channels (must be 5 or 6)
-            
-            Raises:
-                ValueError: If in_channels is not 5 or 6
-            
-            Requirements: 4.3, 5.1, 5.2
-            """
+        def __init__(self, in_channels: int = 7) -> None:
             super().__init__()
-            
-            # Validate input channels (Requirements 5.1, 5.2)
-            if in_channels not in [5, 6]:
+
+            if in_channels not in [5, 6, 7]:
                 raise ValueError(
-                    f"PatchCNN only supports 5 or 6 input channels, got {in_channels}. "
-                    f"The 7-channel architecture is no longer supported. "
-                    f"Please retrain the model with the new channel configuration."
+                    f"PatchCNN only supports 5, 6, or 7 input channels, got {in_channels}."
                 )
             
             self.in_channels = in_channels
@@ -644,14 +636,14 @@ class PatchFeatureExtractor:
             goal: Goal position tuple (x, y, ...)
         
         Returns:
-            (C, W, H) feature array where C = 5 or 6 depending on configuration
+            (C, W, H) feature array where C = 6 or 7 depending on configuration
             Channel order:
               0: Traversable (static)
-              1: Wind Alignment (static, computed with start-goal direction)
+              1: Wind Alignment (static)
               2: Clearance (static)
-              3: Corridor-Progress (dynamic, merged channel)
+              3: Corridor-Progress (dynamic, merged)
               4: Goal Proximity (static)
-              5: Sampling History (optional, dynamic)
+              5: Wind Speed (static, normalized)
               6: Wind Gradient (optional, static)
         
         Requirements: 1.3, 2.1, 2.2, 3.3, 3.6, 3.7
@@ -702,28 +694,27 @@ class PatchFeatureExtractor:
         
         # Channel 4: Goal Proximity (static)
         ch4_goal_proximity = self._static_cache['goal_proximity']
-        
-        # Assemble 5-channel base stack - Requirements 1.3, 2.1
-        # Order: traversable, wind_alignment, clearance, corridor_progress, goal_proximity
+
+        # Channel 5: Wind Speed (static, normalized to [0,1])
+        wx_full = self._static_cache['wind_x']
+        wy_full = self._static_cache['wind_y']
+        speed_raw = np.sqrt(wx_full**2 + wy_full**2)
+        speed_max = float(speed_raw.max())
+        ch5_wind_speed = (speed_raw / speed_max).astype(np.float32) if speed_max > 1e-6 else np.zeros_like(speed_raw, dtype=np.float32)
+
+        # Assemble 6-channel base stack
         channels = [
             ch0_traversable,       # Channel 0: Traversable (static)
             ch1_wind_alignment,    # Channel 1: Wind Alignment (static)
             ch2_clearance,         # Channel 2: Clearance (static)
             ch3_corridor_progress, # Channel 3: Corridor-Progress (dynamic, merged)
             ch4_goal_proximity,    # Channel 4: Goal Proximity (static)
+            ch5_wind_speed,        # Channel 5: Wind Speed (static)
         ]
-        
-        # Conditionally append sampling_history channel if enabled - Requirements 2.1, 2.2
-        # This becomes Channel 5 when enabled
-        if self.use_sampling_history:
-            ch5_sampling_history = self._history_tracker.get_channel()
-            channels.append(ch5_sampling_history)  # Channel 5: Sampling History (optional, dynamic)
-        
-        # Conditionally append wind_gradient channel if enabled - Requirements 2.2
-        # This becomes Channel 6 (or Channel 5 if sampling_history is disabled)
+
+        # Conditionally append wind_gradient channel if enabled
         if self.use_wind_gradient:
-            ch6_wind_gradient = self._static_cache['wind_gradient']
-            channels.append(ch6_wind_gradient)  # Channel 6: Wind Gradient (optional, static)
+            channels.append(self._static_cache['wind_gradient'])  # Channel 6
         
         # Stack all channels into (C, W, H) array - Requirements 1.3
         # Channel order matches design specification (Section 2.2)
@@ -993,13 +984,11 @@ class PatchCNNSampler:
         
         in_channels = first_conv_weight.shape[1]
         
-        # Validate channel count (Requirements 5.4)
-        if in_channels not in [5, 6]:
+        # Validate channel count
+        if in_channels not in [5, 6, 7]:
             raise ValueError(
-                f"Incompatible checkpoint: expected 5 or 6 input channels, "
-                f"but checkpoint has {in_channels} channels. "
-                f"The 7-channel architecture is no longer supported. "
-                f"Please retrain the model with the new channel configuration."
+                f"Incompatible checkpoint: expected 5, 6, or 7 input channels, "
+                f"but checkpoint has {in_channels} channels."
             )
         
         # Create model with detected channel count
@@ -1154,3 +1143,35 @@ class PatchCNNSampler:
             self.extractor.update_sampling_history(*sampled_point)
         
         return sampled_point
+
+    def sample_point_from_candidates(
+        self,
+        map_: Grid,
+        start: Tuple[float, ...],
+        goal: Tuple[float, ...],
+        candidates: List[Tuple[float, float]],
+    ) -> Tuple[float, float]:
+        """Score pre-generated candidates with CNN and select one via softmax.
+
+        Unlike sample_point() which generates random candidates across the
+        entire map, this method accepts externally generated candidates
+        (e.g., near a tree node) and only performs scoring + selection.
+
+        Parameters
+        ----------
+        map_ : Grid
+        start : tuple
+        goal : tuple
+        candidates : list of (x, y) tuples
+
+        Returns
+        -------
+        (x, y) selected candidate
+        """
+        if not candidates:
+            return (start[0], start[1])
+
+        self.ensure_features(map_, start, goal)
+        probs = self.score_candidates(map_, start, goal, candidates)
+        idx = int(np.random.choice(len(candidates), p=probs))
+        return candidates[idx]

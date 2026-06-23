@@ -178,32 +178,33 @@ def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
 
         f = f_new
 
-        # 5. Inlet BC + outlet
+        # 5. Inlet + outlet BC (both set to equilibrium with target velocity)
         if flow_x:
-            # Inlet at x=0, outlet at x=W-1
-            col = np.ones((1, H))
-            eq = _lbm_equilibrium(
-                col, np.full_like(col, abs(u_x_init)), np.zeros_like(col)
-            )  # (9, 1, H)
-            for i in range(9):
-                f[i, 0, :] = eq[i, 0, :]
-            f[:, W - 1, :] = f[:, W - 2, :]
+            ux_bc = u_x_init
+            uy_bc = 0.0
+            if ux_bc > 0:  # right: inlet x=0, outlet x=W-1
+                eq = _lbm_equilibrium(np.ones((1, H)), np.full((1, H), ux_bc), np.full((1, H), uy_bc))
+                for i in range(9):
+                    f[i, 0, :] = eq[i, 0, :]
+                    f[i, W-1, :] = eq[i, 0, :]
+            else:  # left: inlet x=W-1, outlet x=0
+                eq = _lbm_equilibrium(np.ones((1, H)), np.full((1, H), ux_bc), np.full((1, H), uy_bc))
+                for i in range(9):
+                    f[i, W-1, :] = eq[i, 0, :]
+                    f[i, 0, :] = eq[i, 0, :]
         else:
-            row = np.ones((W, 1))
-            if u_y_init > 0:
-                eq = _lbm_equilibrium(
-                    row, np.zeros_like(row), np.full_like(row, abs(u_y_init))
-                )  # (9, W, 1)
+            ux_bc = 0.0
+            uy_bc = u_y_init
+            if uy_bc > 0:  # up: inlet y=0, outlet y=H-1
+                eq = _lbm_equilibrium(np.ones((W, 1)), np.full((W, 1), ux_bc), np.full((W, 1), uy_bc))
                 for i in range(9):
                     f[i, :, 0] = eq[i, :, 0]
-                f[:, :, H - 1] = f[:, :, H - 2]
-            else:
-                eq = _lbm_equilibrium(
-                    row, np.zeros_like(row), np.full_like(row, abs(u_y_init))
-                )
+                    f[i, :, H-1] = eq[i, :, 0]
+            else:  # down: inlet y=H-1, outlet y=0
+                eq = _lbm_equilibrium(np.ones((W, 1)), np.full((W, 1), ux_bc), np.full((W, 1), uy_bc))
                 for i in range(9):
-                    f[i, :, H - 1] = eq[i, :, 0]
-                f[:, :, 0] = f[:, :, 1]
+                    f[i, :, H-1] = eq[i, :, 0]
+                    f[i, :, 0] = eq[i, :, 0]
 
         # 6. Macroscopic
         rho = np.maximum(np.sum(f, axis=0), 0.5)

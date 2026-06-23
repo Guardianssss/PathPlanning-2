@@ -57,27 +57,25 @@ def clear_boundary(map_: Grid) -> None:
                     map_.type_map[x, y] = TYPES.FREE
 
 
-def clear_inlet(map_: Grid, width: int = 15) -> None:
-    """Clear obstacles near the left edge to create an inlet channel."""
-    H = int(map_.shape[1])
-    for x in range(width):
+def set_boundary_for_wind(map_: Grid, wind_dir: str) -> None:
+    """Set boundary walls: inlet side open, other three sides closed."""
+    W, H = int(map_.shape[0]), int(map_.shape[1])
+    if wind_dir in ("right", "left"):
+        for x in range(W):
+            map_.type_map[x, 0] = TYPES.OBSTACLE
+            map_.type_map[x, H - 1] = TYPES.OBSTACLE
+    else:
         for y in range(H):
-            if not map_.is_expandable((x, y)):
-                map_.type_map[x, y] = TYPES.FREE
-
-
-def add_horizontal_walls(map_: Grid) -> None:
-    """Add obstacle walls at y=0 and y=99 (bottom and top edges)."""
-    W = int(map_.shape[0])
-    for x in range(W):
-        map_.type_map[x, 0] = TYPES.OBSTACLE
-        map_.type_map[x, 99] = TYPES.OBSTACLE
+            map_.type_map[0, y] = TYPES.OBSTACLE
+            map_.type_map[W - 1, y] = TYPES.OBSTACLE
 
 
 def main():
     parser = argparse.ArgumentParser(description="LBM wind + teacher planner test")
     parser.add_argument("--map", default="map2D2", choices=sorted(MAP_FILES.keys()))
     parser.add_argument("--speed", type=float, default=5.0, help="Wind speed (m/s)")
+    parser.add_argument("--dir", default="right", choices=["right", "left", "up", "down"],
+                        help="Wind direction (default: right)")
     parser.add_argument("--steps", type=int, default=15000, help="LBM iterations")
     parser.add_argument("--max-sample-step", type=int, default=3000)
     args = parser.parse_args()
@@ -88,28 +86,35 @@ def main():
     # ---- Load map ----
     map_ = load_map(args.map)
     clear_boundary(map_)
-    add_horizontal_walls(map_)
+    # Set boundary walls based on wind direction
+    set_boundary_for_wind(map_, args.dir)
     map_.type_map[start] = TYPES.START
     map_.type_map[goal] = TYPES.GOAL
 
-    # ---- Generate LBM wind (left → right, uniform) ----
-    print(f"Generating LBM wind ({args.speed} m/s, left → right, {args.steps} steps)...")
+    # ---- Generate LBM wind ----
+    print(f"Generating LBM wind ({args.speed} m/s, direction={args.dir}, {args.steps} steps)...")
     wx, wy = generate_lbm_wind_for_map(
-        map_, wind_speed=args.speed, direction="right",
+        map_, wind_speed=args.speed, direction=args.dir,
         n_steps=args.steps, verbose=True,
     )
     speed = np.sqrt(wx**2 + wy**2)
     free = speed[speed > 0.1]
     print(f"Wind stats: max={speed.max():.1f}, mean(open)={free.mean():.1f}")
 
-    # ---- Run teacher planner (no post-processing) ----
+    # ---- Run teacher planner ----
     print(f"\nRunning WindAwareRRTStar2D (post_optimize=False) ...")
     planner = WindAwareRRTStar2D(
         map_=map_,
         start=start,
         goal=goal,
         max_sample_step=args.max_sample_step,
-        post_optimize=False,          # 关闭后处理
+        post_optimize=False,
+        use_nn_patch_sample=False,
+        use_wind_aware_sample=True,
+        wind_aware_sample_rate=0.30,
+        use_wind_gradient_sample=True,
+        wind_gradient_sample_rate=0.30,
+        wind_gradient_stride=8,
     )
     t0 = time.perf_counter()
     path, info = planner.plan()
@@ -201,7 +206,7 @@ def main():
     ax.set_xlim(0, W); ax.set_ylim(0, H)
     ax.set_title("Wind Speed Heatmap + Path", fontsize=11, fontweight="bold")
 
-    fname = f"{args.map}_lbm_planning.png"
+    fname = f"{args.map}_{args.dir}_lbm.png"
     fig.savefig(fname, dpi=300, bbox_inches="tight")
     print(f"Saved: {fname}")
     plt.close(fig)

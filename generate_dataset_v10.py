@@ -30,12 +30,10 @@ sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 from python_motion_planning.common import Grid, TYPES
 from python_motion_planning.common.wind.corridor_wind import generate_lbm_wind_for_map
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
-from python_motion_planning.path_planner.sample_search.rrt_star_2d_wind import (
-    WindAwareRRTStar2D,
-)
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch import (
     PatchFeatureExtractor,
 )
+from astar_wind_teacher import WindAStarTeacher, simplify_path, compute_energy
 
 
 # ── 能耗计算 ────────────────────────────────────────────
@@ -60,13 +58,12 @@ def compute_energy(path, map_):
         mid = tuple(((p0 + p1) / 2.0).tolist())
         w = np.asarray(map_.wind_at_point(mid)[:2], dtype=float)
         along = float(np.dot(w, unit))
-        headwind = max(0.0, -along)
-        tailwind = max(0.0, along)
         crosswind = float(np.linalg.norm(w - along * unit))
-        gs = max(MIN_GROUND_SPEED, CRUISE_SPEED - 0.75 * headwind + 0.45 * tailwind)
+        # 固定油门: 空速恒定, 风改变地速
+        gs = max(MIN_GROUND_SPEED, CRUISE_SPEED + along)
+        airspeed = math.sqrt(CRUISE_SPEED ** 2 + crosswind ** 2)
         t = length / gs
-        airspeed = math.sqrt(gs**2 + crosswind**2)
-        total += DRAG_FACTOR * airspeed**3 * t
+        total += DRAG_FACTOR * airspeed ** 3 * t
     return total
 
 
@@ -171,19 +168,18 @@ def set_boundary_for_wind(map_, wind_dir):
             map_.type_map[W - 1, y] = TYPES.OBSTACLE
 
 
-def generate_start_goals(rng, map_, wind_dir, n_configs=3):
+def generate_start_goals(rng, map_, wind_dir):
     """为同一地图+风向生成多组起终点。
 
-    返回 n_configs 组 (start, goal)，覆盖：
-      - 顺风方向（起点在逆风侧，终点在顺风侧）
-      - 逆风方向（起点在顺风侧，终点在逆风侧）
-      - 侧风方向（起点和终点在风向垂直方向上）
+    返回最多 5 组 (start, goal)，覆盖：
+      - 顺风 / 逆风 / 侧风
+      - 对角线-顺风 / 对角线-逆风（路径最长）
     """
     W, H = 100, 100
     wdx, wdy = WIND_VEC[wind_dir]
 
-    def free_random(rng, x_range, y_range, n_tries=80):
-        for _ in range(n_tries):
+    def free_random(x_range, y_range):
+        for _ in range(80):
             x = rng.randint(x_range[0], x_range[1])
             y = rng.randint(y_range[0], y_range[1])
             if map_.is_expandable((x, y)):
@@ -192,49 +188,64 @@ def generate_start_goals(rng, map_, wind_dir, n_configs=3):
 
     configs = []
 
-    # 1. 顺风：起点在逆风侧，终点在顺风侧
+    # 1. 顺风
     if wdx > 0:  # right
-        s = free_random(rng, (10, 30), (10, 90))
-        g = free_random(rng, (70, 90), (10, 90))
+        s, g = free_random((10, 30), (10, 90)), free_random((70, 90), (10, 90))
     elif wdx < 0:  # left
-        s = free_random(rng, (70, 90), (10, 90))
-        g = free_random(rng, (10, 30), (10, 90))
+        s, g = free_random((70, 90), (10, 90)), free_random((10, 30), (10, 90))
     elif wdy > 0:  # up
-        s = free_random(rng, (10, 90), (10, 30))
-        g = free_random(rng, (10, 90), (70, 90))
+        s, g = free_random((10, 90), (10, 30)), free_random((10, 90), (70, 90))
     else:  # down
-        s = free_random(rng, (10, 90), (70, 90))
-        g = free_random(rng, (10, 90), (10, 30))
+        s, g = free_random((10, 90), (70, 90)), free_random((10, 90), (10, 30))
     if s and g:
         configs.append(("tailwind", s, g))
 
-    # 2. 逆风：起点在顺风侧，终点在逆风侧
+    # 2. 逆风
     if wdx > 0:
-        s = free_random(rng, (70, 90), (10, 90))
-        g = free_random(rng, (10, 30), (10, 90))
+        s, g = free_random((70, 90), (10, 90)), free_random((10, 30), (10, 90))
     elif wdx < 0:
-        s = free_random(rng, (10, 30), (10, 90))
-        g = free_random(rng, (70, 90), (10, 90))
+        s, g = free_random((10, 30), (10, 90)), free_random((70, 90), (10, 90))
     elif wdy > 0:
-        s = free_random(rng, (10, 90), (70, 90))
-        g = free_random(rng, (10, 90), (10, 30))
+        s, g = free_random((10, 90), (70, 90)), free_random((10, 90), (10, 30))
     else:
-        s = free_random(rng, (10, 90), (10, 30))
-        g = free_random(rng, (10, 90), (70, 90))
+        s, g = free_random((10, 90), (10, 30)), free_random((10, 90), (70, 90))
     if s and g:
         configs.append(("headwind", s, g))
 
-    # 3. 侧风：起点和终点在风向垂直方向上
-    if abs(wdx) > 0:  # 水平风 → 垂直起终点
-        s = free_random(rng, (30, 70), (10, 30))
-        g = free_random(rng, (30, 70), (70, 90))
-    else:  # 垂直风 → 水平起终点
-        s = free_random(rng, (10, 30), (30, 70))
-        g = free_random(rng, (70, 90), (30, 70))
+    # 3. 侧风
+    if abs(wdx) > 0:
+        s, g = free_random((30, 70), (10, 30)), free_random((30, 70), (70, 90))
+    else:
+        s, g = free_random((10, 30), (30, 70)), free_random((70, 90), (30, 70))
     if s and g:
         configs.append(("crosswind", s, g))
 
-    # 过滤：距离太短的去掉
+    # 4. 对角线-顺风: 起点在对角逆风侧，终点在对角顺风侧
+    # 右风 → 起点左下角，终点右上角
+    if wdx > 0 and wdy == 0:  # right
+        s, g = free_random((10, 30), (10, 30)), free_random((70, 90), (70, 90))
+    elif wdx < 0 and wdy == 0:  # left
+        s, g = free_random((70, 90), (70, 90)), free_random((10, 30), (10, 30))
+    elif wdx == 0 and wdy > 0:  # up
+        s, g = free_random((10, 30), (70, 90)), free_random((70, 90), (10, 30))
+    else:  # down
+        s, g = free_random((70, 90), (10, 30)), free_random((10, 30), (70, 90))
+    if s and g:
+        configs.append(("diag_tailwind", s, g))
+
+    # 5. 对角线-逆风: 起点在对角顺风侧，终点在对角逆风侧
+    if wdx > 0 and wdy == 0:
+        s, g = free_random((70, 90), (70, 90)), free_random((10, 30), (10, 30))
+    elif wdx < 0 and wdy == 0:
+        s, g = free_random((10, 30), (10, 30)), free_random((70, 90), (70, 90))
+    elif wdx == 0 and wdy > 0:
+        s, g = free_random((70, 90), (10, 30)), free_random((10, 30), (70, 90))
+    else:
+        s, g = free_random((10, 30), (70, 90)), free_random((70, 90), (10, 30))
+    if s and g:
+        configs.append(("diag_headwind", s, g))
+
+    # 过滤距离太短的
     result = []
     for label, s, g in configs:
         dist = math.sqrt((s[0] - g[0])**2 + (s[1] - g[1])**2)
@@ -274,21 +285,12 @@ def run_best_rrt_star(map_, start, goal, max_step, n_runs=3):
     return best_path, best_energy
 
 
-def run_teacher(map_, start, goal, max_step):
-    planner = WindAwareRRTStar2D(
-        map_=map_, start=start, goal=goal,
-        max_sample_step=max_step,
-        post_optimize=False,
-        use_nn_patch_sample=False,
-        use_wind_aware_sample=True,
-        wind_aware_sample_rate=0.30,
-        use_wind_gradient_sample=True,
-        wind_gradient_sample_rate=0.30,
-        wind_gradient_stride=8,
-    )
-    path, info = planner.plan()
+def run_teacher(map_, start, goal, max_step=None):
+    planner = WindAStarTeacher(map_=map_, start=start, goal=goal, diagonal=True)
+    raw_path, info = planner.plan()
     info = dict(info)
-    if info.get("success", False) and len(path) >= 2:
+    if info.get("success", False) and len(raw_path) >= 2:
+        path = simplify_path(raw_path, map_=map_)
         return path, info
     return None, None
 
@@ -365,10 +367,10 @@ def save_vis(map_, wx, wy, teacher_path, rrt_path, start, goal,
         # Paths
         if rrt_path and len(rrt_path) > 1:
             ax.plot([p[0] for p in rrt_path], [p[1] for p in rrt_path],
-                    "--", color="#999999", linewidth=1.5, alpha=0.7, zorder=3)
+                    "--", color="#999999", linewidth=1.0, alpha=0.6, zorder=3)
         if teacher_path and len(teacher_path) > 1:
             ax.plot([p[0] for p in teacher_path], [p[1] for p in teacher_path],
-                    "-", color="#13ae00", linewidth=2.5, zorder=4)
+                    "-", color="#13ae00", linewidth=1.2, zorder=4)
 
         ax.plot(start[0], start[1], "s", color="#d62728", markersize=6, zorder=5)
         ax.plot(goal[0], goal[1], "*", color="#1f77b4", markersize=8, zorder=5)
@@ -433,7 +435,7 @@ def main():
             )
 
             # 生成顺风/逆风/侧风三组起终点
-            configs = generate_start_goals(rng, map_, wind_dir, n_configs=3)
+            configs = generate_start_goals(rng, map_, wind_dir)
 
             for cfg_label, start, goal in configs:
                 n_total += 1

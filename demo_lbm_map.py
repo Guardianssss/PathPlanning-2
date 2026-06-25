@@ -1,13 +1,15 @@
 """
-LBM 风场 + 教师规划器（关闭后处理）联合测试程序。
+LBM 风场 + 多教师规划器联合可视化。
 
-风场：LBM 流体风场，左侧均匀入口。
-规划器：WindAwareRRTStar2D，关闭后处理（post_optimize=False）。
+对比三种规划器:
+  1. Wind-Aware RRT*（风场偏置采样，红色虚线）
+  2. A* 风场能耗最优教师（绿色实线）
+  3. CNN 引导 RRT*（蓝色实线，可选）
 
 Usage:
   python demo_lbm_map.py
-  python demo_lbm_map.py --map map2D2
-  python demo_lbm_map.py --map map2D6 --speed 7 --steps 20000
+  python demo_lbm_map.py --map map2D2 --cnn
+  python demo_lbm_map.py --map map2D6 --compare
 """
 
 import argparse
@@ -15,6 +17,7 @@ import importlib.util
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 matplotlib.use("Agg")
@@ -26,7 +29,11 @@ sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.common import Grid, TYPES
 from python_motion_planning.common.wind.corridor_wind import generate_lbm_wind_for_map
+from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
 from python_motion_planning.path_planner.sample_search.rrt_star_2d_wind import WindAwareRRTStar2D
+from astar_wind_teacher import WindAStarTeacher, simplify_path, compute_energy
+
+MODEL_PATH = PROJECT_ROOT / "models" / "patch_cnn_v25.pt"
 
 # Available maps
 MAP_FILES = {
@@ -71,13 +78,15 @@ def set_boundary_for_wind(map_: Grid, wind_dir: str) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="LBM wind + teacher planner test")
+    parser = argparse.ArgumentParser(description="LBM wind + multi-teacher comparison")
     parser.add_argument("--map", default="map2D2", choices=sorted(MAP_FILES.keys()))
     parser.add_argument("--speed", type=float, default=5.0, help="Wind speed (m/s)")
-    parser.add_argument("--dir", default="right", choices=["right", "left", "up", "down"],
-                        help="Wind direction (default: right)")
+    parser.add_argument("--dir", default="right", choices=["right", "left", "up", "down"])
     parser.add_argument("--steps", type=int, default=15000, help="LBM iterations")
     parser.add_argument("--max-sample-step", type=int, default=3000)
+    parser.add_argument("--cnn", action="store_true", help="Enable CNN-guided RRT*")
+    parser.add_argument("--compare", action="store_true", help="Compare all three planners")
+    parser.add_argument("--tree", action="store_true", help="Overlay RRT exploration tree")
     args = parser.parse_args()
 
     start = (5, 5)
@@ -86,127 +95,174 @@ def main():
     # ---- Load map ----
     map_ = load_map(args.map)
     clear_boundary(map_)
-    # Set boundary walls based on wind direction
     set_boundary_for_wind(map_, args.dir)
     map_.type_map[start] = TYPES.START
     map_.type_map[goal] = TYPES.GOAL
 
     # ---- Generate LBM wind ----
-    print(f"Generating LBM wind ({args.speed} m/s, direction={args.dir}, {args.steps} steps)...")
+    print(f"Generating LBM wind ({args.speed} m/s, {args.dir}, {args.steps} steps)...")
     wx, wy = generate_lbm_wind_for_map(
         map_, wind_speed=args.speed, direction=args.dir,
         n_steps=args.steps, verbose=True,
     )
-    speed = np.sqrt(wx**2 + wy**2)
-    free = speed[speed > 0.1]
-    print(f"Wind stats: max={speed.max():.1f}, mean(open)={free.mean():.1f}")
+    speed_field = np.sqrt(wx**2 + wy**2)
+    free = speed_field[speed_field > 0.1]
+    print(f"Wind stats: max={speed_field.max():.1f}, mean(open)={free.mean():.1f}")
 
-    # ---- Run teacher planner ----
-    print(f"\nRunning WindAwareRRTStar2D (post_optimize=False) ...")
-    planner = WindAwareRRTStar2D(
-        map_=map_,
-        start=start,
-        goal=goal,
-        max_sample_step=args.max_sample_step,
-        post_optimize=False,
-        use_nn_patch_sample=False,
-        use_wind_aware_sample=True,
-        wind_aware_sample_rate=0.30,
-        use_wind_gradient_sample=True,
-        wind_gradient_sample_rate=0.30,
-        wind_gradient_stride=8,
-    )
-    t0 = time.perf_counter()
-    path, info = planner.plan()
-    elapsed = time.perf_counter() - t0
+    # ---- Paths ----
+    paths: dict[str, tuple[list[tuple[float, ...]], float, float]] = {}
+    trees: dict[str, dict[tuple[float, ...], Any]] = {}
 
-    info = dict(info)
-    print(f"\n{'='*45}")
-    print(f"Planner : {planner}")
-    print(f"Map     : {args.map}")
-    print(f"Success : {info.get('success', False)}")
-    print(f"Time    : {elapsed:.2f}s")
-    print(f"Path length : {info.get('length', 0):.1f}")
-    print(f"Path points : {len(path)}")
-    print(f"Headwind    : {info.get('headwind_cost', 0):.2f}")
-    print(f"Crosswind   : {info.get('crosswind_cost', 0):.2f}")
-    print(f"Tailwind    : {info.get('tailwind_credit', 0):.2f}")
-    print(f"Wind cost   : {info.get('wind_cost', 0):.2f}")
-    print(f"Turn cost   : {info.get('turn_cost', 0):.2f}")
-    print(f"Total cost  : {info.get('energy_like_cost', 0):.2f}")
-    print(f"{'='*45}")
+    # 1) Standard RRT*
+    if args.compare or not args.cnn:
+        print("\n--- Standard RRT* ---")
+        t0 = time.perf_counter()
+        p_rrt = RRTStar(map_=map_, start=start, goal=goal, max_sample_step=args.max_sample_step)
+        raw_r, info_r = p_rrt.plan()
+        info_r = dict(info_r)
+        t_rrt = time.perf_counter() - t0
+        if info_r.get("success") and len(raw_r) >= 2:
+            e = compute_energy(raw_r, map_)
+            paths["Standard RRT*"] = (raw_r, e, t_rrt)
+            if args.tree and "expand" in info_r:
+                trees["Standard RRT*"] = info_r["expand"]
+            print(f"  energy={e:.1f}J  pts={len(raw_r)}  time={t_rrt:.2f}s")
+
+    # 2) A* Teacher
+    if args.compare or not args.cnn:
+        print("\n--- A* Wind Energy Teacher ---")
+        t0 = time.perf_counter()
+        astar = WindAStarTeacher(map_=map_, start=start, goal=goal, diagonal=True)
+        raw_a, info_a = astar.plan()
+        info_a = dict(info_a)
+        t_a = time.perf_counter() - t0
+        if info_a.get("success") and len(raw_a) >= 2:
+            apath = simplify_path(raw_a, map_=map_)
+            e = compute_energy(apath, map_)
+            paths["A* Teacher"] = (apath, e, t_a)
+            print(f"  energy={e:.1f}J  pts={len(apath)}  time={t_a:.2f}s")
+
+    # 3) CNN-guided RRT*
+    if args.cnn or args.compare:
+        if not MODEL_PATH.exists():
+            print(f"\nCNN model not found: {MODEL_PATH}")
+        else:
+            print(f"\n--- CNN-guided RRT* ---")
+            t0 = time.perf_counter()
+            p_cnn = WindAwareRRTStar2D(
+                map_=map_, start=start, goal=goal,
+                max_sample_step=args.max_sample_step,
+                use_wind_aware_sample=False,
+                use_adaptive_wind_sampling=False,
+                use_wind_gradient_sample=False,
+                use_nn_patch_sample=True,
+                nn_patch_sample_rate=0.35,
+                nn_patch_model_path=str(MODEL_PATH),
+                nn_patch_num_candidates=20,
+                post_optimize=False,
+            )
+            raw_c, info_c = p_cnn.plan()
+            info_c = dict(info_c)
+            t_cnn = time.perf_counter() - t0
+            trees_cnn: dict | None = None
+    if args.tree:
+        trees_cnn = info_c.get("expand", {})  # type: ignore[assignment]
+    if info_c.get("success") and len(raw_c) >= 2:
+                e = compute_energy(raw_c, map_)
+                paths["CNN-RRT*"] = (raw_c, e, t_cnn)
+                if trees_cnn:
+                    trees["CNN-RRT*"] = trees_cnn  # type: ignore[index]
+                print(f"  energy={e:.1f}J  pts={len(raw_c)}  time={t_cnn:.2f}s")
 
     # ---- Visualization ----
     W, H = int(map_.shape[0]), int(map_.shape[1])
-
-    # Background
     bg = np.ones((H, W, 3))
     for x in range(W):
         for y in range(H):
             if not map_.is_expandable((x, y)):
                 bg[y, x] = [0.18, 0.18, 0.18]
 
-    # Speed heatmap
     speed_img = np.zeros((H, W))
     for x in range(W):
         for y in range(H):
-            speed_img[y, x] = speed[x, y]
+            speed_img[y, x] = speed_field[x, y]
 
-    fig, axes = plt.subplots(1, 2, figsize=(14, 6.5), constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(16, 7.5), constrained_layout=True)
 
-    # ---- Left: wind quiver + path ----
-    ax = axes[0]
-    ax.imshow(bg, origin="lower", extent=[0, W, 0, H], zorder=1)
-    ax.set_aspect("equal")
+    PATH_STYLES = {
+        "Standard RRT*": ("-", "#e74c3c", 1.0),
+        "A* Teacher": ("-", "#2ecc71", 1.0),
+        "CNN-RRT*": ("-", "#3498db", 1.0),
+    }
 
-    # Wind quiver (small arrows, YlOrRd)
-    stride = 3
-    qx, qy, qu, qv, qs = [], [], [], [], []
-    for sx in range(stride // 2, W, stride):
-        for sy in range(stride // 2, H, stride):
-            if map_.is_expandable((sx, sy)) and speed[sx, sy] > 0.1:
-                s = speed[sx, sy]
-                qx.append(sx); qy.append(sy)
-                qu.append(wx[sx, sy] / s); qv.append(wy[sx, sy] / s); qs.append(s)
-    if qx:
-        q = ax.quiver(np.array(qx), np.array(qy), np.array(qu), np.array(qv),
-                      np.array(qs), cmap="YlOrRd", angles="xy", scale_units="xy",
-                      scale=0.35, width=0.002, alpha=0.85, zorder=2, pivot="mid")
-        plt.colorbar(q, ax=ax, fraction=0.03, pad=0.02, label="Wind speed (m/s)")
+    for ax_i, ax in enumerate(axes):
+        ax.imshow(bg, origin="lower", extent=[0, W, 0, H], zorder=1)
+        ax.set_aspect("equal")
 
-    # Path
-    if path and len(path) > 1:
-        px = [p[0] for p in path]
-        py = [p[1] for p in path]
-        ax.plot(px, py, "-", color="#13ae00", linewidth=2.5, zorder=10, label="Path")
-        ax.scatter(px[1:-1], py[1:-1], c="#000000", s=15, zorder=11,
-                   edgecolors="white", linewidths=0.5)
-    ax.plot(start[0], start[1], "s", color="#d62728", markersize=8, zorder=12, label="Start")
-    ax.plot(goal[0], goal[1], "*", color="#1f77b4", markersize=10, zorder=12, label="Goal")
-    ax.legend(loc="upper right", fontsize=9)
-    ax.set_xlim(0, W); ax.set_ylim(0, H)
-    ax.set_title(f"LBM Wind + Path ({args.map})", fontsize=11, fontweight="bold")
+        if ax_i == 0:  # quiver
+            stride = 3
+            qx, qy, qu, qv, qs = [], [], [], [], []
+            for sx in range(stride // 2, W, stride):
+                for sy in range(stride // 2, H, stride):
+                    if map_.is_expandable((sx, sy)) and speed_field[sx, sy] > 0.1:
+                        s = speed_field[sx, sy]
+                        qx.append(sx); qy.append(sy)
+                        qu.append(wx[sx, sy] / s); qv.append(wy[sx, sy] / s); qs.append(s)
+            if qx:
+                q = ax.quiver(np.array(qx), np.array(qy), np.array(qu), np.array(qv),
+                              np.array(qs), cmap="YlOrRd", angles="xy", scale_units="xy",
+                              scale=0.35, width=0.002, alpha=0.85, zorder=2, pivot="mid")
+                plt.colorbar(q, ax=ax, fraction=0.03, pad=0.02, label="Wind speed (m/s)")
+        else:  # heatmap
+            hm = ax.imshow(speed_img, cmap="YlOrRd", origin="lower", alpha=0.85,
+                           extent=[0, W, 0, H], zorder=2, vmin=0)
+            plt.colorbar(hm, ax=ax, fraction=0.03, pad=0.02, label="Wind speed (m/s)")
 
-    # ---- Right: heatmap ----
-    ax = axes[1]
-    ax.imshow(bg, origin="lower", extent=[0, W, 0, H], zorder=1)
-    hm = ax.imshow(speed_img, cmap="YlOrRd", origin="lower", alpha=0.85,
-                   extent=[0, W, 0, H], zorder=2, vmin=0)
-    plt.colorbar(hm, ax=ax, fraction=0.03, pad=0.02, label="Wind speed (m/s)")
-    # Path on heatmap
-    if path and len(path) > 1:
-        px = [p[0] for p in path]
-        py = [p[1] for p in path]
-        ax.plot(px, py, "-", color="#13ae00", linewidth=2.5, zorder=10)
-        ax.scatter(px[1:-1], py[1:-1], c="#000000", s=15, zorder=11,
-                   edgecolors="white", linewidths=0.5)
-    ax.plot(start[0], start[1], "s", color="#d62728", markersize=8, zorder=12)
-    ax.plot(goal[0], goal[1], "*", color="#1f77b4", markersize=10, zorder=12)
-    ax.set_aspect("equal")
-    ax.set_xlim(0, W); ax.set_ylim(0, H)
-    ax.set_title("Wind Speed Heatmap + Path", fontsize=11, fontweight="bold")
+        # Plot all paths
+        for name, style in PATH_STYLES.items():
+            if name not in paths: continue
+            p, e, t = paths[name]
+            ls, color, lw = style
+            px, py = [pt[0] for pt in p], [pt[1] for pt in p]
+            ax.plot(px, py, ls, color=color, linewidth=lw, zorder=10,
+                    label=f"{name} ({e:.0f}J, {t:.1f}s)")
+            if len(px) < 30:
+                ax.scatter(px[1:-1], py[1:-1], c=color, s=10, zorder=11,
+                           edgecolors="white", linewidths=0.5)
 
-    fname = f"{args.map}_{args.dir}_lbm.png"
+        # Overlay exploration trees (--tree flag)
+        TREE_COLORS = {"Standard RRT*": "#e74c3c", "CNN-RRT*": "#3498db"}
+        for tree_name, tree_dict in trees.items():
+            if not tree_dict: continue
+            color = TREE_COLORS.get(tree_name, "#888888")
+            edges_drawn = 0
+            for node_key, node_val in tree_dict.items():
+                if hasattr(node_val, "parent") and node_val.parent is not None:
+                    parent = tree_dict.get(node_val.parent)
+                    if parent is not None:
+                        ax.plot([node_val.current[0], parent.current[0]],
+                                [node_val.current[1], parent.current[1]],
+                                "-", color=color, linewidth=0.3, alpha=0.3, zorder=3)
+                        edges_drawn += 1
+                        if edges_drawn >= 3000:
+                            break
+            if edges_drawn > 0:
+                print(f"  Drew {edges_drawn} tree edges for {tree_name}")
+
+        # Start/Goal markers
+        ax.plot(start[0], start[1], "s", color="#e74c3c", markersize=8, zorder=12, label="Start")
+        ax.plot(goal[0], goal[1], "*", color="#f1c40f", markersize=10, zorder=12, label="Goal")
+        ax.legend(loc="upper right", fontsize=8, framealpha=0.9)
+        ax.set_xlim(0, W); ax.set_ylim(0, H)
+
+    axes[0].set_title(f"LBM Wind + Paths ({args.map}, {args.dir})", fontsize=11, fontweight="bold")
+    axes[1].set_title("Wind Speed Heatmap + Paths", fontsize=11, fontweight="bold")
+
+    tag = []
+    if args.compare: tag.append("compare")
+    if args.cnn: tag.append("cnn")
+    suffix = "_".join(tag) if tag else "wind_aware"
+    fname = f"{args.map}_{args.dir}_{suffix}.png"
     fig.savefig(fname, dpi=300, bbox_inches="tight")
     print(f"Saved: {fname}")
     plt.close(fig)

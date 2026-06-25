@@ -668,23 +668,27 @@ class PatchFeatureExtractor:
         # Channel 0: Traversable (static)
         ch0_traversable = self._static_cache['traversable']
         
-        # Channel 1: Wind Alignment (static wind data, but needs start-goal direction)
-        # Compute start-goal direction (reused intermediate result) - Requirements 3.7
+        # Channel 1: Wind Alignment (start-goal direction dot product with wind)
+        # Pre-compute once and cache — this was the bottleneck (10K loop per RRT* sample)
+        wx_full = self._static_cache['wind_x']
+        wy_full = self._static_cache['wind_y']
         sg = np.asarray(goal[:2], dtype=float) - np.asarray(start[:2], dtype=float)
         sg_len = float(np.linalg.norm(sg))
         sg_unit = sg / sg_len if sg_len > 1e-9 else np.array((1.0, 0.0), dtype=float)
-        
-        # Compute wind alignment using cached wind data - Requirements 3.7
-        wx_full = self._static_cache['wind_x']
-        wy_full = self._static_cache['wind_y']
-        ch1_wind_alignment = np.zeros((width, height), dtype=np.float32)
-        for x in range(width):
-            for y in range(height):
-                if map_.is_expandable((x, y)):
-                    w = np.array([wx_full[x, y], wy_full[x, y]], dtype=float)
-                    w_norm = float(np.linalg.norm(w))
-                    if w_norm > 0.05:
-                        ch1_wind_alignment[x, y] = self.wind_scale * float(np.dot(w, sg_unit)) / (w_norm + 0.01)
+        sg_key = (start, goal)
+        if "wind_alignment" in self._static_cache and self._static_cache.get("_sg_key") == sg_key:
+            ch1_wind_alignment = self._static_cache["wind_alignment"]
+        else:
+            ch1_wind_alignment = np.zeros((width, height), dtype=np.float32)
+            for x in range(width):
+                for y in range(height):
+                    if ch0_traversable[x, y] > 0:  # reuse traversable instead of is_expandable
+                        w = np.array([wx_full[x, y], wy_full[x, y]], dtype=float)
+                        w_norm = float(np.linalg.norm(w))
+                        if w_norm > 0.05:
+                            ch1_wind_alignment[x, y] = self.wind_scale * float(np.dot(w, sg_unit)) / (w_norm + 0.01)
+            self._static_cache["wind_alignment"] = ch1_wind_alignment
+            self._static_cache["_sg_key"] = sg_key
         
         # Channel 2: Clearance (static)
         ch2_clearance = self._static_cache['clearance']
@@ -696,8 +700,6 @@ class PatchFeatureExtractor:
         ch4_goal_proximity = self._static_cache['goal_proximity']
 
         # Channel 5: Wind Speed (static, normalized to [0,1])
-        wx_full = self._static_cache['wind_x']
-        wy_full = self._static_cache['wind_y']
         speed_raw = np.sqrt(wx_full**2 + wy_full**2)
         speed_max = float(speed_raw.max())
         ch5_wind_speed = (speed_raw / speed_max).astype(np.float32) if speed_max > 1e-6 else np.zeros_like(speed_raw, dtype=np.float32)

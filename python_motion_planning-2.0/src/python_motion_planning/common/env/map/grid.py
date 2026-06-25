@@ -195,6 +195,8 @@ class Grid(BaseMap):
         # Per-cell dense 2D wind arrays (shape (W,H)), set by set_dense_wind_2d()
         self._dense_wind_x: Optional[np.ndarray] = None
         self._dense_wind_y: Optional[np.ndarray] = None
+        # Per-cell dense 3D wind arrays (shape (W,H,D,3)), set by set_dense_wind_3d()
+        self._dense_wind_3d: Optional[np.ndarray] = None
 
         self.inflation_radius = inflation_radius
         if self.inflation_radius >= 1:
@@ -310,6 +312,7 @@ class Grid(BaseMap):
         self.reference_altitude = None
         self._dense_wind_x = None
         self._dense_wind_y = None
+        self._dense_wind_3d = None
 
     def set_dense_wind_2d(self, wind_x: "np.ndarray", wind_y: "np.ndarray") -> None:
         """Attach per-cell 2D wind vectors directly.
@@ -354,7 +357,24 @@ class Grid(BaseMap):
         return self._dense_wind_x is not None
 
     def has_wind_field(self) -> bool:
-        return bool(self.wind_field_enabled or self._dense_wind_x is not None)
+        return bool(self.wind_field_enabled or self._dense_wind_x is not None or self._dense_wind_3d is not None)
+
+    def set_dense_wind_3d(self, wind_3d: "np.ndarray") -> None:
+        """Attach per-cell 3D wind vectors directly.
+
+        ``wind_3d`` must be a float array of shape ``(W, H, D, 3)`` matching
+        the 3D grid dimensions.  After calling, ``has_wind_field()`` returns
+        True and ``wind_at_point`` queries this array in O(1).
+        """
+        if self.dim != 3:
+            raise ValueError("set_dense_wind_3d is only supported for 3D Grid maps.")
+        expected = (self.shape[0], self.shape[1], self.shape[2], 3)
+        if wind_3d.shape != expected:
+            raise ValueError(
+                f"wind_3d must have shape {expected}, got {wind_3d.shape}"
+            )
+        self._dense_wind_3d = np.asarray(wind_3d, dtype=float)
+        self.wind_field_enabled = True
 
     def wind_at_point(self, point: Tuple[float, ...], map_frame: bool = True) -> np.ndarray:
         # --- 2D dense wind: O(1) per-cell lookup ---
@@ -364,6 +384,16 @@ class Grid(BaseMap):
             if 0 <= x < self.shape[0] and 0 <= y < self.shape[1] and self.is_expandable((x, y)):
                 return np.array([self._dense_wind_x[x, y], self._dense_wind_y[x, y]], dtype=float)
             return np.zeros(max(2, self.dim), dtype=float)
+
+        # --- 3D dense wind: O(1) per-cell lookup ---
+        if self._dense_wind_3d is not None:
+            pm = tuple(float(v) for v in (point if map_frame else self.world_to_map(point, discrete=False)))
+            x, y, z = int(pm[0]), int(pm[1]), int(pm[2])
+            if (0 <= x < self.shape[0] and 0 <= y < self.shape[1]
+                    and 0 <= z < self.shape[2]
+                    and self.is_expandable((x, y, z))):
+                return self._dense_wind_3d[x, y, z, :].copy()
+            return np.zeros(3, dtype=float)
 
         # --- 3D layer-based wind ---
         if self.dim != 3:

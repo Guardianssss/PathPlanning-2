@@ -4,7 +4,7 @@ import random
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -82,6 +82,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--show-wind-layer-boxes", action="store_true")
     parser.add_argument("--no-tree", action="store_true")
     parser.add_argument("--no-show", action="store_true")
+
+    # ---- 从外部 .npz 加载风场数据 ----
+    parser.add_argument("--wind-data", type=str, default=None,
+                        help="从 .npz 文件加载风场数据 (覆盖 map 文件中的层式风场)")
     return parser.parse_args()
 
 
@@ -289,6 +293,45 @@ def main() -> None:
     map_ = prepare_map(args.map_name, args.seed, args.inflate_radius)
     map_.type_map[start] = TYPES.START
     map_.type_map[goal] = TYPES.GOAL
+
+    # ---- 加载外部风场数据 (可选) ----
+    if args.wind_data:
+        wind_path = Path(args.wind_data)
+        if not wind_path.exists():
+            print(f"错误: 风场数据文件不存在: {wind_path}")
+            return
+        print(f"加载外部风场数据: {wind_path}")
+        wind_data = np.load(wind_path, allow_pickle=False)
+        wind_3d = np.asarray(wind_data["wind_3d"], dtype=float)
+        map_.set_dense_wind_3d(wind_3d)
+
+        # 重建 wind_metadata
+        try:
+            map_.wind_metadata["generation_mode"] = str(wind_data.get("generation_mode", "external"))
+        except Exception:
+            pass
+        try:
+            map_.wind_metadata["direction_deg"] = float(wind_data.get("direction_deg", -1.0))
+        except Exception:
+            pass
+        try:
+            map_.wind_metadata["wind_speed"] = float(wind_data.get("wind_speed", -1.0))
+        except Exception:
+            pass
+        map_.wind_metadata["speed_unit"] = "m/s"
+
+        # 重新计算 visualization 推荐参数
+        W, H, D = int(map_.shape[0]), int(map_.shape[1]), int(map_.shape[2])
+        map_.wind_metadata["default_stride"] = (
+            max(1, W // 12), max(1, H // 12), max(1, D // 10),
+        )
+        z_mid = D // 2
+        map_.wind_metadata["default_z_levels"] = [
+            max(2, D // 8), z_mid, min(D - 2, D * 3 // 4),
+        ]
+        print(f"  风场模式: {map_.wind_metadata.get('generation_mode', '未知')}  "
+              f"风速: {map_.wind_metadata.get('wind_speed', -1):.0f} m/s  "
+              f"风向: {map_.wind_metadata.get('direction_deg', -1):.0f}°")
 
     planner = make_planner(args, map_, start, goal)
     plan_start = time.perf_counter()

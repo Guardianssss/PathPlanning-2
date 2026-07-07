@@ -19,7 +19,6 @@ import numpy as np
 from python_motion_planning.common import Grid, Node
 from python_motion_planning.path_planner.base_path_planner import PlanResult
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch import PatchCNNSampler
-from python_motion_planning.path_planner.sample_search.nn_sampling_gnn import GNNSampler
 from python_motion_planning.path_planner.sample_search.rrt import TreeType
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar, RRTStarPathInfoType
 
@@ -213,12 +212,6 @@ class WindAwareRRTStar2D(RRTStar):
         nn_patch_device: str = "cpu",
         nn_patch_num_candidates: int = 20,
         nn_patch_use_wind_gradient: bool = True,
-        # GNN (Graph Attention Network) sampling
-        use_nn_gnn_sample: bool = False,
-        nn_gnn_sample_rate: float = 0.35,
-        nn_gnn_model_path: Optional[str] = None,
-        nn_gnn_device: str = "cpu",
-        nn_gnn_refresh_interval: int = 50,
         # Innovation #3 — adaptive wind sampling
         use_adaptive_wind_sampling: bool = True,
         wind_base_step: float = 2.0,
@@ -284,13 +277,6 @@ class WindAwareRRTStar2D(RRTStar):
         self.nn_patch_num_candidates = nn_patch_num_candidates
         self.nn_patch_use_wind_gradient = nn_patch_use_wind_gradient
         self._patch_sampler: Optional[PatchCNNSampler] = None
-        # GNN
-        self.use_nn_gnn_sample = use_nn_gnn_sample
-        self.nn_gnn_sample_rate = nn_gnn_sample_rate
-        self.nn_gnn_model_path = nn_gnn_model_path
-        self.nn_gnn_device = nn_gnn_device
-        self.nn_gnn_refresh_interval = nn_gnn_refresh_interval
-        self._gnn_sampler: Optional[GNNSampler] = None
         # Innovation #3
         self.use_adaptive_wind_sampling = use_adaptive_wind_sampling
         self.wind_base_step = wind_base_step
@@ -996,31 +982,6 @@ class WindAwareRRTStar2D(RRTStar):
             self.map_, self.start, self.goal, candidates
         )
 
-    def _init_gnn_sampler(self) -> None:
-        if self._gnn_sampler is not None:
-            return
-        if not self.nn_gnn_model_path:
-            raise ValueError("nn_gnn_model_path is required when use_nn_gnn_sample=True")
-        self._gnn_sampler = GNNSampler(
-            model_path=self.nn_gnn_model_path,
-            device=self.nn_gnn_device,
-            refresh_interval=self.nn_gnn_refresh_interval,
-        )
-
-    def _sample_from_nn_gnn(self) -> Tuple[float, float]:
-        if self._gnn_sampler is None:
-            self._init_gnn_sampler()
-        assert self._gnn_sampler is not None
-        return self._gnn_sampler.sample_point(
-            self._tree,
-            self._child,
-            self.map_,
-            self.start,
-            self.goal,
-            num_candidates=self.nn_patch_num_candidates,
-            discrete=self.discrete,
-        )
-
     # ------------------------------------------------------------------
     # Innovation #5: Wind-gradient-adaptive steer distance
     # ------------------------------------------------------------------
@@ -1097,15 +1058,12 @@ class WindAwareRRTStar2D(RRTStar):
         selector = random.random()
 
         # Build cumulative thresholds
-        # Priority: GNN > PatchCNN > WindGradient > Favorability > Uniform
-        th_gnn = self.nn_gnn_sample_rate if self.use_nn_gnn_sample and self.nn_gnn_model_path else 0.0
-        th_patch = th_gnn + (self.nn_patch_sample_rate if self.use_nn_patch_sample and self.nn_patch_model_path else 0.0)
+        # Priority: PatchCNN > WindGradient > Favorability > Uniform
+        th_patch = self.nn_patch_sample_rate if self.use_nn_patch_sample and self.nn_patch_model_path else 0.0
         th_wgrad = th_patch + (self.wind_gradient_sample_rate if self.use_wind_gradient_sample and _has_wind_2d(self.map_) else 0.0)
         th_fav = th_wgrad + (self.wind_aware_sample_rate if self.use_wind_aware_sample and _has_wind_2d(self.map_) and self._favorability_cells else 0.0)
 
-        if selector < th_gnn:
-            point = self._sample_from_nn_gnn()
-        elif selector < th_patch:
+        if selector < th_patch:
             point = self._sample_from_nn_patch()
         elif selector < th_wgrad:
             point = self._sample_from_wind_gradient()

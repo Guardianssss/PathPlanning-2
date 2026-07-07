@@ -23,7 +23,7 @@ python demo_lbm_map.py                          # LBM 风场生成与可视化
 ├── demo-*.py                       # 实验入口 (6个)
 ├── demo_lbm_map.py                 # LBM 风场测试
 ├── demo_wind_multi_source.py       # LBM 风场可视化
-├── scripts/                        # CNN/GNN 训练脚本
+├── scripts/                        # CNN 训练脚本
 ├── datasets/                       # PatchCNN 训练数据集
 ├── models/                         # 训练好的模型 (.pt)
 ├── paper/                          # 论文 LaTeX 源文件
@@ -112,16 +112,11 @@ BasePathPlanner
 | map3DComplex1 | 120×120×100 | 复杂城市 + 风险区 |
 | map3DCBD1 | 100³ | CBD 径向城市 + 3 层风场 |
 
-## CNN/GNN 训练
+## CNN 训练
 
 ```bash
-# PatchCNN (推荐)
 python scripts/generate_sampling_patch_dataset.py -n 200 -o datasets/sampling_patch_v6
 python scripts/train_patch_cnn.py -d datasets/sampling_patch_v6 -e 40 -o models/patch_cnn_v6.pt
-
-# GNN
-python scripts/generate_gnn_dataset.py
-python scripts/train_gnn.py
 ```
 
 数据集格式: `datasets/sampling_patch_v6/{train,val}/shard-*.npz`，含 `features: (N, C, 25, 25)` + `labels: (N,)`。

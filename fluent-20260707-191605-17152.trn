@@ -1,0 +1,217 @@
+Auto-Transcript Start Time:  19:16:05, 07 Jul 2026 中国标准时间 
+Current Directory: "D:\UAV\PathPlanning-2"
+Information: The server has started and is running.
+
+              Welcome to ANSYS Fluent 2026 R1
+
+              Copyright 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+              Unauthorized use, distribution or duplication is prohibited.
+              This product is subject to U.S. laws governing export and re-export.
+              For full Legal Notice, see documentation.
+
+Build Time: Feb  2 2026 16:32:00 EST  Build Id: 10262  
+ 
+Connected License Server List:	1055@localhost
+Host spawning Node 0 on machine "DESKTOP-M0J28R1" (win64).
+Host waiting for connection from Node 0 at 127.0.0.1:61900 
+
+Node 0 connecting to the Host ... connection established.
+
+---------------------------------------------------------------------------------
+ID    Hostname         Core  O.S.         PID    CPU Model Name                  
+---------------------------------------------------------------------------------
+n5    DESKTOP-M0J28R1  6/8  Windows-x64  7084   Intel(R) Core(TM) i5-9300H      
+n4    DESKTOP-M0J28R1  5/8  Windows-x64  23540  Intel(R) Core(TM) i5-9300H      
+n3    DESKTOP-M0J28R1  4/8  Windows-x64  8288   Intel(R) Core(TM) i5-9300H      
+n2    DESKTOP-M0J28R1  3/8  Windows-x64  21980  Intel(R) Core(TM) i5-9300H      
+n1    DESKTOP-M0J28R1  2/8  Windows-x64  13640  Intel(R) Core(TM) i5-9300H      
+n0*   DESKTOP-M0J28R1  1/8  Windows-x64  9348   Intel(R) Core(TM) i5-9300H      
+host  DESKTOP-M0J28R1       Windows-x64  23648  Intel(R) Core(TM) i5-9300H      
+
+MPI Option Selected: intel
+Selected system interconnect: default
+---------------------------------------------------------------------------------
+
+Cleanup script file is D:\\UAV\\PathPlanning-2\\cleanup-fluent-DESKTOP-M0J28R1-23648.bat
+
+DESKTOP-M0J28R1 is already loaded (45.4987).                       Process affinity not being set.
+
+Graphics driver currently in use: dx11
+
+(set-session-idle-timeout 4)countdown-start-timer
+>>> Reading "3D/fluent_batch/meshed\building_0000.msh"...
+Buffering for file scan...
+
+  489102 nodes, binary.
+  111416 nodes, binary.
+   28094 triangular wall faces, zone  1, binary.
+ 3227818 triangular interior faces, zone  2, binary.
+ 3227818 triangular interior faces, zone  3, binary.
+   11450 triangular wall faces, zone  8, binary.
+    3348 triangular velocity-inlet faces, zone  9, binary.
+    3276 triangular pressure-outlet faces, zone 10, binary.
+   10020 triangular symmetry faces, zone 11, binary.
+   83318 triangular wall faces, zone 12, binary.
+   83318 triangular wall faces, zone 13, binary.
+ 1641762 tetrahedral cells, zone  4, binary.
+ 1641762 tetrahedral cells, zone  5, binary.
+
+Building...
+     mesh
+	auto partitioning mesh by Metis (fast),
+	distributing mesh
+		parts......,
+		faces......,
+		nodes......,
+		cells......,
+        bandwidth reduction using Reverse Cuthill-McKee: 546861/8425 = 64.9093
+     materials,
+     interface,
+     domains,
+     zones,
+	wall-fff_enclosure.1
+	wall-building_0000_enclosure
+	symmetry
+	pressure_outlet
+	velocity_inlet
+	wall
+	fff_enclosure
+	building_0000_enclosure
+	interior-fff_enclosure
+	interior-building_0000_enclosure
+	wall-fff_enclosure
+     parallel,
+Done.
+
+Adjusting the following setting:
+Changing Discretization Scheme for Turbulent Kinetic Energy:   from: Second Order Upwind   to: First Order Upwind
+
+Initialize using the hybrid initialization method.
+
+Checking case topology... 
+-This case has both inlets & outlets 
+-Pressure information is not available at the boundaries.
+ Case will be initialized with constant pressure
+
+	iter		scalar-0
+
+	1		1.000000e+00
+	2		1.000244e-03
+	3		1.632105e-04
+	4		3.969377e-05
+	5		1.977261e-05
+	6		2.248772e-05
+	7		8.752097e-06
+	8		1.027778e-05
+	9		4.018748e-06
+	10		4.784412e-06
+
+Hybrid initialization is done.
+
+Warning: convergence tolerance of 1.000000e-06 not reached
+during Hybrid Initialization.
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
+     1  1.0000e+00  1.2446e-03  6.8173e-04  1.2374e-03  9.6623e-01  9.3329e-01  0:08:05   19
+     2  5.8495e-01  5.9332e-04  3.6781e-04  6.2762e-04  9.5670e-01  9.1566e-01  0:07:08   18
+     3  5.1622e-01  3.7945e-04  2.4747e-04  4.6326e-04  9.1614e-01  8.4650e-01  0:06:10   17
+     4  5.5922e-01  2.7456e-04  1.8991e-04  4.0111e-04  7.5990e-01  6.1704e-01  0:05:23   16
+     5  6.0385e-01  2.3595e-04  1.6697e-04  3.8331e-04  3.8873e-01  2.4238e-01  0:04:44   15
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 97 cells 
+     6  6.2107e-01  2.2724e-04  1.5905e-04  3.8142e-04  1.0661e-01  1.5385e-01  0:04:11   14
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 1484 cells 
+     7  6.3079e-01  2.2260e-04  1.5767e-04  3.8325e-04  5.6903e-02  6.9978e-02  0:03:44   13
+
+ Reversed flow on 19 faces (0.6% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 20295 cells 
+     8  6.2719e-01  2.1769e-04  1.6110e-04  3.8873e-04  1.2469e-01  3.4054e-02  0:03:24   12
+
+ Reversed flow on 66 faces (2.0% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 159974 cells 
+     9  6.2310e-01  2.3013e-04  1.7920e-04  4.1678e-04  1.1588e-01  1.3222e-01  0:03:02   11
+
+ Reversed flow on 106 faces (3.2% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 520179 cells 
+    10  6.1466e-01  3.1628e-04  2.6229e-04  5.2640e-04  6.5739e-02  2.9913e-01  0:02:44   10
+
+ Reversed flow on 151 faces (4.6% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 437598 cells 
+    11  5.6054e-01  4.7988e-04  4.1558e-04  7.7200e-04  3.8221e-02  1.7487e-01  0:02:28    9
+
+ Reversed flow on 196 faces (6.0% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 128001 cells 
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
+    12  4.1850e-01  3.5061e-04  3.0257e-04  6.0763e-04  1.8905e-02  5.0082e-02  0:02:10    8
+
+ Reversed flow on 239 faces (7.3% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 23829 cells 
+    13  3.4603e-01  2.2749e-04  1.9473e-04  4.2433e-04  1.1931e-02  3.0314e-02  0:01:54    7
+
+ Reversed flow on 278 faces (8.6% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 4440 cells 
+    14  3.3836e-01  1.7380e-04  1.4971e-04  3.3627e-04  1.2378e-02  2.5673e-02  0:01:38    6
+
+ Reversed flow on 320 faces (9.8% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 1942 cells 
+    15  3.4053e-01  1.5271e-04  1.3065e-04  2.9928e-04  1.3795e-02  2.3409e-02  0:01:24    5
+
+ Reversed flow on 340 faces (10.3% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 1225 cells 
+    16  3.4334e-01  1.4655e-04  1.2301e-04  2.8460e-04  1.4636e-02  2.1116e-02  0:01:09    4
+
+ Reversed flow on 327 faces (9.9% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 1702 cells 
+    17  3.4108e-01  1.4285e-04  1.1924e-04  2.7290e-04  1.4436e-02  1.9537e-02  0:00:51    3
+
+ Reversed flow on 318 faces (9.5% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 2124 cells 
+    18  3.2649e-01  1.4049e-04  1.1702e-04  2.6222e-04  1.4209e-02  1.8583e-02  0:00:34    2
+
+ Reversed flow on 310 faces (9.4% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 2087 cells 
+    19  3.0439e-01  1.3704e-04  1.1466e-04  2.5018e-04  1.3940e-02  1.8580e-02  0:00:17    1
+
+ Reversed flow on 310 faces (9.5% area) of pressure-outlet 10.
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 4097 cells 
+    20  2.8562e-01  1.3105e-04  1.1003e-04  2.3628e-04  1.3097e-02  1.8109e-02  0:00:00    0
+/file/export/ascii "3D/fluent_batch/results/building_0000.csv" () yes yes 
+Error: invalid command
+Error Object: "yes"
+/file/export/ascii "3D/fluent_batch/results/building_0000.csv" () yes x-velocity y-velocity z-velocity q
+Writing "3D/fluent_batch/results/building_0000.csv"...
+
+Writing information to ascii file ...
+wrote ascii data on cells
+Done.
+
+Fast-loading "D:\App\ANSYSI~1\v261\fluent\fluent26.1.0\\addons\afd\lib\hdfio.bin"
+Done.
+
+Writing to DESKTOP-M0J28R1:"D:\UAV\PathPlanning-2\3D/fluent_batch/results/building_0000.cas.h5" in NODE0 mode and compression level 1 ...
+Grouping cells for Laplace smoothing ...
+     3283524 cells,     2 zones ...
+     6678460 faces,     9 zones ...
+      600518 nodes,     1 zone  ...
+  Done.
+Done.
+
+Writing to DESKTOP-M0J28R1:"D:\UAV\PathPlanning-2\3D/fluent_batch/results/building_0000.dat.h5" in NODE0 mode and compression level 1 ...
+  Writing results.
+Done.
+Shutting down Server...

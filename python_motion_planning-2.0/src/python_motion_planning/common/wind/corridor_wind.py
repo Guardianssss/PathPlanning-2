@@ -141,20 +141,24 @@ def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
 
     flow_x = abs(u_x_init) >= abs(u_y_init)
 
+    # 障碍物掩码膨胀: 障碍物及其邻近区域体动力增强
+    from scipy.ndimage import binary_dilation
+    obs_dilated = binary_dilation(obs, iterations=5).astype(float)
+    # 障碍物区域=12.0, 开阔区域=1.0
+    force_mult = 1.0 + 11.0 * obs_dilated
+
     for step in range(n_steps):
         # 1. Collision
         f_eq = _lbm_equilibrium(rho, ux, uy)
         f_post = f + omega * (f_eq - f)
 
-        # 1b. Body force — sustains flow against viscous dissipation
+        # 1b. Body force — 障碍物区域 8x 增强
         if flow_x:
-            g_force = 0.15e-4
             for i in range(9):
-                f_post[i][~obs] += _LBM_W[i] * 3.0 * _LBM_E[i, 0] * g_force
+                f_post[i] += _LBM_W[i] * 3.0 * _LBM_E[i, 0] * 0.5e-3 * force_mult
         else:
-            g_force = 0.15e-4
             for i in range(9):
-                f_post[i][~obs] += _LBM_W[i] * 3.0 * _LBM_E[i, 1] * g_force
+                f_post[i] += _LBM_W[i] * 3.0 * _LBM_E[i, 1] * 0.5e-3 * force_mult
 
         # 2. Streaming: E[i,0]→axis0(x), E[i,1]→axis1(y)
         f_new = np.zeros_like(f_post)
@@ -166,50 +170,44 @@ def _run_lbm(obs, u_x_init, u_y_init, n_steps, omega, verbose):
         for i in range(9):
             f_new[OPP[i]][obs] = f_post[i][obs]
 
-        # 4. Wall boundary: open (zero-gradient) on sides perpendicular to flow
+        # 4. Open (zero-gradient) on side walls
         if flow_x:
-            # Horizontal flow → open boundaries at y=0 and y=H-1
             f_new[:, :, 0] = f_new[:, :, 1]
             f_new[:, :, H - 1] = f_new[:, :, H - 2]
         else:
-            # Vertical flow → open boundaries at x=0 and x=W-1
             f_new[:, 0, :] = f_new[:, 1, :]
             f_new[:, W - 1, :] = f_new[:, W - 2, :]
 
         f = f_new
 
-        # 5. Inlet + outlet BC (both set to equilibrium with target velocity)
+        # 5. Inlet BC — full equilibrium forcing
         if flow_x:
             ux_bc = u_x_init
             uy_bc = 0.0
-            if ux_bc > 0:  # right: inlet x=0, outlet x=W-1
+            if ux_bc > 0:  # right: inlet x=0
                 eq = _lbm_equilibrium(np.ones((1, H)), np.full((1, H), ux_bc), np.full((1, H), uy_bc))
                 for i in range(9):
                     f[i, 0, :] = eq[i, 0, :]
-                    f[i, W-1, :] = eq[i, 0, :]
-            else:  # left: inlet x=W-1, outlet x=0
+            else:  # left: inlet x=W-1
                 eq = _lbm_equilibrium(np.ones((1, H)), np.full((1, H), ux_bc), np.full((1, H), uy_bc))
                 for i in range(9):
                     f[i, W-1, :] = eq[i, 0, :]
-                    f[i, 0, :] = eq[i, 0, :]
         else:
             ux_bc = 0.0
             uy_bc = u_y_init
-            if uy_bc > 0:  # up: inlet y=0, outlet y=H-1
+            if uy_bc > 0:  # up: inlet y=0
                 eq = _lbm_equilibrium(np.ones((W, 1)), np.full((W, 1), ux_bc), np.full((W, 1), uy_bc))
                 for i in range(9):
                     f[i, :, 0] = eq[i, :, 0]
-                    f[i, :, H-1] = eq[i, :, 0]
-            else:  # down: inlet y=H-1, outlet y=0
+            else:  # down: inlet y=H-1
                 eq = _lbm_equilibrium(np.ones((W, 1)), np.full((W, 1), ux_bc), np.full((W, 1), uy_bc))
                 for i in range(9):
                     f[i, :, H-1] = eq[i, :, 0]
-                    f[i, :, 0] = eq[i, :, 0]
 
         # 6. Macroscopic
         rho = np.maximum(np.sum(f, axis=0), 0.5)
-        ux = np.clip(np.sum(f * _LBM_E[:, 0].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
-        uy = np.clip(np.sum(f * _LBM_E[:, 1].reshape(9, 1, 1), axis=0) / rho, -0.3, 0.3)
+        ux = np.clip(np.sum(f * _LBM_E[:, 0].reshape(9, 1, 1), axis=0) / rho, -0.4, 0.4)
+        uy = np.clip(np.sum(f * _LBM_E[:, 1].reshape(9, 1, 1), axis=0) / rho, -0.4, 0.4)
         ux[obs] = 0.0
         uy[obs] = 0.0
 
@@ -276,6 +274,31 @@ def generate_lbm_wind(
     scale = wind_speed / u_inlet if u_inlet > 0 else 1.0
     wind_x = ux * scale
     wind_y = uy * scale
+    wind_x[obs] = 0.0
+    wind_y[obs] = 0.0
+
+    # Post-process:出口阻尼层 (sponge layer)
+    # 在出口附近渐进减速, 模拟物理阻力, 保留中间的障碍物效应
+    flow_x_dim = abs(u_x_init) >= abs(u_y_init)
+    sponge_width = 0.5  # 出口 50% 区域为阻尼层
+    if flow_x_dim:
+        coords = np.arange(W, dtype=float) / max(W - 1, 1)
+    else:
+        coords = np.arange(H, dtype=float) / max(H - 1, 1)
+
+    # 阻尼层: 在出口区域线性衰减到 0.3
+    damping = np.ones_like(coords)
+    sponge_start = 1.0 - sponge_width
+    mask = coords > sponge_start
+    damping[mask] = 1.0 - 0.7 * (coords[mask] - sponge_start) / sponge_width
+
+    if flow_x_dim:
+        damping = damping.reshape(W, 1)
+    else:
+        damping = damping.reshape(1, H)
+
+    wind_x *= damping
+    wind_y *= damping
     wind_x[obs] = 0.0
     wind_y[obs] = 0.0
 

@@ -11,3 +11,4 @@ __pycache__/
 # Generated datasets
 datasets/
 wind_data/
+wind_data_2d/

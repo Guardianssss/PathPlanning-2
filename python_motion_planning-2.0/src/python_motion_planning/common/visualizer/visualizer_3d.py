@@ -42,8 +42,9 @@ class Visualizer3D(BaseVisualizer):
             ):
         super().__init__()
         self.pv_plotter = pv.Plotter(window_size=list(window_size), off_screen=off_screen)
-        if show_axes: 
+        if show_axes:
             self.pv_plotter.show_axes()
+        self.pv_plotter.enable_trackball_style()
         self.pv_actors = {} 
 
         # colors
@@ -343,6 +344,7 @@ class Visualizer3D(BaseVisualizer):
         Show plot.
         """
         self.pv_plotter.reset_camera()
+        self.pv_plotter.enable_trackball_style()
         self.pv_plotter.show(interactive=True, auto_close=True)
 
     def close(self):

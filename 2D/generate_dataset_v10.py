@@ -137,32 +137,19 @@ WIND_VEC = {
 def set_boundary_for_wind(map_, wind_dir):
     """根据风向设置边界墙：入口侧开放，其余三侧封闭。"""
     W, H = int(map_.shape[0]), int(map_.shape[1])
-    # 先清除所有边界
+    # 先清除边界上的障碍物（让风能进入）
     for x in range(W):
-        map_.type_map[x, 0] = TYPES.FREE
-        map_.type_map[x, H - 1] = TYPES.FREE
-    for y in range(H):
-        map_.type_map[0, y] = TYPES.FREE
-        map_.type_map[W - 1, y] = TYPES.FREE
+        for y in range(H):
+            if x == 0 or x == W - 1 or y == 0 or y == H - 1:
+                if not map_.is_expandable((x, y)):
+                    map_.type_map[x, y] = TYPES.FREE
 
     # 根据风向封闭非入口边界
-    if wind_dir == "right":
-        # 入口: x=0, 出口: x=W-1, 封闭: y=0, y=H-1
+    if wind_dir in ("right", "left"):
         for x in range(W):
             map_.type_map[x, 0] = TYPES.OBSTACLE
             map_.type_map[x, H - 1] = TYPES.OBSTACLE
-    elif wind_dir == "left":
-        # 入口: x=W-1, 出口: x=0, 封闭: y=0, y=H-1
-        for x in range(W):
-            map_.type_map[x, 0] = TYPES.OBSTACLE
-            map_.type_map[x, H - 1] = TYPES.OBSTACLE
-    elif wind_dir == "up":
-        # 入口: y=0, 出口: y=H-1, 封闭: x=0, x=W-1
-        for y in range(H):
-            map_.type_map[0, y] = TYPES.OBSTACLE
-            map_.type_map[W - 1, y] = TYPES.OBSTACLE
-    else:  # down
-        # 入口: y=H-1, 出口: y=0, 封闭: x=0, x=W-1
+    else:
         for y in range(H):
             map_.type_map[0, y] = TYPES.OBSTACLE
             map_.type_map[W - 1, y] = TYPES.OBSTACLE

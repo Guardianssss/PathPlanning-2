@@ -1,0 +1,82 @@
+(py312) PS D:\UAV\PathPlanning-2> python 3D/_debug_geom.py
+
+======================================================================
+[测试] cubic_box: 200×200×200, box=True
+======================================================================
+WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
+D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53388. This is INSECURE. Consider using a secure connection.
+  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
+WARNING - localhost:53388 -  design - __export_and_download - Failed to download the file in DISCO format. Attempting to stream download.
+  [OK] 已生成 13.1 KB
+
+======================================================================
+[测试] noncubic_box: 410×240×650, box=True
+======================================================================
+WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
+D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53398. This is INSECURE. Consider using a secure connection.
+  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
+  [FAIL] GeometryExitedError: Geometry service connection terminated: Invalid profile.
+Stack trace:
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSectionImprint(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSection(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.<>c__DisplayClass11_0.<ExtrudeProfile>b__0()
+   at SpaceClaim.Api.V261.RemoteObject.Result[T](Access access, UseThread useThread, GetValue`1 getResult)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.ExtrudeProfile(Profile profile, Double distance)
+   at SpaceClaim.Api.V261.Modeler.Body.ExtrudeProfile(Profile profile, Double distance)
+   at Infrastructure.v1.GeometryCoreApi.Design.Geometry.Body.<>c__DisplayClass11_0.<CreateExtrudedBody>b__0()
+   at SpaceClaim.Api.V261.WriteBlock.ExecuteTask(String text, Task task)
+   at Infrastructure.v1.GeometryCoreApi.Utilities.ApiUtilities.ExecuteTask(String commandName, Task task, Metadata metadata, ILogging logger)
+
+======================================================================
+[测试] noncubic_seg: 410×240×650, box=False
+======================================================================
+WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
+D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53412. This is INSECURE. Consider using a secure connection.
+  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
+  [FAIL] GeometryExitedError: Geometry service connection terminated: Invalid profile.
+Stack trace:
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSectionImprint(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSection(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.<>c__DisplayClass11_0.<ExtrudeProfile>b__0()
+   at SpaceClaim.Api.V261.RemoteObject.Result[T](Access access, UseThread useThread, GetValue`1 getResult)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.ExtrudeProfile(Profile profile, Double distance)
+   at SpaceClaim.Api.V261.Modeler.Body.ExtrudeProfile(Profile profile, Double distance)
+   at Infrastructure.v1.GeometryCoreApi.Design.Geometry.Body.<>c__DisplayClass11_0.<CreateExtrudedBody>b__0()
+   at SpaceClaim.Api.V261.WriteBlock.ExecuteTask(String text, Task task)
+   at Infrastructure.v1.GeometryCoreApi.Utilities.ApiUtilities.ExecuteTask(String commandName, Task task, Metadata metadata, ILogging logger)
+
+======================================================================
+[测试] mid_cubic_box: 300×200×400, box=True
+======================================================================
+WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
+D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53422. This is INSECURE. Consider using a secure connection.
+  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
+WARNING - localhost:53422 -  design - __export_and_download - Failed to download the file in DISCO format. Attempting to stream download.
+  [OK] 已生成 13.1 KB
+
+======================================================================
+[测试] tall_box: 200×240×200, box=True
+======================================================================
+WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
+D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53434. This is INSECURE. Consider using a secure connection.
+  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
+WARNING - localhost:53434 -  design - __export_and_download - Failed to download the file in DISCO format. Attempting to stream download.
+  [OK] 已生成 13.1 KB
+
+======================================================================
+[测试] long_box: 200×200×650, box=True
+======================================================================
+WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
+D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:51770. This is INSECURE. Consider using a secure connection.
+  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
+  [FAIL] GeometryExitedError: Geometry service connection terminated: Invalid profile.
+Stack trace:
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSectionImprint(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSection(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.<>c__DisplayClass11_0.<ExtrudeProfile>b__0()
+   at SpaceClaim.Api.V261.RemoteObject.Result[T](Access access, UseThread useThread, GetValue`1 getResult)
+   at SpaceClaim.Api.V261.Modeler.BodyStatic.ExtrudeProfile(Profile profile, Double distance)
+   at SpaceClaim.Api.V261.Modeler.Body.ExtrudeProfile(Profile profile, Double distance)
+   at Infrastructure.v1.GeometryCoreApi.Design.Geometry.Body.<>c__DisplayClass11_0.<CreateExtrudedBody>b__0()
+   at SpaceClaim.Api.V261.WriteBlock.ExecuteTask(String text, Task task)
+   at Infrastructure.v1.GeometryCoreApi.Utilities.ApiUtilities.ExecuteTask(String commandName, Task task, Metadata metadata, ILogging logger)

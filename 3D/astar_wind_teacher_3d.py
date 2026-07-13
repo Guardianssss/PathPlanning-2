@@ -350,75 +350,96 @@ def compute_energy_3d(path, map_):
     return total
 
 
-# ── 连续精调（改进 2：约束能量不增加 + 不穿障碍） ───────
+# ── B-spline 连续精调 ────────────────────────────────────
 
 def refine_path_3d(path, map_, energy_budget=None):
-    """在 A* 路径附近连续优化，保持能量不超 + 不穿障碍。
+    """B-spline 连续精调 — 替代逐节点 SLSQP 偏移。
+
+    B-spline 参数化的优势：
+      - 连续曲线，采样分辨率任意
+      - 自然光滑（C² 连续）
+      - 控制点少 → 优化空间小 → 更稳定
 
     Args:
-        path: A* 原始路径（离散点列表）
+        path: A* 原始路径（离散点列表，至少 4 点）
         map_: Grid 地图
-        energy_budget: 允许的最大能耗上限（None = 原始能耗 × 1.02）
+        energy_budget: 能耗上限（None = 原始 × 1.02）
 
     Returns:
-        refined_path: 精调后路径（与 path 长度相同）
-        info: {'energy_orig', 'energy_refined', 'success', 'curvature_orig', 'curvature_refined'}
+        refined_path: 精调后路径（路径点数与 path 相同，均匀采样）
+        info: dict 含 energy_orig/energy_refined/curvature_orig/curvature_refined/success
     """
+    from scipy.interpolate import splprep, splev
     from scipy.optimize import minimize
 
     orig = np.asarray(path, dtype=float)
-    n = len(orig)
+    n_pts = len(orig)
     energy_orig = compute_energy_3d(path, map_)
     max_energy = energy_budget if energy_budget is not None else energy_orig * 1.02
 
-    # 内部节点可偏移（起点终点固定）
-    inner_idx = range(1, n - 1)
-    n_inner = len(inner_idx)
-    bounds = [(-1.5, 1.5)] * (n_inner * 3)  # 每节点 3 维
-
-    def _nodes_from_delta(delta_flat):
-        """将 delta 参数展开为完整路径。"""
-        delta = delta_flat.reshape(n_inner, 3)
+    # 点数不足时无法做 B-spline，直接返回
+    if n_pts < 4:
         refined = orig.copy()
-        for k, i in enumerate(inner_idx):
-            refined[i] += delta[k]
-        return refined
+        info = {"energy_orig": energy_orig, "energy_refined": energy_orig,
+                "curvature_orig": 0.0, "curvature_refined": 0.0,
+                "success": True, "n_iter": 0}
+        return refined, info
 
-    def _curvature(nodes):
-        """离散曲率代价 = 二阶差分平方和 / 段数。"""
-        d2 = nodes[2:] - 2 * nodes[1:-1] + nodes[:-2]
-        return float(np.sum(d2 ** 2)) / max(1, len(d2))
+    # ── B-spline 拟合 ──
+    # 用 splprep 过原路径，s=0 精确插值
+    tck, u = splprep([orig[:, 0], orig[:, 1], orig[:, 2]], s=0, k=3)
+    ctrl = np.asarray(tck[1]).T  # (n_ctrl, 3)
+    n_ctrl = ctrl.shape[0]
 
-    def _obstacle_penalty(nodes):
-        """障碍穿透惩罚：每节点若进入障碍则加巨大代价。"""
-        penalty = 0.0
-        for pt in nodes:
+    # ── 优化控制点偏移 ──
+    # 固定首尾控制点（保持起终点不变）
+    inner_ctrl_idx = list(range(1, n_ctrl - 1))
+    n_inner = len(inner_ctrl_idx)
+    bounds = [(-3.0, 3.0)] * (n_inner * 3)  # 控制点允许 ±3 体素偏移
+
+    def _curve_from_ctrl_delta(delta_flat):
+        """将控制点偏移展开为新的 B-spline 路径。"""
+        delta = np.asarray(delta_flat).reshape(n_inner, 3)
+        new_c = ctrl.copy()  # new_c: (n_ctrl, 3)
+        for k, i in enumerate(inner_ctrl_idx):
+            new_c[i] += delta[k]
+        # tck = (knots, c, k), splev 期望 c 的 shape 为 (dim, n_ctrl)
+        new_tck = (tck[0], new_c.T.tolist(), tck[2])
+        pts = np.asarray(splev(u, new_tck)).T
+        return pts
+
+    def _curvature_of_curve(pts):
+        """B-spline 平均曲率 = 二阶差分 / 点数。"""
+        d2 = pts[2:] - 2 * pts[1:-1] + pts[:-2]
+        return float(np.mean(np.sum(d2 ** 2, axis=1)))
+
+    def _obstacle_penalty(pts):
+        """障碍穿透惩罚。"""
+        for pt in pts:
             idx = tuple(int(round(v)) for v in pt)
             if not map_.is_expandable(idx):
-                penalty += 1e6
-            if idx[0] < 0 or idx[1] < 0 or idx[2] < 0:
-                penalty += 1e6
-            if idx[0] >= map_.shape[0] or idx[1] >= map_.shape[1] or idx[2] >= map_.shape[2]:
-                penalty += 1e6
-        return penalty
+                return 1e6
+            if (idx[0] < 0 or idx[0] >= map_.shape[0] or
+                idx[1] < 0 or idx[1] >= map_.shape[1] or
+                idx[2] < 0 or idx[2] >= map_.shape[2]):
+                return 1e6
+        return 0.0
+
+    curvature_orig = _curvature_of_curve(orig)
+    x0 = np.zeros(n_inner * 3, dtype=float)
+    result = None
 
     def _objective(delta_flat):
-        """目标 = 曲率 + 障碍惩罚 + 小正则项。"""
-        nodes = _nodes_from_delta(delta_flat)
-        curv = _curvature(nodes)
-        obs = _obstacle_penalty(nodes)
-        reg = 0.01 * float(np.sum(delta_flat ** 2))  # 防止飘远
+        pts = _curve_from_ctrl_delta(delta_flat)
+        curv = _curvature_of_curve(pts)
+        obs = _obstacle_penalty(pts)
+        reg = 0.02 * float(np.sum(delta_flat ** 2))
         return curv + obs + reg
 
     def _energy_constraint(delta_flat):
-        """不等式约束：energy(refined) <= max_energy"""
-        nodes = _nodes_from_delta(delta_flat)
-        e = compute_energy_3d(nodes, map_)
-        return max_energy - e
+        pts = _curve_from_ctrl_delta(delta_flat)
+        return max_energy - compute_energy_3d(pts, map_)
 
-    curvature_orig = _curvature(orig)
-
-    x0 = np.zeros(n_inner * 3, dtype=float)
     try:
         result = minimize(
             _objective, x0,
@@ -427,15 +448,15 @@ def refine_path_3d(path, map_, energy_budget=None):
             constraints={"type": "ineq", "fun": _energy_constraint},
             options={"maxiter": 500, "ftol": 1e-8, "disp": False},
         )
-        refined = _nodes_from_delta(result.x)
+        refined = _curve_from_ctrl_delta(result.x)
         success = result.success
     except Exception as exc:
-        print(f"  [WARN] 优化失败: {exc}，保留原始路径")
+        print(f"  [WARN] B-spline 优化失败: {exc}")
         refined = orig.copy()
         success = False
 
     energy_refined = compute_energy_3d(refined, map_)
-    curvature_refined = _curvature(refined)
+    curvature_refined = _curvature_of_curve(refined)
 
     info = {
         "energy_orig": energy_orig,

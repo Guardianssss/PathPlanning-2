@@ -1,25 +1,12 @@
+#!/usr/bin/env python3
 """
-3D 数据集生成 v1 — 基于 Fluent 建筑 + 风场实际数据的高质量训练集
+3D 数据集生成 v2 — 高多样性 + 场景文件 + 可重提取
 
-核心理念（与 2D generate_dataset_v10.py 一致）：
-  1. 同一个地图 + 风场 → 多组多样化起终点
-  2. 教师（风场感知 A*）vs 基线（无风 A*）同时跑
-  3. 只有教师能耗 < 基线能耗 × (1-阈值) 才接受
-  4. 提取路径上的正样本 + 随机负样本 → 保存 shard
+流程:
+  Step 1 [本脚本]: A* 教师 → 保存场景文件 (.npz + metadata)
+  Step 2 [extract_shards.py]: 读场景文件 → 提取 patch → 导出 shard
 
-数据来源：
-  - geometry/building_XXXX.json   → 建筑障碍物
-  - wind_fields/building_XXXX.npy → Fluent 风场 (100,100,100,3)
-
-输出:
-  datasets/sampling_patch_3d_v1/
-  ├── train/shard-{0000}.npz
-  ├── val/shard-{0000}.npz
-  └── summary.csv
-
-Usage:
-  python 3D/generate_dataset_3d.py --geometry 3D/fluent_batch/geometry \\
-      --wind 3D/fluent_batch/wind_fields -n 50 --shard-size 2000
+Step 2 可在模型结构改变后重新运行, 无需重跑 A*。
 """
 
 from __future__ import annotations
@@ -52,33 +39,33 @@ from astar_wind_teacher_3d import (
     refine_path_3d,
 )
 
+# ── 方向 & 高度配置 (10 × 5 = 50 种组合) ──────────────
 
-# ── 常量 ───────────────────────────────────────────────────
-
-# 高度层 (Grid Z 索引)
-HEIGHT_LEVELS = [
-    ("low", 3, 5),
-    ("mid", 20, 30),
-    ("high", 50, 70),
+HEIGHTS = [
+    ("verylow", 2, 4), ("low", 5, 10), ("mid", 15, 25),
+    ("midhigh", 30, 45), ("high", 55, 75),
 ]
 
-# 水平方向配置 (风场主方向沿 +X)
-DIR_CONFIGS = [
-    ("tailwind",   (0, 4, 0, 99), (95, 99, 0, 99)),
-    ("headwind",   (95, 99, 0, 99), (0, 4, 0, 99)),
-    ("crosswind",  (0, 99, 0, 4), (0, 99, 95, 99)),
-    ("diag_tail",  (0, 4, 0, 4), (95, 99, 95, 99)),
-    ("diag_head",  (95, 99, 95, 99), (0, 4, 0, 4)),
+DIR_CFG = [
+    ("tailwind",    (0, 4), (0, 99), (95, 99), (0, 99)),
+    ("headwind",    (95, 99), (0, 99), (0, 4), (0, 99)),
+    ("crosswind",   (0, 99), (0, 4), (0, 99), (95, 99)),
+    ("crosswind_r", (0, 99), (95, 99), (0, 99), (0, 4)),
+    ("diag_tail",   (0, 4), (0, 4), (95, 99), (95, 99)),
+    ("diag_head",   (95, 99), (95, 99), (0, 4), (0, 4)),
+    ("diag_x1",     (0, 4), (95, 99), (95, 99), (0, 4)),
+    ("diag_x2",     (95, 99), (0, 4), (0, 4), (95, 99)),
+    ("short_tail",  (0, 4), (45, 54), (40, 60), (45, 54)),
+    ("short_head",  (95, 99), (45, 54), (40, 60), (45, 54)),
 ]
 
 
 # ── 地图构建 ───────────────────────────────────────────────
 
-def build_map_from_fluent_json(buildings: list, wind_npy_path: Path) -> Grid:
-    """从建筑列表和风场 .npy 构建 Grid 地图。"""
+def build_map(buildings: list, wind_npy_path: Path) -> Grid:
+    """从 Fluent 数据构建 Grid 地图（含风场）。"""
     map_ = Grid(bounds=GRID_BOUNDS, resolution=GRID_RESOLUTION)
     W, H, D = map_.shape
-
     for b in buildings:
         cx, cz = float(b["x"]), float(b["z"])
         w, d, h = float(b["width"]), float(b["depth"]), float(b["height"])
@@ -86,12 +73,9 @@ def build_map_from_fluent_json(buildings: list, wind_npy_path: Path) -> Grid:
         gx1 = max(gx0 + 1, min(W, int(cx + w / 2.0 - GRID_BOUNDS[0][0])))
         gy0 = max(0, min(H - 1, int(cz - d / 2.0 - GRID_BOUNDS[1][0])))
         gy1 = max(gy0 + 1, min(H, int(cz + d / 2.0 - GRID_BOUNDS[1][0])))
-        gz0 = 0
-        gz1 = max(1, min(D, int(h)))
+        gz0, gz1 = 0, max(1, min(D, int(h)))
         map_.type_map[gx0:gx1, gy0:gy1, gz0:gz1] = TYPES.OBSTACLE
-
     map_.inflate_obstacles(radius=1)
-
     wind_model = np.load(wind_npy_path).astype(np.float64)
     wind_grid = wind_model.transpose(0, 2, 1, 3).copy()
     wind_grid[..., [0, 1, 2]] = wind_grid[..., [0, 2, 1]]
@@ -103,412 +87,226 @@ def build_map_from_fluent_json(buildings: list, wind_npy_path: Path) -> Grid:
 
 # ── 起终点生成 ─────────────────────────────────────────────
 
-def _free_zones() -> list[dict]:
-    """5 种起终点区域配置（按方向类型）。"""
-    return [
-        {"label": "tailwind",  "s_x": (0, 4), "s_y": (0, 99), "g_x": (95, 99), "g_y": (0, 99)},
-        {"label": "headwind",  "s_x": (95, 99), "s_y": (0, 99), "g_x": (0, 4), "g_y": (0, 99)},
-        {"label": "crosswind",  "s_x": (0, 99), "s_y": (0, 4), "g_x": (0, 99), "g_y": (95, 99)},
-        {"label": "diag_tail",  "s_x": (0, 4), "s_y": (0, 4), "g_x": (95, 99), "g_y": (95, 99)},
-        {"label": "diag_head",  "s_x": (95, 99), "s_y": (95, 99), "g_x": (0, 4), "g_y": (0, 4)},
-    ]
-
-
 def generate_sg_pair(map_: Grid, rng: np.random.RandomState,
                      max_tries: int = 50) -> tuple[str, tuple, tuple] | None:
-    """生成一个随机起终点对（随机高度层 × 随机方向组合）。"""
-    h_label, h_min, h_max = HEIGHT_LEVELS[rng.randint(0, len(HEIGHT_LEVELS))]
-    cfg = _free_zones()[rng.randint(0, len(_free_zones()))]
-    label = f"{cfg['label']}_{h_label}"
+    """返回 (label, start_grid, goal_grid)。"""
+    d_idx = rng.randint(0, len(DIR_CFG))
+    label_d, s_x, s_y, g_x, g_y = DIR_CFG[d_idx]
+    h_label, h_min, h_max = HEIGHTS[rng.randint(0, len(HEIGHTS))]
+    label = f"{label_d}_{h_label}"
+    min_d = 40 if "short" in label_d else 80
 
     for _ in range(max_tries):
-        sx = rng.randint(cfg["s_x"][0], cfg["s_x"][1] + 1)
-        sy = rng.randint(cfg["s_y"][0], cfg["s_y"][1] + 1)
+        sx = rng.randint(s_x[0], s_x[1] + 1)
+        sy = rng.randint(s_y[0], s_y[1] + 1)
         sz = rng.randint(h_min, h_max)
-        gx = rng.randint(cfg["g_x"][0], cfg["g_x"][1] + 1)
-        gy = rng.randint(cfg["g_y"][0], cfg["g_y"][1] + 1)
+        gx = rng.randint(g_x[0], g_x[1] + 1)
+        gy = rng.randint(g_y[0], g_y[1] + 1)
         gz = rng.randint(h_min, h_max)
-
-        if not map_.is_expandable((sx, sy, sz)):
-            continue
-        if not map_.is_expandable((gx, gy, gz)):
+        if not (map_.is_expandable((sx, sy, sz)) and map_.is_expandable((gx, gy, gz))):
             continue
         if (sx, sy, sz) == (gx, gy, gz):
             continue
-
-        dist = math.sqrt((sx - gx)**2 + (sy - gy)**2 + (sz - gz)**2)
-        if dist < 80:
+        d = math.sqrt((sx - gx)**2 + (sy - gy)**2 + (sz - gz)**2)
+        if d < min_d or map_.in_collision((sx, sy, sz), (gx, gy, gz)):
             continue
-        if map_.in_collision((sx, sy, sz), (gx, gy, gz)):
-            continue
-
         return label, (sx, sy, sz), (gx, gy, gz)
-
     return None
 
 
 # ── 规划 ───────────────────────────────────────────────────
 
-def run_teacher(map_: Grid, start: tuple, goal: tuple,
-                refine: bool = False) -> tuple:
-    """运行风场感知 A* 教师规划器，可选连续精调。"""
+def run_teacher(map_, start, goal, refine):
     planner = WindAStarTeacher3D(map_=map_, start=start, goal=goal, diagonal=True)
-    raw_path, info = planner.plan()
+    raw, info = planner.plan()
     info = dict(info)
     if not info.get("success"):
         return None, float("inf"), False
-
-    path = simplify_path_3d(raw_path, map_=map_)
+    path = simplify_path_3d(raw, map_=map_)
     energy = compute_energy_3d(path, map_)
-
     if refine:
-        refined_path, refine_info = refine_path_3d(path, map_)
-        if refine_info["success"]:
-            refined_energy = compute_energy_3d(refined_path, map_)
-            if refined_energy <= energy * 1.02:
-                path = refined_path
-                energy = refined_energy
-
+        ref_pt, ref_info = refine_path_3d(path, map_)
+        if ref_info["success"] and compute_energy_3d(ref_pt, map_) <= energy * 1.02:
+            path, energy = ref_pt, compute_energy_3d(ref_pt, map_)
     return path, energy, True
 
 
-def run_baseline(map_: Grid, start: tuple, goal: tuple) -> tuple:
-    """运行无风 A* 基线。"""
+def run_baseline(map_, start, goal):
     planner = AStar(map_=map_, start=start, goal=goal, diagonal=True)
-    raw_path, info = planner.plan()
+    raw, info = planner.plan()
     info = dict(info)
     if not info.get("success"):
         return None, float("inf"), False
-
-    path = simplify_path_3d(raw_path, map_=map_)
-    energy = compute_energy_3d(path, map_)
-    return path, energy, True
+    return compute_energy_3d(simplify_path_3d(raw, map_=map_), map_)
 
 
-def validate_path(path: list | np.ndarray, map_: Grid) -> bool:
-    """快速验证路径是否穿过障碍物。"""
-    if len(path) < 2:
-        return True
-    for pt in path:
-        idx = tuple(int(round(v)) for v in pt[:3])
-        if not map_.is_expandable(idx):
-            return False
-    return True
+# ── 单地图处理（可并行） ─────────────────────────────────
 
-
-# ── 样本提取 ───────────────────────────────────────────────
-
-def extract_samples(path: list, map_: Grid, extractor: PatchFeatureExtractor3D,
-                    free_cache: list[tuple],
-                    rng: np.random.RandomState,
-                    pos_neg_ratio: float = 3.0) -> tuple[np.ndarray, np.ndarray]:
-    """提取路径上的正样本和随机负样本。"""
-    # 正样本
-    pos_pts = {}
-    for pt in path:
-        x, y, z = int(round(pt[0])), int(round(pt[1])), int(round(pt[2]))
-        if map_.is_expandable((x, y, z)):
-            pos_pts[(x, y, z)] = True
-    pos_pts_list = list(pos_pts.keys())
-    if not pos_pts_list:
-        return np.empty((0, 8, 9, 9, 9), dtype=np.float32), np.empty(0, dtype=np.float32)
-
-    patches = []
-    labels = []
-
-    for x, y, z in pos_pts_list:
-        patches.append(extractor.extract_patch(float(x), float(y), float(z)))
-        labels.append(1.0)
-
-    # 负样本
-    n_neg = int(len(pos_pts_list) * pos_neg_ratio)
-    rng.shuffle(free_cache)
-    for x, y, z in free_cache[:n_neg]:
-        if (x, y, z) in pos_pts:
-            continue
-        patches.append(extractor.extract_patch(float(x), float(y), float(z)))
-        labels.append(0.0)
-
-    return np.stack(patches, axis=0).astype(np.float32), np.array(labels, dtype=np.float32)
-
-
-# ── 单地图处理（可被多进程调用） ─────────────────────────
-
-def _process_one_map(json_path_str: str, wind_path_str: str, args_dict: dict, is_val: bool):
-    """处理单个地图，返回 (features, labels, csv_rows)。"""
+def _process_one_map(json_path_str: str, wind_path_str: str, cfg: dict, is_val: bool):
+    """返回 (scenario_list, csv_rows)。scenario_list 为可保存的路径数据。"""
     import json as _j
-    json_path = Path(json_path_str)
-    wind_path = Path(wind_path_str)
-
+    jp, wp = Path(json_path_str), Path(wind_path_str)
     try:
-        with json_path.open() as f:
+        with jp.open() as f:
             buildings = _j.load(f).get("buildings", [])
     except Exception:
-        return None, None, None
+        return [], []
     if not buildings:
-        return None, None, None
+        return [], []
 
-    map_ = build_map_from_fluent_json(buildings, wind_path)
-    rng = np.random.RandomState(args_dict["seed"] + hash(json_path_str) % 2**31)
+    map_ = build_map(buildings, wp)
+    rng = np.random.RandomState(cfg["seed"] + hash(jp.stem) % 2**31)
 
-    extractor = PatchFeatureExtractor3D(wind_scale=1.5, use_wind_gradient=True)
-    free_cache = [(x, y, z) for x in range(0, 100, 2) for y in range(0, 100, 2)
-                  for z in range(1, 100, 2) if map_.is_expandable((x, y, z))]
-
-    all_feats, all_labels = [], []
-    csv_rows = []
+    scenarios, csv_rows = [], []
     accepted = 0
-    threshold = args_dict.get("cost_threshold", 0.10)
-    refine = args_dict.get("refine", False)
-    accepted_per_map = args_dict.get("accepted_per_map", 8)
-    max_tries = args_dict.get("max_tries_per_map", 200)
+    T = cfg["cost_threshold"]
+    refine = cfg["refine"]
+    goal_n = cfg["accepted_per_map"]
+    max_t = cfg["max_tries"]
 
-    for _ in range(max_tries):
-        if accepted >= accepted_per_map:
+    # 将 wind 和 obstacle 数据保存一次（每 map）
+    wind_3d = map_._dense_wind_3d
+    obs_3d = (map_.type_map.data == TYPES.OBSTACLE).astype(np.int8)
+
+    for _ in range(max_t):
+        if accepted >= goal_n:
             break
         sg = generate_sg_pair(map_, rng)
         if sg is None:
             continue
         label, start, goal = sg
 
-        teacher_path, teacher_energy, t_ok = run_teacher(map_, start, goal, refine=refine)
-        if not t_ok or not validate_path(teacher_path, map_):
+        teacher_path, teacher_e, t_ok = run_teacher(map_, start, goal, refine)
+        if not t_ok:
             continue
-        _, base_energy, b_ok = run_baseline(map_, start, goal)
-        if not b_ok:
+        base_e = run_baseline(map_, start, goal)
+        if base_e is None:
             continue
 
-        improvement = (base_energy - teacher_energy) / max(1e-9, base_energy)
-        if improvement < threshold:
+        imp = (base_e - teacher_e) / max(1e-9, base_e)
+        if imp < T:
             continue
 
         accepted += 1
-        extractor.build_full_features(map_, start, goal)
-        feats, labs = extract_samples(teacher_path, map_, extractor, free_cache, rng)
-        if len(feats) > 0:
-            all_feats.append(feats)
-            all_labels.append(labs)
-
+        scenarios.append({
+            "map_name": jp.stem, "label": label,
+            "start": list(start), "goal": list(goal),
+            "teacher_path": np.asarray(teacher_path, dtype=float),
+            "wind_map": wind_3d, "obstacle_map": obs_3d,
+            "energy_teacher": float(teacher_e),
+            "energy_baseline": float(base_e),
+            "improvement": float(imp),
+            "is_val": is_val,
+        })
         csv_rows.append({
-            "map": json_path.stem, "label": label,
+            "map": jp.stem, "label": label,
             "start": str(start), "goal": str(goal),
-            "teacher_energy": f"{teacher_energy:.1f}",
-            "baseline_energy": f"{base_energy:.1f}",
-            "improvement": f"{improvement:.3f}",
-            "teacher_path_len": len(teacher_path),
+            "teacher_energy": f"{teacher_e:.1f}",
+            "baseline_energy": f"{base_e:.1f}",
+            "improvement": f"{imp:.3f}",
             "train_val": "val" if is_val else "train",
-            "accepted": accepted,
         })
 
-    if accepted < accepted_per_map:
-        print(f"  [{json_path.stem}] accepted={accepted}/{accepted_per_map} (tried={max_tries})")
-    else:
-        print(f"  [{json_path.stem}] accepted={accepted}/{accepted_per_map} OK")
-
-    if not all_feats:
-        return None, None, csv_rows
-    return np.concatenate(all_feats, 0), np.concatenate(all_labels, 0), csv_rows
+    print(f"  [{jp.stem}] accepted={accepted}/{goal_n}")
+    return scenarios, csv_rows
 
 
 # ── 主流程 ─────────────────────────────────────────────────
 
 def main():
-    parser = argparse.ArgumentParser(description="3D dataset generation v1")
-    parser.add_argument("--geometry", type=str, default="3D/fluent_batch/geometry")
-    parser.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields")
-    parser.add_argument("-n", "--num-maps", type=int, default=50)
-    parser.add_argument("--output", type=str, default="datasets/sampling_patch_3d_v1")
-    parser.add_argument("--shard-size", type=int, default=2000)
-    parser.add_argument("--accepted-per-map", type=int, default=8,
-                        help="每个地图至少接受的路径数")
-    parser.add_argument("--cost-threshold", type=float, default=0.10,
-                        help="教师提升率阈值 (默认 10%)")
-    parser.add_argument("--refine", action="store_true")
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--max-tries-per-map", type=int, default=200,
-                        help="每个地图最大尝试次数")
-    parser.add_argument("--workers", type=int, default=1,
-                        help="并行进程数（建议=CPU核数，默认1串行）")
-    args = parser.parse_args()
+    p = argparse.ArgumentParser(description="3D dataset generation v2")
+    p.add_argument("--geometry", type=str, default="3D/fluent_batch/geometry")
+    p.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields")
+    p.add_argument("-n", "--num-maps", type=int, default=50)
+    p.add_argument("--output", type=str, default="datasets/sampling_patch_3d_v2")
+    p.add_argument("--accepted-per-map", type=int, default=12)
+    p.add_argument("--cost-threshold", type=float, default=0.10)
+    p.add_argument("--refine", action="store_true")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--max-tries-per-map", type=int, default=200)
+    p.add_argument("--workers", type=int, default=1)
+    args = p.parse_args()
 
-    rng = np.random.RandomState(args.seed)
     out_dir = Path(args.output)
-    train_dir = out_dir / "train"
-    val_dir = out_dir / "val"
+    scenario_dir = out_dir / "scenarios"
     out_dir.mkdir(parents=True, exist_ok=True)
-    train_dir.mkdir(exist_ok=True)
-    val_dir.mkdir(exist_ok=True)
+    scenario_dir.mkdir(exist_ok=True)
 
     config = {
-        "dataset": "sampling_patch_3d_v1",
-        "grid_bounds": GRID_BOUNDS,
-        "grid_shape": (100, 100, 100),
+        "dataset": "sampling_patch_3d_v2",
+        "grid_bounds": GRID_BOUNDS, "grid_shape": (100, 100, 100),
         "cost_threshold": args.cost_threshold,
-        "accepted_per_map": args.accepted_per_map,
-        "n_layers": 3,
-        "n_directions": 5,
-        "patch_size": 9,
-        "n_channels": 8,
+        "n_directions": len(DIR_CFG), "n_heights": len(HEIGHTS),
+        "patch_size": 9, "n_channels": 8,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     with (out_dir / "config.json").open("w") as f:
         json.dump(config, f, indent=2)
 
-    # 配对 json + npy
-    pairs: list[tuple[Path, Path]] = []
-    for jf in sorted(Path(args.geometry).glob("building_*.json")):
-        wf = Path(args.wind) / f"{jf.stem}.npy"
-        if wf.exists():
-            pairs.append((jf, wf))
+    pairs = [(Path(args.geometry) / f"building_{i:04d}.json",
+              Path(args.wind) / f"building_{i:04d}.npy")
+             for i in range(args.num_maps)
+             if (Path(args.geometry) / f"building_{i:04d}.json").exists()
+             and (Path(args.wind) / f"building_{i:04d}.npy").exists()]
     pairs = pairs[:args.num_maps]
 
     print(f"\nFound {len(pairs)} pairs")
     print(f"Output: {out_dir}")
-    print(f"Threshold: {args.cost_threshold:.0%}, Min accepted/map: {args.accepted_per_map}")
+    print(f"Scenarios: {scenario_dir}")
 
-    val_indices: set[int] = set()
+    val_i: set[int] = set()
     if len(pairs) >= 5:
-        val_count = max(1, len(pairs) // 5)
-        val_indices = set(range(len(pairs) - val_count, len(pairs)))
+        val_i = set(range(len(pairs) - max(1, len(pairs) // 5), len(pairs)))
 
-    shard_buf_f: list[np.ndarray] = []
-    shard_buf_l: list[np.ndarray] = []
-    shard_idx_train = 0
-    shard_idx_val = 0
-    csv_rows: list[dict] = []
-    n_total = 0
-    n_veto = 0
+    cfg = {"cost_threshold": args.cost_threshold, "refine": args.refine,
+           "accepted_per_map": args.accepted_per_map,
+           "max_tries": args.max_tries_per_map, "seed": args.seed}
 
-    def _flush_shard(is_val: bool):
-        nonlocal shard_idx_train, shard_idx_val, shard_buf_f, shard_buf_l
-        if not shard_buf_f:
-            return
-        f_out = np.concatenate(shard_buf_f, axis=0)
-        l_out = np.concatenate(shard_buf_l, axis=0)
-        if is_val:
-            np.savez_compressed(val_dir / f"shard-{shard_idx_val:04d}.npz",
-                                features=f_out, labels=l_out)
-            shard_idx_val += 1
-        else:
-            np.savez_compressed(train_dir / f"shard-{shard_idx_train:04d}.npz",
-                                features=f_out, labels=l_out)
-            shard_idx_train += 1
-        shard_buf_f, shard_buf_l = [], []
+    t0 = time.time()
+    all_csv = []
+    scenario_files = []
 
-    for pair_idx, (json_path, wind_path) in enumerate(pairs):
-        is_val = pair_idx in val_indices
-        print(f"\n[{pair_idx + 1}/{len(pairs)}] {json_path.stem} "
-              f"{'(val)' if is_val else '(train)'}")
+    if args.workers <= 1:
+        for idx, (jf, wf) in enumerate(pairs):
+            print(f"\n[{idx + 1}/{len(pairs)}] {jf.stem}")
+            sc, csv_r = _process_one_map(str(jf), str(wf), cfg, idx in val_i)
+            all_csv.extend(csv_r)
+            if sc:
+                sf = scenario_dir / f"{jf.stem}.npz"
+                np.savez_compressed(sf, scenarios=sc)
+                scenario_files.append(sf)
+                print(f"  Saved {sf.name} ({len(sc)} scenarios)")
+    else:
+        tasks = [(str(jf), str(wf), cfg, idx in val_i) for idx, (jf, wf) in enumerate(pairs)]
+        with ProcessPoolExecutor(max_workers=args.workers) as ex:
+            fut_map = {ex.submit(_process_one_map, *t): t for t in tasks}
+            for fut in as_completed(fut_map):
+                jpath, _, _, _ = fut_map[fut]
+                try:
+                    sc, csv_r = fut.result()
+                except Exception as e:
+                    print(f"  [{Path(jpath).stem}] FAIL: {e}")
+                    continue
+                all_csv.extend(csv_r)
+                if sc:
+                    sf = scenario_dir / f"{Path(jpath).stem}.npz"
+                    np.savez_compressed(sf, scenarios=sc)
+                    scenario_files.append(sf)
+                    print(f"  [{Path(jpath).stem}] Saved {len(sc)} scenarios")
 
-        # 加载 + 构建
-        try:
-            with json_path.open() as f:
-                buildings = json.load(f).get("buildings", [])
-        except Exception as exc:
-            print(f"  [SKIP] {exc}")
-            continue
-        if not buildings:
-            continue
-
-        map_ = build_map_from_fluent_json(buildings, wind_path)
-        obs_count = int(np.count_nonzero(map_.type_map.data == TYPES.OBSTACLE))
-        print(f"  Shape: {map_.shape}, Obstacles: {obs_count}")
-
-        # 特征提取器（每个地图只创建一次，build_full_features 会在首次调用时缓存）
-        extractor = PatchFeatureExtractor3D(wind_scale=1.5, use_wind_gradient=True)
-
-        # 预缓存负样本列表
-        free_cache = [
-            (x, y, z) for x in range(0, 100, 2) for y in range(0, 100, 2)
-            for z in range(1, 100, 2)
-            if map_.is_expandable((x, y, z))
-        ]
-        print(f"  Free cells: {len(free_cache)}")
-
-        # 循环生成起终点直到达到目标数
-        accepted_this_map = 0
-        tried_this_map = 0
-
-        while accepted_this_map < args.accepted_per_map and tried_this_map < args.max_tries_per_map:
-            tried_this_map += 1
-
-            sg = generate_sg_pair(map_, rng, max_tries=30)
-            if sg is None:
-                continue
-            label, start, goal = sg
-
-            # 教师
-            teacher_path, teacher_energy, t_ok = run_teacher(
-                map_, start, goal, refine=args.refine
-            )
-            if not t_ok:
-                continue
-
-            if not validate_path(teacher_path, map_):
-                continue
-
-            # 基线
-            _, base_energy, b_ok = run_baseline(map_, start, goal)
-            if not b_ok:
-                continue
-
-            # 对比
-            improvement = (base_energy - teacher_energy) / max(1e-9, base_energy)
-            if improvement < args.cost_threshold:
-                n_veto += 1
-                continue
-
-            n_total += 1
-            accepted_this_map += 1
-
-            print(f"  [{label}] ACCEPTED({accepted_this_map}/{args.accepted_per_map}) "
-                  f"imp={improvement:+.1%} teacher={teacher_energy:.0f} base={base_energy:.0f}")
-
-            # 构建特征（每个起终点对调用一次，内部缓存会加速后续调用）
-            extractor.build_full_features(map_, start, goal)
-
-            # 提取样本
-            features, labels_arr = extract_samples(
-                teacher_path, map_, extractor, free_cache, rng
-            )
-            if len(features) == 0:
-                continue
-
-            shard_buf_f.append(features)
-            shard_buf_l.append(labels_arr)
-
-            csv_rows.append({
-                "map": json_path.stem, "label": label,
-                "start": str(start), "goal": str(goal),
-                "teacher_energy": f"{teacher_energy:.1f}",
-                "baseline_energy": f"{base_energy:.1f}",
-                "improvement": f"{improvement:.3f}",
-                "teacher_path_len": len(teacher_path),
-                "train_val": "val" if is_val else "train",
-            })
-
-            # 达到 shard 阈值时写出
-            total_buf = sum(f.shape[0] for f in shard_buf_f)
-            if total_buf >= args.shard_size:
-                _flush_shard(is_val)
-
-        if accepted_this_map < args.accepted_per_map:
-            print(f"  [WARN] 仅接受 {accepted_this_map}/{args.accepted_per_map} "
-                  f"(尝试 {tried_this_map} 次)")
-
-    # 剩余 shard
-    _flush_shard(False if len(csv_rows) % 2 == 0 else True)
-
-    if csv_rows:
+    # CSV summary
+    if all_csv:
         with (out_dir / "summary.csv").open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=list(csv_rows[0].keys()))
+            w = csv.DictWriter(f, fieldnames=list(all_csv[0].keys()))
             w.writeheader()
-            w.writerows(csv_rows)
+            w.writerows(all_csv)
 
+    elapsed = time.time() - t0
+    n_sc = sum(len(np.load(f)["scenarios"]) for f in scenario_files) if scenario_files else 0
     print(f"\n{'=' * 60}")
-    print(f"Done! Accepted: {n_total}, Threshold vetoed: {n_veto}")
-    print(f"Train shards: {shard_idx_train}, Val shards: {shard_idx_val}")
-    print(f"Output: {out_dir}")
+    print(f"Done! {elapsed:.0f}s  Maps: {len(pairs)}  Scenarios: {n_sc}")
+    print(f"Next: python 3D/extract_shards.py -i {scenario_dir} -o {out_dir}")
+    print(f"       (重新提取 shard 无需重跑 A*)")
 
 
 if __name__ == "__main__":

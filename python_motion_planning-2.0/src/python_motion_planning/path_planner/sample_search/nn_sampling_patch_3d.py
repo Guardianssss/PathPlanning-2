@@ -53,52 +53,56 @@ except ImportError:  # pragma: no cover
 if nn is not None:
 
     class PatchCNN3D(nn.Module):
-        """Lightweight 9x9x9 3D patch classifier for sampling quality.
+        """Enhanced 9x9x9 3D patch classifier for sampling quality.
 
-        Input:  (B, C, 9, 9, 9)   C = in_channels (default 8)
-        Output: (B, 1)             raw logits (use torch.sigmoid for probability)
-
-        BN + Dropout + intermediate Linear for better convergence.
-
-        Parameter count: ~30K
+        Architecture (v2, ~65K params):
+          Input:  (B, C, 9, 9, 9)   C = in_channels
+          Conv3d(C->24, 3, pad=1) -> BN -> ReLU -> MaxPool3d(2)
+          Conv3d(24->32, 3, pad=1) -> BN -> ReLU
+          Conv3d(32->32, 3, pad=1) -> BN -> ReLU
+          Conv3d(32->32, 3, pad=1) -> BN -> ReLU
+          AdaptiveAvgPool3d(1) -> Flatten
+          Linear(32->16) -> ReLU -> Linear(16->1)
         """
 
         def __init__(self, in_channels: int = 8) -> None:
             super().__init__()
 
-            if in_channels < 1 or in_channels > 32:
+            if in_channels < 1 or in_channels > 64:
                 raise ValueError(
-                    f"PatchCNN3D: in_channels must be in [1, 32], got {in_channels}."
+                    f"PatchCNN3D: in_channels must be in [1, 64], got {in_channels}."
                 )
 
             self.in_channels = in_channels
 
             self.features = nn.Sequential(
-                # Conv1: (B, C, 9, 9, 9) -> (B, 16, 9, 9, 9)
-                nn.Conv3d(in_channels, 16, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm3d(16),
+                # Conv1: (B, C, 9, 9, 9) -> (B, 24, 9, 9, 9)
+                nn.Conv3d(in_channels, 24, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm3d(24),
                 nn.ReLU(inplace=True),
-                # Pool: (B, 16, 9, 9, 9) -> (B, 16, 4, 4, 4)
+                # Pool: (B, 24, 9, 9, 9) -> (B, 24, 4, 4, 4)
                 nn.MaxPool3d(kernel_size=2),
-                # Conv2: (B, 16, 4, 4, 4) -> (B, 24, 4, 4, 4)
-                nn.Conv3d(16, 24, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm3d(24),
+                # Conv2: (B, 24, 4, 4, 4) -> (B, 32, 4, 4, 4)
+                nn.Conv3d(24, 32, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm3d(32),
                 nn.ReLU(inplace=True),
-                # Conv3: (B, 24, 4, 4, 4) -> (B, 24, 4, 4, 4)
-                nn.Conv3d(24, 24, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm3d(24),
+                # Conv3: (B, 32, 4, 4, 4) -> (B, 32, 4, 4, 4)
+                nn.Conv3d(32, 32, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm3d(32),
                 nn.ReLU(inplace=True),
-                # Global pooling: (B, 24, 4, 4, 4) -> (B, 24, 1, 1, 1)
+                # Conv4: (B, 32, 4, 4, 4) -> (B, 32, 4, 4, 4)
+                nn.Conv3d(32, 32, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm3d(32),
+                nn.ReLU(inplace=True),
+                # Global pooling: (B, 32, 4, 4, 4) -> (B, 32, 1, 1, 1)
                 nn.AdaptiveAvgPool3d(1),
             )
 
             self.head = nn.Sequential(
                 nn.Flatten(),
-                nn.Linear(24, 12),
+                nn.Linear(32, 16),
                 nn.ReLU(inplace=True),
-                nn.Dropout(p=0.3),
-                nn.Linear(12, 1),
-                # No Sigmoid — use BCEWithLogitsLoss during training
+                nn.Linear(16, 1),
             )
 
         def forward(self, x):

@@ -7,8 +7,13 @@ __pycache__/
 # Generated figures and reports
 *.png
 *.docx
+*.csv
+*.zip
+*.trn
+
 
 # Generated datasets
 datasets/
 wind_data/
 wind_data_2d/
+3D/fluent_batch/

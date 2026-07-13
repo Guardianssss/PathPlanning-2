@@ -53,76 +53,47 @@ def setup_boundary_conditions(solver, wind_speed: float, wind_direction: str):
 
     bc = solver.settings.setup.boundary_conditions
 
-    # 2. 智能匹配真实的入口名称
-    inlet_name = 'velocity_inlet'
-    for name in ['velocity_inlet', 'inlet', 'velocity-inlet']:
-        try:
-            _ = bc.velocity_inlet[name]
-            inlet_name = name
-            break
-        except AttributeError:
-            continue
-
-    # 3. 设置速度入口（带多重 fallback，兼容不同 Fluent/API 状态）
+    # 2. 设置入口边界条件（直接赋值，让 Fluent 自动继承状态）
     try:
-        inlet = bc.velocity_inlet[inlet_name]
-
-        # 先尝试读取当前 momentum 状态，便于调试
+        inlet = bc.velocity_inlet['inlet']
+        # 关键是先读取一下使对象活跃
+        _ = inlet.momentum.velocity_specification_method()
+        inlet.momentum.velocity_specification_method = "Magnitude, Normal to Boundary"
+        _ = inlet.momentum.velocity_magnitude()
+        inlet.momentum.velocity_magnitude = wind_speed
+        print(f"  [BC] 入口 'inlet' -> {wind_speed} m/s (Magnitude, Normal to Boundary)")
+    except Exception as e1:
+        print(f"  [WARN] Magnitude 方法失败 ({e1})，尝试 Components...")
         try:
-            print(f"  入口当前 momentum 状态：{inlet.momentum()}")
-        except Exception:
-            pass
-
-        velocity_components = [dx * wind_speed, dy * wind_speed, dz * wind_speed]
-
-        if wind_direction == "x":
-            # 保持 Magnitude, Normal to Boundary，用 dict 格式设置速度大小
-            inlet.momentum.velocity_specification_method = "Magnitude, Normal to Boundary"
-            inlet.momentum.velocity_magnitude = {"option": "value", "value": wind_speed}
-            print(f"  [BC] 入口 '{inlet_name}' → {wind_speed} m/s (Normal to Boundary)")
-        else:
-            # 切换到 Components，用 dict 格式设置速度分量
+            inlet = bc.velocity_inlet['inlet']
+            _ = inlet.momentum.velocity_specification_method()
             inlet.momentum.velocity_specification_method = "Components"
-            # 等待/确认状态切换完成（某些版本需要重新获取对象）
-            inlet = bc.velocity_inlet[inlet_name]
-            inlet.momentum.velocity = {"option": "value", "value": velocity_components}
-            print(f"  [BC] 入口 '{inlet_name}' → 分量 {velocity_components} m/s (Components)")
+            _ = inlet.momentum.avg_flow_velocity()
+            inlet.momentum.avg_flow_velocity = [dx * wind_speed, dy * wind_speed, dz * wind_speed]
+            print(f"  [BC] 入口 'inlet' -> 分量 ({dx}, {dy}, {dz}) * {wind_speed}")
+        except Exception as e2:
+            print(f"  [ERROR] 设置入口失败 (Magnitude/Components 均失败): {e2}")
 
-        # 设置湍流参数（直接赋数值即可，避免解析错误）
+    # 3. 湍流参数
+    try:
+        inlet = bc.velocity_inlet['inlet']
+        _ = inlet.turbulence.turbulence_specification()
         inlet.turbulence.turbulence_specification = "Intensity and Viscosity Ratio"
+        _ = inlet.turbulence.turbulent_intensity()
         inlet.turbulence.turbulent_intensity = 0.05
+        _ = inlet.turbulence.turbulent_viscosity_ratio()
         inlet.turbulence.turbulent_viscosity_ratio = 10.0
     except Exception as e:
-        print(f"  [ERROR] 设置入口失败: {e}")
+        print(f"  [WARN] 设置湍流失败: {e}")
 
-
-    # 4. 智能匹配真实的出口名称
-    outlet_name = 'pressure_outlet'
-
-
-
-
-
-
-
-
-
-    for name in ['pressure_outlet', 'outlet', 'pressure-outlet']:
-        try:
-            _ = bc.pressure_outlet[name]
-            outlet_name = name
-            break
-        except AttributeError:
-            continue
-
-    # 5. 设置压力出口
+    # 4. 设置出口边界条件
     try:
-        outlet = bc.pressure_outlet[outlet_name]
+        outlet = bc.pressure_outlet['outlet']
+        _ = outlet.momentum.gauge_pressure()
         outlet.momentum.gauge_pressure = 0.0
-        print(f"  [BC] 出口 '{outlet_name}' → 0 Pa")
+        print(f"  [BC] 出口 'outlet' -> 0 Pa")
     except Exception as e:
         print(f"  [ERROR] 设置出口失败: {e}")
-
     # 注：网格加载日志显示 'symmetry' 面已被完美识别为 symmetry 边界类型，无需再用代码干预！
 
 
@@ -230,7 +201,7 @@ def main():
                         help="网格文件文件夹")
     parser.add_argument("--output-dir", type=str, default="3D/fluent_batch/results/",
                         help="输出 CSV 文件夹")
-    parser.add_argument("--iterations", type=int, default=200,
+    parser.add_argument("--iterations", type=int, default=100,
                         help="迭代次数")
     parser.add_argument("--inlet", type=str, default="inlet",
                         help="速度入口边界区名称")
@@ -238,7 +209,7 @@ def main():
                         help="压力出口边界区名称")
     parser.add_argument("--wind-speed", type=float, default=5.0,
                         help="入口风速 (m/s)")
-    parser.add_argument("--wind-direction", type=str, default="x",
+    parser.add_argument("--wind-direction", type=str, default="z",
                         choices=["x", "-x", "z", "-z"],
                         help="入口风水平方向")
     parser.add_argument("--surface", type=str, default=None,

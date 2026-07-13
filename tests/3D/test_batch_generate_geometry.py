@@ -32,7 +32,7 @@ class TestDomainConfig:
         domain = DomainConfig()
         assert domain.domain_x == 410.0
         assert domain.domain_y == 240.0
-        assert domain.domain_z == 650.0
+        assert domain.domain_z == 490.0
         assert domain.upstream == 160.0
 
     def test_validation_negative_dimension(self) -> None:

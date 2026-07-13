@@ -17,7 +17,7 @@
 示例::
 
     # 默认参数（100m 立方体，1m 分辨率）
-    python 3D/batch_map_to_grid_fast.py --csv-dir 3D/fluent_batch/results/
+    python 3D/batch_map_to_grid_fast.py --csv-dir 3D/fluent_batch/results/ --workers 6
 
     # 自定义分辨率（按 bounds 自动计算各方向体素数）
     python 3D/batch_map_to_grid_fast.py \\

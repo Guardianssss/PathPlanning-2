@@ -6,8 +6,8 @@
   - Grid 坐标系：X（水平）、Y（水平）、Z（朝上）
   - 因此：模型 X → Grid X，模型 Y → Grid Z，模型 Z → Grid Y
 
-模型地图：410m × 240m × 650m（底线配置，H=80m）
-  - 壳体：X∈[0,410], Y∈[0,240], Z∈[0,650]
+模型地图：410m × 240m × 490m（底线配置，H=80m）
+  - 壳体：X∈[0,410], Y∈[0,240], Z∈[0,490]
   - 建筑物区域：XZ 平面 X∈[160,250], Z∈[160,250]（Y=0 为地面）
   - 建筑物沿 +Y 生长
 
@@ -53,7 +53,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 from python_motion_planning.common import TYPES, Grid, Visualizer3D  # noqa: E402
 
 # Grid 边界：X=模型X，Y=模型Z，Z=模型Y
-# 对应 410×240×650 底线壳体，建筑区外扩 5m 形成 100m 立方体
+# 对应 410×240×490 底线壳体，建筑区外扩 5m 形成 100m 立方体
 GRID_BOUNDS = [[155.0, 255.0], [155.0, 255.0], [0.0, 100.0]]  # X, model-Z, model-Y
 GRID_RESOLUTION = 1.0
 

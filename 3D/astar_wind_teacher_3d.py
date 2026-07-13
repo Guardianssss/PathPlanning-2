@@ -13,9 +13,8 @@
   - 增加爬升/下降能耗（非对称）
 
 Usage:
-  python astar_wind_teacher_3d.py                     # 默认 60³ 地图
-  python astar_wind_teacher_3d.py --size 50           # 自定义尺寸
-  python astar_wind_teacher_3d.py --compare-baseline  # 与无风 A* 对比
+python 3D/astar_wind_teacher_3d.py --fluent-geometry 3D/fluent_batch/geometry --fluent-wind 3D/fluent_batch/wind_fields/building_0000.npy --start 157 157 5 --goal 252 252 5 --refine
+
 """
 
 import argparse
@@ -27,7 +26,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.common import Grid, TYPES, Node
@@ -351,6 +350,221 @@ def compute_energy_3d(path, map_):
     return total
 
 
+# ── 连续精调（改进 2：约束能量不增加 + 不穿障碍） ───────
+
+def refine_path_3d(path, map_, energy_budget=None):
+    """在 A* 路径附近连续优化，保持能量不超 + 不穿障碍。
+
+    Args:
+        path: A* 原始路径（离散点列表）
+        map_: Grid 地图
+        energy_budget: 允许的最大能耗上限（None = 原始能耗 × 1.02）
+
+    Returns:
+        refined_path: 精调后路径（与 path 长度相同）
+        info: {'energy_orig', 'energy_refined', 'success', 'curvature_orig', 'curvature_refined'}
+    """
+    from scipy.optimize import minimize
+
+    orig = np.asarray(path, dtype=float)
+    n = len(orig)
+    energy_orig = compute_energy_3d(path, map_)
+    max_energy = energy_budget if energy_budget is not None else energy_orig * 1.02
+
+    # 内部节点可偏移（起点终点固定）
+    inner_idx = range(1, n - 1)
+    n_inner = len(inner_idx)
+    bounds = [(-1.5, 1.5)] * (n_inner * 3)  # 每节点 3 维
+
+    def _nodes_from_delta(delta_flat):
+        """将 delta 参数展开为完整路径。"""
+        delta = delta_flat.reshape(n_inner, 3)
+        refined = orig.copy()
+        for k, i in enumerate(inner_idx):
+            refined[i] += delta[k]
+        return refined
+
+    def _curvature(nodes):
+        """离散曲率代价 = 二阶差分平方和 / 段数。"""
+        d2 = nodes[2:] - 2 * nodes[1:-1] + nodes[:-2]
+        return float(np.sum(d2 ** 2)) / max(1, len(d2))
+
+    def _obstacle_penalty(nodes):
+        """障碍穿透惩罚：每节点若进入障碍则加巨大代价。"""
+        penalty = 0.0
+        for pt in nodes:
+            idx = tuple(int(round(v)) for v in pt)
+            if not map_.is_expandable(idx):
+                penalty += 1e6
+            if idx[0] < 0 or idx[1] < 0 or idx[2] < 0:
+                penalty += 1e6
+            if idx[0] >= map_.shape[0] or idx[1] >= map_.shape[1] or idx[2] >= map_.shape[2]:
+                penalty += 1e6
+        return penalty
+
+    def _objective(delta_flat):
+        """目标 = 曲率 + 障碍惩罚 + 小正则项。"""
+        nodes = _nodes_from_delta(delta_flat)
+        curv = _curvature(nodes)
+        obs = _obstacle_penalty(nodes)
+        reg = 0.01 * float(np.sum(delta_flat ** 2))  # 防止飘远
+        return curv + obs + reg
+
+    def _energy_constraint(delta_flat):
+        """不等式约束：energy(refined) <= max_energy"""
+        nodes = _nodes_from_delta(delta_flat)
+        e = compute_energy_3d(nodes, map_)
+        return max_energy - e
+
+    curvature_orig = _curvature(orig)
+
+    x0 = np.zeros(n_inner * 3, dtype=float)
+    try:
+        result = minimize(
+            _objective, x0,
+            method="SLSQP",
+            bounds=bounds,
+            constraints={"type": "ineq", "fun": _energy_constraint},
+            options={"maxiter": 500, "ftol": 1e-8, "disp": False},
+        )
+        refined = _nodes_from_delta(result.x)
+        success = result.success
+    except Exception as exc:
+        print(f"  [WARN] 优化失败: {exc}，保留原始路径")
+        refined = orig.copy()
+        success = False
+
+    energy_refined = compute_energy_3d(refined, map_)
+    curvature_refined = _curvature(refined)
+
+    info = {
+        "energy_orig": energy_orig,
+        "energy_refined": energy_refined,
+        "curvature_orig": curvature_orig,
+        "curvature_refined": curvature_refined,
+        "success": success,
+        "n_iter": getattr(result, "nit", 0) if success else 0,
+    }
+    return refined, info
+
+
+# ── Fluent 数据加载 ─────────────────────────────────────────
+
+GRID_BOUNDS = [[155.0, 255.0], [155.0, 255.0], [0.0, 100.0]]  # X=模型X, Y=模型Z, Z=模型Y
+GRID_RESOLUTION = 1.0
+
+
+def load_fluent_buildings(json_dir: Path) -> tuple[list, int]:
+    """从 metadata.json 加载建筑参数并生成 Grid 障碍物。
+
+    返回 (buildings, json_index) 方便选起终点。
+    """
+    json_files = sorted(json_dir.glob("*.json"))
+    if not json_files:
+        raise FileNotFoundError(f"在 {json_dir} 未找到 metadata.json")
+
+    # 默认选第一个
+    json_path = json_files[0]
+    import json
+    with json_path.open(encoding="utf-8") as f:
+        meta = json.load(f)
+
+    buildings = meta.get("buildings", [])
+    idx = meta.get("index", 0)
+    print(f"加载 {json_path.name}: {len(buildings)} 个建筑, index={idx}")
+    return buildings, idx
+
+
+def build_map_from_fluent(json_dir: Path, wind_npy_path: Path) -> Grid:
+    """从 Fluent 输出构建 Grid 地图（含建筑障碍物 + 风场）。
+
+    坐标映射:
+      - npy 模型坐标 shape=(nx, ny, nz, 3) → Grid(X=模型X, Y=模型Z, Z=模型Y)
+    """
+    map_ = Grid(bounds=GRID_BOUNDS, resolution=GRID_RESOLUTION)
+    W, H, D = map_.shape
+
+    # 1. 加载建筑并标记障碍物
+    buildings, _ = load_fluent_buildings(json_dir)
+    for b in buildings:
+        x, z = float(b["x"]), float(b["z"])
+        w, d, h = float(b["width"]), float(b["depth"]), float(b["height"])
+        # 建筑范围：模型坐标 (X, Y_up, Z) → Grid (X=模型X, Y=模型Z, Z=模型Y)
+        # Grid X = 模型X
+        gx0 = int(x - w / 2.0 - GRID_BOUNDS[0][0])
+        gx1 = int(x + w / 2.0 - GRID_BOUNDS[0][0])
+        # Grid Y = 模型Z
+        gy0 = int(z - d / 2.0 - GRID_BOUNDS[1][0])
+        gy1 = int(z + d / 2.0 - GRID_BOUNDS[1][0])
+        # Grid Z = 模型Y
+        gz0 = 0
+        gz1 = int(h)
+        gx0 = max(0, min(W - 1, gx0))
+        gx1 = max(gx0 + 1, min(W, gx1))
+        gy0 = max(0, min(H - 1, gy0))
+        gy1 = max(gy0 + 1, min(H, gy1))
+        gz0 = max(0, gz0)
+        gz1 = max(gz0 + 1, min(D, gz1))
+        map_.type_map[gx0:gx1, gy0:gy1, gz0:gz1] = TYPES.OBSTACLE
+
+    # 2. 加载风场（npy 格式，模型坐标）
+    wind_model = np.load(wind_npy_path).astype(np.float64)
+    # 期望 shape: (nx, ny, nz, 3)，即 (90, 240, 90, 3) 或 (100, 100, 100, 3)
+    if wind_model.ndim != 4 or wind_model.shape[-1] != 3:
+        raise ValueError(f"风场 shape 错误: {wind_model.shape}")
+
+    # 转 Grid 坐标：模型 (X,Y,Z) → Grid (X,Z,Y)
+    wind_grid = wind_model.transpose(0, 2, 1, 3).copy()
+    wind_grid[..., [0, 1, 2]] = wind_grid[..., [0, 2, 1]]
+    # 障碍物处置零
+    obstacle_mask = map_.type_map.data[..., None] == TYPES.OBSTACLE
+    wind_grid = np.where(obstacle_mask, 0.0, wind_grid)
+
+    map_.set_dense_wind_3d(wind_grid)
+    print(f"风场已加载: {wind_model.shape} → Grid {wind_grid.shape}")
+    print(f"  风速范围: {np.linalg.norm(wind_grid, axis=-1).min():.2f} ~ "
+          f"{np.linalg.norm(wind_grid, axis=-1).max():.2f} m/s")
+    return map_
+
+
+def place_start_goal_in_free(map_: Grid):
+    """在自由空间（建筑区外 5m 空地）中自动放置起点和终点。
+
+    返回 Grid 索引坐标 (ix, iy, iz)。
+    建筑区 X∈[160,250], Z∈[160,250] (世界坐标)。
+    5m 空地 → Grid 索引 X=0~4 和 95~99, Y=0~4 和 95~99 (对应地图 [[155,255]³→[0,100]³ Grid) 。
+    取 Z=5 作为低空飞行高度。
+    """
+    candidates = [
+        ((2, 2, 5), (96, 96, 5)),     # 左下 → 右上
+        ((2, 96, 5), (96, 2, 5)),     # 左上 → 右下
+        ((2, 2, 6), (96, 96, 6)),
+    ]
+    for start, goal in candidates:
+        if (map_.is_expandable(start) and map_.is_expandable(goal)
+                and start != goal):
+            return start, goal
+    # 兜底：逐格搜索
+    for ix in range(0, 5):
+        for iy in range(0, 5):
+            for iz in range(1, 10):
+                s = (ix, iy, iz)
+                for jx in range(95, 100):
+                    for jy in range(95, 100):
+                        g = (jx, jy, iz)
+                        if map_.is_expandable(s) and map_.is_expandable(g):
+                            return s, g
+    raise RuntimeError("无法在自由空间中找到起点和终点")
+
+
+def world_to_grid(world_x: float, world_y: float, world_z: float) -> tuple[int, int, int]:
+    """世界坐标 → Grid 索引坐标（基于 GRID_BOUNDS）。"""
+    ix = int(round(world_x - GRID_BOUNDS[0][0]))
+    iy = int(round(world_y - GRID_BOUNDS[1][0]))
+    iz = int(round(world_z - GRID_BOUNDS[2][0]))
+    return (ix, iy, iz)
+
+
 # ── 3D 地图生成 ────────────────────────────────────────────
 
 def build_map_3d(rng, size: int = 60) -> Grid:
@@ -417,39 +631,61 @@ def build_map_3d(rng, size: int = 60) -> Grid:
 def main():
     parser = argparse.ArgumentParser(description="Wind-Aware A* Teacher 3D")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--size", type=int, default=60, help="map size (size^3)")
+    parser.add_argument("--size", type=int, default=60, help="synthetic map size (size^3)")
     parser.add_argument("--wind-speed", type=float, default=5.0)
     parser.add_argument("--wind-dir", type=str, default="right",
                         choices=["right", "left", "up", "down"])
     parser.add_argument("--compare-baseline", action="store_true",
                         help="与无风 A* 对比")
     parser.add_argument("--start", nargs=3, type=int, default=None,
-                        help="起点 (x y z)")
+                        help="起点 (Grid 索引 0~99，默认自动)")
     parser.add_argument("--goal", nargs=3, type=int, default=None,
-                        help="终点 (x y z)")
+                        help="终点 (Grid 索引 0~99，默认自动)")
     parser.add_argument("--no-vis", action="store_true", help="禁用 3D 可视化")
+    parser.add_argument("--refine", action="store_true",
+                        help="启用路径连续精调（保持能耗不增 + 不穿障碍）")
+    parser.add_argument("--fluent-geometry", type=str, default=None,
+                        help="Fluent geometry 文件夹 (含 metadata.json)")
+    parser.add_argument("--fluent-wind", type=str, default=None,
+                        help="Fluent 风场 .npy 文件路径")
     args = parser.parse_args()
 
-    rng = np.random.RandomState(args.seed)
-    size = args.size
+    # ── 地图构建：Fluent 真实数据 | 合成数据 ──
+    if args.fluent_geometry and args.fluent_wind:
+        json_dir = Path(args.fluent_geometry)
+        wind_path = Path(args.fluent_wind)
+        print(f"Loading Fluent geometry: {json_dir}")
+        print(f"Loading Fluent wind: {wind_path}")
+        map_ = build_map_from_fluent(json_dir, wind_path)
+        W, H, D = int(map_.shape[0]), int(map_.shape[1]), int(map_.shape[2])
+        print(f"Map shape: ({W}, {H}, {D})")
 
-    print(f"Building {size}^3 map...")
-    map_ = build_map_3d(rng, size=size)
-    W, H, D = int(map_.shape[0]), int(map_.shape[1]), int(map_.shape[2])
-    print(f"Map shape: ({W}, {H}, {D})")
-
-    # 生成风场
-    print(f"Generating wind field: speed={args.wind_speed}, dir={args.wind_dir}...")
-    generate_simple_3d_wind(map_, wind_speed=args.wind_speed, direction=args.wind_dir)
-
-    # 起终点
-    if args.start and args.goal:
-        start = tuple(args.start)
-        goal = tuple(args.goal)
+        if args.start and args.goal:
+            # 直接使用 Grid 索引坐标 (0~99)
+            start = tuple(args.start)
+            goal = tuple(args.goal)
+        else:
+            start, goal = place_start_goal_in_free(map_)
+        print(f"Start(Grid): {start}, Goal(Grid): {goal}")
     else:
-        pocket = max(8, size // 6)
-        start = (pocket // 2, pocket // 2, pocket // 3)
-        goal = (size - pocket // 2, size - pocket // 2, pocket // 3)
+        rng = np.random.RandomState(args.seed)
+        size = args.size
+
+        print(f"Building {size}^3 map...")
+        map_ = build_map_3d(rng, size=size)
+        W, H, D = int(map_.shape[0]), int(map_.shape[1]), int(map_.shape[2])
+        print(f"Map shape: ({W}, {H}, {D})")
+
+        print(f"Generating wind field: speed={args.wind_speed}, dir={args.wind_dir}...")
+        generate_simple_3d_wind(map_, wind_speed=args.wind_speed, direction=args.wind_dir)
+
+        if args.start and args.goal:
+            start = tuple(args.start)
+            goal = tuple(args.goal)
+        else:
+            pocket = max(8, size // 6)
+            start = (pocket // 2, pocket // 2, pocket // 3)
+            goal = (size - pocket // 2, size - pocket // 2, pocket // 3)
     print(f"Start: {start}, Goal: {goal}")
     dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(start, goal)))
     print(f"Euclidean distance: {dist:.1f}")
@@ -476,6 +712,29 @@ def main():
     print(f"  Time: {t_astar:.3f}s")
     if info.get("expand"):
         print(f"  Expanded nodes: {len(info['expand'])}")
+
+    # ── 路径连续精调 ──
+    refined_path = None
+    refine_info = None
+    if args.refine:
+        print("\n  Refining path (wind-aware, energy-constrained)...")
+        t0 = time.time()
+        path_array = np.asarray(path, dtype=float)
+        refined_path, refine_info = refine_path_3d(path, map_)
+        t_refine = time.time() - t0
+        refine_info["time"] = t_refine
+
+        e_orig = refine_info["energy_orig"]
+        e_ref = refine_info["energy_refined"]
+        c_orig = refine_info["curvature_orig"]
+        c_ref = refine_info["curvature_refined"]
+        print(f"  Refine: {t_refine:.3f}s")
+        print(f"  Energy: {e_orig:.1f} -> {e_ref:.1f}  ({'+' if e_ref>=e_orig else ''}{(e_ref-e_orig)/e_orig*100:+.2f}%)")
+        print(f"  Curvature: {c_orig:.4f} -> {c_ref:.4f}  ({'Smoother' if c_ref < c_orig else 'Rougher'})")
+        if refine_info.get("success"):
+            print(f"  [OK] SLSQP converged in {refine_info.get('n_iter', '?')} iterations")
+        else:
+            print(f"  [WARN] SLSQP did not fully converge — path may be suboptimal")
 
     # ── 无风 A* 对比 ──
     if args.compare_baseline:
@@ -520,9 +779,18 @@ def main():
                 TYPES.INFLATION: 0.0,
             })
             vis.plot_path(path, color="#13ae00", linewidth=5)
+            if refined_path is not None:
+                refined_list = [tuple(p) for p in refined_path]
+                vis.plot_path(refined_list, color="#ff6600", linewidth=8)
             vis.plot_points([start], color="#ff0000", point_size=20)
             vis.plot_points([goal], color="#0000ff", point_size=20)
-            vis.set_title(f"WindAStarTeacher3D  energy={energy:.0f}")
+            if refined_path is not None and refine_info is not None:
+                vis.set_title(
+                    f"Green=A* energy={energy:.0f}  "
+                    f"Orange=Refined energy={refine_info['energy_refined']:.0f}"
+                )
+            else:
+                vis.set_title(f"WindAStarTeacher3D  energy={energy:.0f}")
             vis.show()
             vis.close()
         except Exception as e:

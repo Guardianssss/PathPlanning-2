@@ -4,7 +4,7 @@
 - 原点 (0,0,0) 在壳体底面一角
 - X 轴：0 ~ 410m (水平)
 - Y 轴：0 ~ 240m (朝上/天空方向)
-- Z 轴：0 ~ 650m (水平/顺风向)
+- Z 轴：0 ~ 490m (水平/顺风向)
 - 地面：Y=0 (XZ 平面)
 - 建筑区域：X 居中 90m×90m, Z: 160~250 (入口距建筑前缘 160m，即 2H)
 - 建筑高度：沿 Y 轴正方向生长
@@ -12,10 +12,8 @@
 壳体尺寸（底线配置，H=80m）：
   - X = 2H + 90 + 2H = 410m  （侧壁各 2H）
   - Y = H + 2H = 240m        （顶部 2H）
-  - Z = 2H + 90 + 5H = 650m  （入口 2H，出口 5H）
-
-注意：SpaceClaim V261 草图形状不能超过 500 单位，因此几何生成时
-将全部尺寸缩小 100 倍（m → cm），Fluent 中导入网格时 Scale Factor=100 即可还原。
+  - Z = 2H + 90 + 3H = 490m  （入口 2H，出口 3H）
+    注：受 SpaceClaim V261 草图 500m 限制，出口从 5H 缩为 3H
 """
 
 from __future__ import annotations
@@ -30,17 +28,13 @@ from typing import Any
 
 import numpy as np
 
-# SpaceClaim V261 草图形状不能超过 500 单位，几何生成时缩小 100 倍（m→cm）
-# 导入 Fluent 时 Scale Factor = 100 即可还原为米
-SCALE = 0.01
-
 
 @dataclass(frozen=True)
 class DomainConfig:
     """CFD 计算域尺寸配置。"""
     domain_x: float = 410.0
     domain_y: float = 240.0
-    domain_z: float = 650.0
+    domain_z: float = 490.0
     upstream: float = 160.0
 
     def __post_init__(self) -> None:
@@ -172,14 +166,9 @@ def create_dsco(
         comp_buildings = design.add_component("BuildingsComp")
 
         # ---------------------------------------------------------
-        # 先画外壳（全部缩放 SCALE 倍避免 SpaceClaim 500 单位限制）
+        # 先画外壳
         # ---------------------------------------------------------
-        s = SCALE
-        sx = domain.domain_x * s
-        sy = domain.domain_y * s
-        sz = domain.domain_z * s
-        print(f"  创建壳体 {domain.domain_x}x{domain.domain_y}x{domain.domain_z}m"
-              f" (dsco 内缩放 {sx:.3f}x{sy:.3f}x{sz:.3f})")
+        print(f"  创建壳体 {domain.domain_x}x{domain.domain_y}x{domain.domain_z}m...")
 
         # 换到 XY 平面 (Z=0 后方完全是空的)。X方向是水平，Y方向是高度。
         plane_xy = Plane(
@@ -188,17 +177,19 @@ def create_dsco(
             direction_y=[0, 1, 0],
         )
         enclosure_sketch = Sketch(plane=plane_xy)
-        center_x = sx / 2.0
-        center_y = sy / 2.0
+        center_x = domain.domain_x / 2.0
+        center_y = domain.domain_y / 2.0
 
-        # 在 XY 平面上画缩放后的矩形
-        enclosure_sketch.box(Point2D([center_x, center_y]), sx, sy)
+        # 在 XY 平面上画矩形
+        enclosure_sketch.box(Point2D([center_x, center_y]), domain.domain_x, domain.domain_y)
 
-        # 沿着 Z 轴正方向拉伸
-        enclosure_body = comp_enclosure.extrude_sketch("EnclosureBody", enclosure_sketch, sz)
+        # 沿着 Z 轴正方向（顺风方向）拉伸
+        enclosure_body = comp_enclosure.extrude_sketch(
+            "EnclosureBody", enclosure_sketch, domain.domain_z
+        )
 
         # ---------------------------------------------------------
-        # 再画建筑（同样缩放 SCALE 倍）
+        # 再画建筑
         # ---------------------------------------------------------
         print("  创建建筑...")
         plane_xz = Plane(
@@ -211,14 +202,14 @@ def create_dsco(
         for i, building in enumerate(buildings):
             sketch = Sketch(plane=plane_xz)
             sketch.box(
-                Point2D([building.x * s, building.z * s]),
-                building.width * s,
-                building.depth * s,
+                Point2D([building.x, building.z]),
+                building.width,
+                building.depth,
             )
 
             # 向上拉伸 (平面法线默认朝下，所以负值即为向上)
             body = comp_buildings.extrude_sketch(
-                f"Building_{i}", sketch, -building.height * s
+                f"Building_{i}", sketch, -building.height
             )
             if body:
                 building_bodies.append(body)
@@ -316,7 +307,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--area-size", type=float, default=90.0, help="建筑分布区域边长 (m)")
     parser.add_argument("--domain-x", type=float, default=410.0, help="壳体 X 方向尺寸 (m)")
     parser.add_argument("--domain-y", type=float, default=240.0, help="壳体 Y 方向尺寸 (m)")
-    parser.add_argument("--domain-z", type=float, default=650.0, help="壳体 Z 方向尺寸 (m)")
+    parser.add_argument("--domain-z", type=float, default=490.0, help="壳体 Z 方向尺寸 (m)")
     parser.add_argument(
         "--upstream",
         type=float,

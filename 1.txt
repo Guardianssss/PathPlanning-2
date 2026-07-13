@@ -1,82 +1,55 @@
-(py312) PS D:\UAV\PathPlanning-2> python 3D/_debug_geom.py
+(py312) PS D:\UAV\PathPlanning-2> python 3D/batch_run_fluent.py --mesh-dir 3D/fluent_batch/meshed/ --wind-speed 5.0 --iterations 20       
+============================================================                                          
+批量运行 Fluent 仿真（修正版）
+============================================================
 
-======================================================================
-[测试] cubic_box: 200×200×200, box=True
-======================================================================
-WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
-D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53388. This is INSECURE. Consider using a secure connection.
-  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
-WARNING - localhost:53388 -  design - __export_and_download - Failed to download the file in DISCO format. Attempting to stream download.
-  [OK] 已生成 13.1 KB
+找到 1 个网格文件
+输出文件夹：3D/fluent_batch/results/
+并行核数：6
 
-======================================================================
-[测试] noncubic_box: 410×240×650, box=True
-======================================================================
-WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
-D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53398. This is INSECURE. Consider using a secure connection.
-  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
-  [FAIL] GeometryExitedError: Geometry service connection terminated: Invalid profile.
-Stack trace:
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSectionImprint(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSection(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.<>c__DisplayClass11_0.<ExtrudeProfile>b__0()
-   at SpaceClaim.Api.V261.RemoteObject.Result[T](Access access, UseThread useThread, GetValue`1 getResult)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.ExtrudeProfile(Profile profile, Double distance)
-   at SpaceClaim.Api.V261.Modeler.Body.ExtrudeProfile(Profile profile, Double distance)
-   at Infrastructure.v1.GeometryCoreApi.Design.Geometry.Body.<>c__DisplayClass11_0.<CreateExtrudedBody>b__0()
-   at SpaceClaim.Api.V261.WriteBlock.ExecuteTask(String text, Task task)
-   at Infrastructure.v1.GeometryCoreApi.Utilities.ApiUtilities.ExecuteTask(String commandName, Task task, Metadata metadata, ILogging logger)
+[1/1] building_0000
 
-======================================================================
-[测试] noncubic_seg: 410×240×650, box=False
-======================================================================
-WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
-D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53412. This is INSECURE. Consider using a secure connection.
-  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
-  [FAIL] GeometryExitedError: Geometry service connection terminated: Invalid profile.
-Stack trace:
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSectionImprint(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSection(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.<>c__DisplayClass11_0.<ExtrudeProfile>b__0()
-   at SpaceClaim.Api.V261.RemoteObject.Result[T](Access access, UseThread useThread, GetValue`1 getResult)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.ExtrudeProfile(Profile profile, Double distance)
-   at SpaceClaim.Api.V261.Modeler.Body.ExtrudeProfile(Profile profile, Double distance)
-   at Infrastructure.v1.GeometryCoreApi.Design.Geometry.Body.<>c__DisplayClass11_0.<CreateExtrudedBody>b__0()
-   at SpaceClaim.Api.V261.WriteBlock.ExecuteTask(String text, Task task)
-   at Infrastructure.v1.GeometryCoreApi.Utilities.ApiUtilities.ExecuteTask(String commandName, Task task, Metadata metadata, ILogging logger)
+  加载网格：building_0000.msh
+'file' is deprecated. Use 'settings.file' instead.
+Reading "3D/fluent_batch/meshed\building_0000.msh"...
+Buffering for file scan...
 
-======================================================================
-[测试] mid_cubic_box: 300×200×400, box=True
-======================================================================
-WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
-D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53422. This is INSECURE. Consider using a secure connection.
-  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
-WARNING - localhost:53422 -  design - __export_and_download - Failed to download the file in DISCO format. Attempting to stream download.
-  [OK] 已生成 13.1 KB
+  339466 nodes, binary.
+   72339 nodes, binary.
+ 4453997 triangular interior faces, zone  1, binary.
+    8194 triangular velocity-inlet faces, zone  5, binary.
+    8290 triangular pressure-outlet faces, zone  6, binary.
+   36452 triangular symmetry faces, zone  7, binary.
+   24474 triangular wall faces, zone  8, binary.
+   67264 triangular wall faces, zone  9, binary.
+ 2263167 tetrahedral cells, zone  2, binary.
 
-======================================================================
-[测试] tall_box: 200×240×200, box=True
-======================================================================
-WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
-D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:53434. This is INSECURE. Consider using a secure connection.
-  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
-WARNING - localhost:53434 -  design - __export_and_download - Failed to download the file in DISCO format. Attempting to stream download.
-  [OK] 已生成 13.1 KB
+Building...
+     mesh
+        auto partitioning mesh by Metis (fast),
+        distributing mesh
+                parts......,
+                faces......,
+                nodes......,
+                cells......,
+        bandwidth reduction using Reverse Cuthill-McKee: 377131/6555 = 57.5333
+     materials,
+     interface,
+     domains,
+     zones,
+        wall_building
+        wall
+        symmetry
+        outlet
+        inlet
+        enclosurecomp_enclosurebody
+        interior-enclosurecomp_enclosurebody
+     parallel,
+Done.
+  [OK] 网格已加载
 
-======================================================================
-[测试] long_box: 200×200×650, box=True
-======================================================================
-WARNING -  -  launcher - _launch_with_automatic_detection - The local Docker container could not be started. Trying to start the Geometry service locally.
-D:\App\Miniconda\envs\py312\Lib\site-packages\ansys\tools\common\cyberchannel.py:201: UserWarning: Starting gRPC client without TLS on localhost:51770. This is INSECURE. Consider using a secure connection.
-  warn(f"Starting gRPC client without TLS on {target}. This is INSECURE. Consider using a secure connection.")
-  [FAIL] GeometryExitedError: Geometry service connection terminated: Invalid profile.
-Stack trace:
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSectionImprint(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.CreateSection(IPlane plane, ICollection`1 profile, Boolean allowNonManifold, Boolean deleteMergeableTopology, Boolean removeInnerRegions, IDictionary`2 curvesToEdges)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.<>c__DisplayClass11_0.<ExtrudeProfile>b__0()
-   at SpaceClaim.Api.V261.RemoteObject.Result[T](Access access, UseThread useThread, GetValue`1 getResult)
-   at SpaceClaim.Api.V261.Modeler.BodyStatic.ExtrudeProfile(Profile profile, Double distance)
-   at SpaceClaim.Api.V261.Modeler.Body.ExtrudeProfile(Profile profile, Double distance)
-   at Infrastructure.v1.GeometryCoreApi.Design.Geometry.Body.<>c__DisplayClass11_0.<CreateExtrudedBody>b__0()
-   at SpaceClaim.Api.V261.WriteBlock.ExecuteTask(String text, Task task)
-   at Infrastructure.v1.GeometryCoreApi.Utilities.ApiUtilities.ExecuteTask(String commandName, Task task, Metadata metadata, ILogging logger)
+Adjusting the following setting:
+Changing Discretization Scheme for Turbulent Kinetic Energy:   from: Second Order Upwind   to: First Order Upwind
+  [OK] 流模型：k-epsilon
+  设置边界条件...
+  [ERROR] "'velocity_inlet' has no attribute 'velocity_inlet'.\nThe most similar names are: inlet"

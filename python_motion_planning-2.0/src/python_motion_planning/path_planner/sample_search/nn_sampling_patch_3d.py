@@ -17,11 +17,14 @@ Channel Architecture (8 channels):
   7: wind_gradient       - 3D Sobel gradient magnitude of wind speed [0, 1] (static)
 
 Architecture:
-  Input: (B, 8, 9, 9, 9)
-  Conv3d(8→16, 3×3×3, pad=1) → ReLU → MaxPool3d(2) → (B, 16, 5, 5, 5)
-  Conv3d(16→24, 3×3×3, pad=1) → ReLU
-  Conv3d(24→24, 3×3×3, pad=1) → ReLU
-  AdaptiveAvgPool3d(1) → Flatten → Linear(24→1) → Sigmoid → (B, 1)
+  Input: (B, C, 9, 9, 9)
+  Conv3d(C->16, 3, pad=1) -> BN -> ReLU -> MaxPool3d(2) -> (B, 16, 4, 4, 4)
+  Conv3d(16->24, 3, pad=1) -> BN -> ReLU                   -> (B, 24, 4, 4, 4)
+  Conv3d(24->24, 3, pad=1) -> BN -> ReLU                   -> (B, 24, 4, 4, 4)
+  AdaptiveAvgPool3d(1) -> Flatten                           -> (B, 24)
+  Linear(24->12) -> ReLU -> Dropout(0.3)                    -> (B, 12)
+  Linear(12->1)                                              -> (B, 1)
+  (no Sigmoid — use BCEWithLogitsLoss during training)
   Parameters: ~30K
 """
 
@@ -53,7 +56,9 @@ if nn is not None:
         """Lightweight 9x9x9 3D patch classifier for sampling quality.
 
         Input:  (B, C, 9, 9, 9)   C = in_channels (default 8)
-        Output: (B, 1)             scalar score in (0, 1) via Sigmoid
+        Output: (B, 1)             raw logits (use torch.sigmoid for probability)
+
+        BN + Dropout + intermediate Linear for better convergence.
 
         Parameter count: ~30K
         """
@@ -70,15 +75,18 @@ if nn is not None:
 
             self.features = nn.Sequential(
                 # Conv1: (B, C, 9, 9, 9) -> (B, 16, 9, 9, 9)
-                nn.Conv3d(in_channels, 16, kernel_size=3, padding=1, bias=True),
+                nn.Conv3d(in_channels, 16, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm3d(16),
                 nn.ReLU(inplace=True),
                 # Pool: (B, 16, 9, 9, 9) -> (B, 16, 4, 4, 4)
-                nn.MaxPool3d(kernel_size=2),  # 9 -> 4
+                nn.MaxPool3d(kernel_size=2),
                 # Conv2: (B, 16, 4, 4, 4) -> (B, 24, 4, 4, 4)
-                nn.Conv3d(16, 24, kernel_size=3, padding=1, bias=True),
+                nn.Conv3d(16, 24, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm3d(24),
                 nn.ReLU(inplace=True),
                 # Conv3: (B, 24, 4, 4, 4) -> (B, 24, 4, 4, 4)
-                nn.Conv3d(24, 24, kernel_size=3, padding=1, bias=True),
+                nn.Conv3d(24, 24, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm3d(24),
                 nn.ReLU(inplace=True),
                 # Global pooling: (B, 24, 4, 4, 4) -> (B, 24, 1, 1, 1)
                 nn.AdaptiveAvgPool3d(1),
@@ -86,19 +94,21 @@ if nn is not None:
 
             self.head = nn.Sequential(
                 nn.Flatten(),
-                nn.Linear(24, 1),
-                nn.Sigmoid(),
+                nn.Linear(24, 12),
+                nn.ReLU(inplace=True),
+                nn.Dropout(p=0.3),
+                nn.Linear(12, 1),
+                # No Sigmoid — use BCEWithLogitsLoss during training
             )
 
         def forward(self, x):
-            """
-            Forward pass.
+            """Forward pass.
 
             Args:
                 x: (B, C, 9, 9, 9) input patches
 
             Returns:
-                (B, 1) scores in (0, 1)
+                (B, 1) raw logits (apply torch.sigmoid for probabilities)
             """
             return self.head(self.features(x))
 

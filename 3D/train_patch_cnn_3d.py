@@ -234,8 +234,8 @@ def main():
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model parameters: {n_params:,} ({n_params/1000:.1f}K)")
 
-    # Use MSE for continuous labels
-    loss_fn = torch.nn.MSELoss()
+    # Use BCEWithLogitsLoss (model outputs raw logits, no Sigmoid)
+    loss_fn = torch.nn.BCEWithLogitsLoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
 

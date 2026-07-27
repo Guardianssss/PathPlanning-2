@@ -1,0 +1,95 @@
+=== patch_cnn_3d_all_p9.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  225.6       191.6     -15.1%
+路径长度                  151.6       145.1      -4.3%
+规划时间                   3.34s      10.46s    +213.3%
+
+结果已保存: benchmark_results.csv
+
+=== patch_cnn_3d_all_p12_1.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  214.5       218.3      +1.8%
+路径长度                  148.8       155.2      +4.3%
+规划时间                   3.23s       9.64s    +198.6%
+
+结果已保存: benchmark_results.csv
+
+=== patch_cnn_3d_all_p12.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  218.2       230.8      +5.8%
+路径长度                  150.3       165.3     +10.0%
+规划时间                   2.75s      14.87s    +440.3%
+
+结果已保存: benchmark_results.csv
+
+=== patch_cnn_3d_all_p15.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  222.6       185.0     -16.9%
+路径长度                  152.8       135.6     -11.3%
+规划时间                   2.71s      10.88s    +300.9%
+
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+
+  路径上样本: 13 个, 均分: 0.3747
+  随机自由样本: 500 个, 均分: 0.0756
+  路径/随机比值: 4.95x
+评估完成!
+  路径上CNN均分: 0.3747
+  随机自由均分: 0.0756
+  路径/随机比值: 4.95x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.0563
+  随机自由样本: 500 个, 均分: 0.1146
+  路径/随机比值: 0.49x
+评估完成!
+  路径上CNN均分: 0.0563
+  随机自由均分: 0.1146
+  路径/随机比值: 0.49x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.0616
+  随机自由样本: 500 个, 均分: 0.1568
+  路径/随机比值: 0.39x
+评估完成!
+  路径上CNN均分: 0.0616
+  随机自由均分: 0.1568
+  路径/随机比值: 0.39x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.3708
+  随机自由样本: 500 个, 均分: 0.2877
+  路径/随机比值: 1.29x
+评估完成!
+  路径上CNN均分: 0.3708
+  随机自由均分: 0.2877
+  路径/随机比值: 1.29x  (越高说明模型越准确)
+python 3D/benchmark_rrt_vs_cnn.py --model models/patch_cnn_3d_all_p9.pt --num-maps 10 --pairs-per-map 5
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  193.1       167.8     -13.1%
+路径长度                  140.0       133.0      -5.0%
+规划时间                   2.94s      10.60s    +261.1%
+python 3D/benchmark_rrt_vs_cnn.py --model models/patch_cnn_3d_all_p12.pt --num-maps 10 --pairs-per-map 5
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  188.1       196.5      +4.5%
+路径长度                  138.2       146.3      +5.8%
+规划时间                   3.01s      14.69s    +389.0%
+python 3D/benchmark_rrt_vs_cnn.py --model models/patch_cnn_3d_all_p15.pt --num-maps 10 --pairs-per-map 5
+综合能耗                  190.1       173.3      -8.8%
+路径长度                  139.3       134.7      -3.3%
+规划时间                   2.88s      10.42s    +261.9%
+python 3D/benchmark_rrt_vs_cnn.py --model models/patch_cnn_3d_all_p15.pt --num-maps 10 --pairs-per-map 5
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  215.8       187.7     -13.0%
+路径长度                  149.8       140.8      -6.0%
+规划时间                   3.23s      11.10s    +243.3%

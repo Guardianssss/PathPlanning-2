@@ -16,7 +16,7 @@ import argparse
 import sys
 import time
 from pathlib import Path
-
+import json
 import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -59,7 +59,7 @@ def extract_samples_from_scenario(
             pos_pts[(x, y, z)] = True
     pos_list = list(pos_pts.keys())
     if not pos_list:
-        return np.empty((0, 8, 9, 9, 9), dtype=np.float32), np.empty(0, dtype=np.float32)
+        return np.empty((0, 8, 0, 0, 0), dtype=np.float32), np.empty(0, dtype=np.float32)
 
     # 特征
     extractor.build_full_features(map_, start, goal)
@@ -88,31 +88,70 @@ def main():
     p = argparse.ArgumentParser(description="从场景文件提取训练 shard")
     p.add_argument("-i", "--input", type=str, required=True,
                    help="场景文件夹 (含 building_*.npz)")
-    p.add_argument("-o", "--output", type=str, required=True,
-                   help="shard 输出文件夹")
+    p.add_argument("-o", "--output", type=str, default=None,
+                   help="shard 输出文件夹（若不指定，自动生成带参数的目录）")
     p.add_argument("--shard-size", type=int, default=3000)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--patch-size", type=int, default=9, choices=[9, 12, 15],
+                   help="提取 patch 的窗口大小（默认 9）")
+
+    # 新增特征提取参数，方便记录到元数据
+    p.add_argument("--wind-scale", type=float, default=1.5,
+                   help="风场缩放系数")
+    p.add_argument("--no-wind-gradient", dest="use_wind_gradient",
+                   action="store_false", default=True,
+                   help="禁用风场梯度（默认启用）")
     args = p.parse_args()
 
-    in_dir = Path(args.input)
-    out_dir = Path(args.output)
+    # ── 1. 自动生成输出目录（若未指定） ──
+    if args.output is None:
+        # 尝试从场景文件夹的父目录读取 config.json 获取阈值
+        scene_parent = Path(args.input).parent
+        meta_path = scene_parent / "config.json"
+        thr_str = "0.10"   # 默认值
+        if meta_path.exists():
+            try:
+                import json as _json
+                with meta_path.open() as f:
+                    meta = _json.load(f)
+                    thr_str = str(meta.get("cost_threshold", 0.10))
+            except Exception:
+                pass
+        out_dir = Path(f"datasets/shards_3d_thr{thr_str}_seed{args.seed}")
+    else:
+        out_dir = Path(args.output)
+
     train_dir = out_dir / "train"
     val_dir = out_dir / "val"
     train_dir.mkdir(parents=True, exist_ok=True)
     val_dir.mkdir(exist_ok=True)
 
+    # ── 2. 读取场景元数据（用于记录） ──
+    scene_parent = Path(args.input).parent
+    scene_meta = {}
+    meta_path = scene_parent / "config.json"
+    if meta_path.exists():
+        try:
+            with meta_path.open() as f:
+                scene_meta = json.load(f)
+        except Exception:
+            pass
+
+    # ── 3. 获取场景文件列表 ──
+    in_dir = Path(args.input)
     scene_files = sorted(in_dir.glob("*.npz"))
     if not scene_files:
         print(f"[ERROR] 未找到场景文件在 {in_dir}")
         return
 
     print(f"场景文件: {len(scene_files)}")
-    print(f"输出: {out_dir}")
+    print(f"输出目录: {out_dir}")
 
     rng = np.random.RandomState(args.seed)
     shard_idx_train, shard_idx_val = 0, 0
     buf_f, buf_l = [], []
 
+    # ── 4. 内部刷写函数（与原逻辑完全一致） ──
     def _flush(is_val: bool):
         nonlocal shard_idx_train, shard_idx_val, buf_f, buf_l
         if not buf_f:
@@ -128,24 +167,28 @@ def main():
             shard_idx_train += 1
         buf_f, buf_l = [], []
 
+    # ── 5. 初始化提取器（使用传入参数） ──
+    from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
+        PatchFeatureExtractor3D,
+    )
+    extractor = PatchFeatureExtractor3D(
+        patch_size=args.patch_size,
+        wind_scale=args.wind_scale,
+        use_wind_gradient=args.use_wind_gradient,
+    )
+
     t0 = time.time()
     n_total = 0
 
+    # ── 6. 主循环（与原逻辑完全一致，仅修改提取器初始化位置） ──
     for sf in scene_files:
         data = np.load(sf, allow_pickle=True)
-        scenarios = data["scenarios"]
+        scenarios = data["scenarios"].tolist()
         print(f"\n[{sf.stem}] {len(scenarios)} scenarios", end="")
 
-        # 所有场景共用同一个地图，只重建一次
         map_ = _reconstruct_map(scenarios[0])
-        extractor = PatchFeatureExtractor3D(wind_scale=1.5, use_wind_gradient=True)
-
         n_sc_ok = 0
         for sc in scenarios:
-            if sc.ndim == 0:
-                sc = sc.item()  # 从 0-d array 解包
-
-            # 检查是否已有 shard（按 train/val 分）
             is_val = bool(sc["is_val"]) if isinstance(sc["is_val"], (bool, np.bool_)) else False
 
             feats, labs = extract_samples_from_scenario(sc, extractor, map_, rng)
@@ -166,10 +209,32 @@ def main():
         _flush(False)
 
     elapsed = time.time() - t0
+
+    # ── 7. 保存提取元数据（新增） ──
+    config_out = {
+        "extraction": {
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "seed": args.seed,
+            "shard_size": args.shard_size,
+            "wind_scale": args.wind_scale,
+            "use_wind_gradient": args.use_wind_gradient,
+            "input_scenario_dir": str(Path(args.input).resolve()),
+            "output_dir": str(out_dir.resolve()),
+        },
+        "scene_metadata": scene_meta,   # 包含 cost_threshold, grid_bounds, patch_size 等
+        "statistics": {
+            "total_samples": n_total,
+            "train_shards": shard_idx_train,
+            "val_shards": shard_idx_val,
+        },
+    }
+    with (out_dir / "extract_config.json").open("w", encoding="utf-8") as f:
+        json.dump(config_out, f, indent=2, ensure_ascii=False)
+
     print(f"\n{'=' * 60}")
     print(f"Done! {elapsed:.0f}s  Total scenarios: {n_total}")
     print(f"Train shards: {shard_idx_train}, Val shards: {shard_idx_val}")
-
+    print(f"元数据已保存: {out_dir / 'extract_config.json'}")
 
 if __name__ == "__main__":
     main()

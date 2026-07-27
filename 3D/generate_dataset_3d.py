@@ -218,26 +218,42 @@ def main():
     p.add_argument("--geometry", type=str, default="3D/fluent_batch/geometry")
     p.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields")
     p.add_argument("-n", "--num-maps", type=int, default=50)
-    p.add_argument("--output", type=str, default="datasets/sampling_patch_3d_v2")
+    # 将 --output 的默认值改为 None，由程序自动生成
+    p.add_argument("--output", type=str, default=None,
+                   help="输出目录（若不指定，自动生成带阈值和种子的名称）")
     p.add_argument("--accepted-per-map", type=int, default=12)
     p.add_argument("--cost-threshold", type=float, default=0.10)
     p.add_argument("--refine", action="store_true")
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--max-tries-per-map", type=int, default=200)
+    p.add_argument("--max-tries-per-map", type=int, default=300)
     p.add_argument("--workers", type=int, default=1)
     args = p.parse_args()
 
-    out_dir = Path(args.output)
+    # 自动生成输出目录（若未指定）
+    if args.output is None:
+        out_dir = Path(
+            f"datasets/scenarios_3d_thr{args.cost_threshold:.2f}_seed{args.seed}"
+        )
+    else:
+        out_dir = Path(args.output)
+
     scenario_dir = out_dir / "scenarios"
     out_dir.mkdir(parents=True, exist_ok=True)
     scenario_dir.mkdir(exist_ok=True)
 
+    # 更新 config.json 内容
     config = {
-        "dataset": "sampling_patch_3d_v2",
-        "grid_bounds": GRID_BOUNDS, "grid_shape": (100, 100, 100),
+        "stage": "scenario_generation",                     # 标明当前阶段
+        "dataset": "scenarios_3d",                          # 更贴切
+        "grid_bounds": GRID_BOUNDS,
+        "grid_shape": (100, 100, 100),
         "cost_threshold": args.cost_threshold,
-        "n_directions": len(DIR_CFG), "n_heights": len(HEIGHTS),
-        "patch_size": 9, "n_channels": 8,
+        "seed": args.seed,                                 # 新增
+        "refine": args.refine,                             # 新增（记录是否使用后处理）
+        "n_directions": len(DIR_CFG),
+        "n_heights": len(HEIGHTS),
+        "patch_size": 9,
+        "n_channels": 8,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     with (out_dir / "config.json").open("w") as f:
@@ -302,7 +318,7 @@ def main():
             w.writerows(all_csv)
 
     elapsed = time.time() - t0
-    n_sc = sum(len(np.load(f)["scenarios"]) for f in scenario_files) if scenario_files else 0
+    n_sc = sum(len(np.load(f, allow_pickle=True)["scenarios"]) for f in scenario_files) if scenario_files else 0
     print(f"\n{'=' * 60}")
     print(f"Done! {elapsed:.0f}s  Maps: {len(pairs)}  Scenarios: {n_sc}")
     print(f"Next: python 3D/extract_shards.py -i {scenario_dir} -o {out_dir}")
@@ -311,3 +327,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

@@ -321,44 +321,56 @@ class CNNRRTStar(RRTStar):
 # 运行
 # ═══════════════════════════════════════════════════════════════
 
-def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps) -> dict:
-    """对一组起终点运行所有规划器，返回统计。"""
+def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, runs=3) -> dict:
+    """对一组起终点运行规划器多次，取最优能耗。"""
     result = {"start": str(start), "goal": str(goal)}
 
-    # —— RRT* 基线 ——
-    t0 = time.time()
-    planner = RRTStar(map_=map_, start=start, goal=goal, max_sample_step=rrt_steps)
-    raw, info = planner.plan()
-    info = dict(info)
-    t1 = time.time()
-    if info.get("success"):
-        path = simplify_path_3d(raw, map_=map_)
-        result["rrt_ok"] = True
-        result["rrt_energy"] = compute_energy_3d(path, map_)
-        result["rrt_length"] = sum(math.dist(path[i], path[i + 1]) for i in range(len(path) - 1))
-        result["rrt_nodes"] = len(path)
-        result["rrt_time"] = t1 - t0
-    else:
-        result["rrt_ok"] = False
+    best_rrt = {"ok": False, "energy": float("inf"), "length": 0, "nodes": 0, "time": 0}
+    best_cnn = {"ok": False, "energy": float("inf"), "length": 0, "nodes": 0, "time": 0}
 
-    # —— CNN-RRT* ——
-    t0 = time.time()
-    planner2 = CNNRRTStar(
-        model_path=model_path, n_candidates=50,
-        map_=map_, start=start, goal=goal, max_sample_step=cnn_steps,
-    )
-    raw2, info2 = planner2.plan()
-    info2 = dict(info2)
-    t1 = time.time()
-    if info2.get("success"):
-        path2 = simplify_path_3d(raw2, map_=map_)
-        result["cnn_ok"] = True
-        result["cnn_energy"] = compute_energy_3d(path2, map_)
-        result["cnn_length"] = sum(math.dist(path2[i], path2[i + 1]) for i in range(len(path2) - 1))
-        result["cnn_nodes"] = len(path2)
-        result["cnn_time"] = t1 - t0
-    else:
-        result["cnn_ok"] = False
+    for _ in range(runs):
+        # —— RRT* ——
+        t0 = time.time()
+        planner = RRTStar(map_=map_, start=start, goal=goal, max_sample_step=rrt_steps)
+        raw, info = planner.plan()
+        info = dict(info)
+        dt = time.time() - t0
+        if info.get("success"):
+            path = simplify_path_3d(raw, map_=map_)
+            e = compute_energy_3d(path, map_)
+            if e < best_rrt["energy"]:
+                best_rrt = {"ok": True, "energy": e,
+                            "length": sum(math.dist(path[i], path[i+1]) for i in range(len(path)-1)),
+                            "nodes": len(path), "time": dt}
+
+        # —— CNN-RRT* ——
+        t0 = time.time()
+        planner2 = CNNRRTStar(
+            model_path=model_path, n_candidates=50,
+            map_=map_, start=start, goal=goal, max_sample_step=cnn_steps,
+        )
+        raw2, info2 = planner2.plan()
+        info2 = dict(info2)
+        dt = time.time() - t0
+        if info2.get("success"):
+            path2 = simplify_path_3d(raw2, map_=map_)
+            e2 = compute_energy_3d(path2, map_)
+            if e2 < best_cnn["energy"]:
+                best_cnn = {"ok": True, "energy": e2,
+                            "length": sum(math.dist(path2[i], path2[i+1]) for i in range(len(path2)-1)),
+                            "nodes": len(path2), "time": dt}
+
+    result["rrt_ok"] = best_rrt["ok"]
+    result["rrt_energy"] = best_rrt["energy"]
+    result["rrt_length"] = best_rrt["length"]
+    result["rrt_nodes"] = best_rrt["nodes"]
+    result["rrt_time"] = best_rrt["time"]
+
+    result["cnn_ok"] = best_cnn["ok"]
+    result["cnn_energy"] = best_cnn["energy"]
+    result["cnn_length"] = best_cnn["length"]
+    result["cnn_nodes"] = best_cnn["nodes"]
+    result["cnn_time"] = best_cnn["time"]
 
     return result
 
@@ -378,6 +390,8 @@ def main():
     parser.add_argument("--cnn-steps", type=int, default=3000)
     parser.add_argument("-o", "--output", type=str, default="benchmark_results.csv")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--runs", type=int, default=3,
+                        help="每对起终点重复次数，取最优能耗（默认 3，越大越稳定）")
     args = parser.parse_args()
 
     if not Path(args.model).exists():
@@ -411,7 +425,7 @@ def main():
                 continue
             start, goal = sg
             row = {"map": json_path.stem}
-            row.update(run_one(map_, start, goal, args.model, args.rrt_steps, args.cnn_steps))
+            row.update(run_one(map_, start, goal, args.model, args.rrt_steps, args.cnn_steps, args.runs))
             rows.append(row)
 
             # 打印
@@ -471,3 +485,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

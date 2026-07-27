@@ -318,6 +318,8 @@ def _parse_args() -> argparse.Namespace:
         "--output", type=str, default="3D/fluent_batch/geometry/", help="输出文件夹"
     )
     parser.add_argument("--seed", type=int, default=42, help="随机种子")
+    parser.add_argument("--start-index", type=int, default=0,
+                        help="文件起始编号（默认 0，续编时用 50）")
     return parser.parse_args()
 
 
@@ -365,11 +367,11 @@ def main() -> None:  # pragma: no cover
     print("\n开始生成...")
     t_start = time.time()
 
-    for i in range(args.count):
+    for i in range(args.start_index, args.start_index + args.count):
         filename = f"building_{i:04d}.dsco"
         output_path = output_dir / filename
 
-        print(f"\n[{i + 1}/{args.count}] {filename}")
+        print(f"\n[{i - args.start_index + 1}/{args.count}] {filename}")
 
         buildings = generate_buildings(rng, distribution, domain)
 

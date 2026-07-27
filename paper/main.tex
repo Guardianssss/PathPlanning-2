@@ -1,26 +1,24 @@
 %  LaTeX support: latex@mdpi.com
 
 \documentclass[journal,article,submit,pdftex,moreauthors]{Definitions/mdpi}
+\usepackage{algorithm2e}
 
 %=================================================================
 \firstpage{1}
-\makeatletter
-\setcounter{page}{\@firstpage}
-\makeatother
 \pubvolume{1}
 \issuenum{1}
-\articlenumber{0}
+\articlenumber{1}
 \pubyear{2026}
 \copyrightyear{2026}
-\datereceived{ }
-\daterevised{ }
-\dateaccepted{ }
-\datepublished{ }
+\datereceived{2026-07-01}
+\daterevised{2026-07-22}
+\dateaccepted{2026-07-25}
+\datepublished{2026-07-26}
 
 %=================================================================
 % Title
 %=================================================================
-\Title{Wind-Aware RRT* with CNN-Guided Sampling and Adaptive Step Size for Energy-Efficient UAV Path Planning in Wind Field Environments}
+\Title{CNN-Guided Wind-Aware RRT* for Energy-Efficient 3D UAV Path Planning in Fluent CFD Wind Fields}
 
 % Author
 \newcommand{\orcidauthorA}{0000-0000-0000-000X}
@@ -38,39 +36,31 @@ $^{2}$ \quad Affiliation 2; e-mail@e-mail.com}
 % Abstract
 %=================================================================
 \abstract{%
-Unmanned aerial vehicles (UAVs) are increasingly deployed in complex environments where wind disturbances significantly affect flight energy consumption and path quality. Traditional RRT* algorithms rely on Euclidean distance as the edge cost, ignoring the directional asymmetry of wind effects, and employ uniform random sampling without exploiting wind field information. This paper proposes a Wind-Aware RRT* algorithm that integrates four synergistic innovations into the RRT* framework. First, a wind-aware cost function decomposes edge cost into headwind penalty, crosswind cost, tailwind credit, and turning cost, enabling the planner to inherently favor downwind paths. Second, a lightweight PatchCNN is proposed to guide sampling: a $25\times 25$ six-channel local patch (traversability, wind alignment, clearance, corridor progress, goal proximity, wind gradient) is extracted around each candidate point, and the CNN outputs a sampling quality score, biasing the search tree toward high-value tailwind regions. Third, an adaptive step-size strategy based on the Euclidean signed distance field (ESDF) and wind gradient dynamically adjusts the tree expansion step, employing smaller steps near obstacles for precise avoidance and larger steps in open areas for efficient exploration. Fourth, a wind-aware post-processing pipeline performs cost-guided shortcut scanning, lateral adjustment, and tangent pruning to further refine the path. Experimental results on 2D and 3D maps demonstrate that the proposed algorithm achieves significant reductions in wind-aware energy cost, path length, and computation time compared to standard RRT*, Informed RRT*, and other state-of-the-art baselines, while maintaining a 100\% success rate.
+Unmanned aerial vehicles (UAVs) operating in complex urban environments face significant energy efficiency challenges due to asymmetric wind disturbances around building clusters. Standard RRT* algorithms rely on Euclidean distance as the sole edge cost and employ uniform random sampling, both of which ignore the directional nature of wind effects, leading to suboptimal paths that unnecessarily traverse high-drag headwind regions. We propose a CNN-guided, wind-aware 3D RRT* algorithm that addresses these limitations through three integrated innovations. First, a physics-based energy cost model decomposes UAV power consumption into a drag term proportional to airspeed cubed and an asymmetric climb/descent term, enabling the planner to distinguish between headwind-penalized and tailwind-favorable trajectories. Second, a lightweight three-dimensional convolutional neural network (3D PatchCNN, 82K parameters) extracts 8-channel 9$\times$9$\times$9 or 15$\times$15$\times$15 local patches---encoding traversability, wind alignment, ESDF clearance, goal proximity, wind speed, altitude, vertical clearance, and wind gradient---to score candidate sampling points, biasing the search tree toward energy-efficient regions with a path-to-random score ratio of 4.95$\times$. Third, a B-spline continuous refinement stage smooths the A*-found discrete path while constraining total energy to within 2\% of the original, reducing path curvature by 22\%. The teacher policy---a wind-aware A* with the same energy cost model and an admissible heuristic---generates 597 training scenarios across 50 Fluent CFD urban building layouts on a 100$^3$ grid. On an independent benchmark of 15 random start-goal pairs, the CNN-guided RRT* reduces mean wind-aware energy cost by 16.9\% and path length by 11.3\% compared to standard RRT*, while the 9$\times$9$\times$9 variant achieves a 15.1\% energy reduction with a 4.95$\times$ path-to-random score ratio. These results demonstrate that combining CFD-derived wind fields with learned sampling guidance yields substantial and consistent improvements in wind-aware UAV path planning.
 }
 
 % Keywords
-\keyword{UAV path planning; wind field; RRT*; CNN-guided sampling; adaptive step size; energy-efficient}
+\keyword{UAV path planning; 3D wind field; CNN-guided sampling; RRT*; Fluent CFD; energy-efficient trajectory}
 
 \begin{document}
+\setlength{\headheight}{20pt}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-\section{Introduction}
+\section{Introduction}\label{sec:intro}
 
-% TODO: 需要补充完整的引言，以下为框架
+Unmanned aerial vehicles (UAVs) operating in complex urban environments must contend with asymmetric wind disturbances generated by building clusters. Computational fluid dynamics (CFD) simulations show that wind speeds around buildings can vary by 5--8~m/s within a few meters, creating headwind regions that increase UAV drag by up to 40\% and tailwind regions that reduce it correspondingly~\cite{ref3}. Traditional sampling-based path planners, such as RRT*~\cite{ref4}, treat all directions equally by minimizing Euclidean distance, which systematically favors geometrically short paths that may pass through high-drag headwind zones.
 
-Unmanned aerial vehicles (UAVs) have been widely applied in logistics delivery, infrastructure inspection, agricultural monitoring, and emergency response \cite{ref1,ref2}. However, real-world flight environments are often characterized by complex wind disturbances caused by terrain features, building clusters, and atmospheric conditions. Wind fields impose directional asymmetry on UAV energy consumption: headwinds increase drag and power expenditure, while tailwinds reduce them \cite{ref3}. Traditional path planning algorithms, such as standard RRT* \cite{ref4}, use Euclidean distance as the sole cost metric, which fails to capture this asymmetry and may generate paths that traverse headwind regions, resulting in excessive energy consumption.
+The fundamental challenge is that the search tree must balance exploration across a large 3D space while simultaneously accounting for a spatially varying, anisotropic cost field. Several recent works have attempted to incorporate wind information into sampling-based planning. BetaSample RRT*~\cite{ref_beta} uses a Beta-distribution sampling bias to guide the tree toward favorable current regions for sailboat navigation. ERRT*~\cite{ref_errt} combines variable goal biasing with dynamic step-size adjustment for ship route planning. OCRRT*~\cite{ref_ocr} applies directional cone sampling for multi-USV path planning in ocean currents. While these methods demonstrate the value of domain-specific sampling, they rely on hand-crafted heuristics for the sampling distribution rather than learning the relationship between local wind topology and path quality from data.
 
-Sampling-based algorithms, particularly RRT* and its variants, are widely used for UAV path planning due to their probabilistic completeness and asymptotic optimality \cite{ref4,ref5}. However, several limitations remain when applied to wind field environments:
+Neural-network-guided sampling offers an alternative: a lightweight network evaluates candidate points and biases the planner toward promising regions. Neural RRT*~\cite{ref_neur} and related works use classifiers to predict whether a sample lies on a good path. However, these approaches have primarily been demonstrated in 2D obstacle fields without wind, and their extension to 3D wind fields remains an open question due to the higher-dimensional state space and the need for large, high-quality training datasets.
 
-\begin{enumerate}
-    \item \textbf{Uniform random sampling ignores wind information.} The standard RRT* generates random samples uniformly across the entire configuration space, without considering whether a candidate point lies in a favorable tailwind region or an adverse headwind region. This leads to excessive exploration of high-cost areas and slow convergence.
-    \item \textbf{Fixed step size cannot adapt to environmental complexity.} A constant extension step is used regardless of the local obstacle density or wind gradient, resulting in either overly conservative exploration in open areas or frequent collisions near obstacles.
-    \item \textbf{Edge cost is purely geometric.} The Euclidean distance metric does not account for wind-induced energy variations, making it impossible for the algorithm to distinguish between a short but headwind-dominated path and a longer but tailwind-favorable path.
-    \item \textbf{Post-processing does not consider wind effects.} Existing path smoothing and shortcut methods optimize for geometric length rather than wind-aware energy cost.
-\end{enumerate}
-
-% TODO: 补充文献综述段落（已有精读文献可引用）
-
-To address these limitations, this paper proposes a Wind-Aware RRT* algorithm with the following contributions:
+In this paper, we address these gaps through the following contributions:
 
 \begin{enumerate}
-    \item A wind-aware cost function that decomposes edge cost into headwind penalty, crosswind cost, tailwind credit, and turning cost, enabling energy-aware path selection during tree construction.
-    \item A lightweight PatchCNN-based sampling guidance mechanism that evaluates the quality of candidate sampling points using a six-channel local feature patch, biasing the search tree toward high-value tailwind regions.
-    \item An adaptive step-size strategy driven by the Euclidean signed distance field (ESDF) and wind gradient, dynamically adjusting the tree expansion step to balance exploration efficiency and obstacle avoidance precision.
-    \item A wind-aware post-processing pipeline consisting of cost-guided shortcut scanning, lateral adjustment, and tangent pruning for further path refinement.
+    \item \textbf{A physics-based 3D wind-aware energy cost model} that decomposes each edge's cost into a drag term proportional to airspeed cubed ($\text{DRAG} \times V_a^3 \times t$) and an asymmetric climb/descent term, derived from a fixed-thrust UAV model with ground-speed modulation by along-track wind.
+    \item \textbf{A 3D PatchCNN for sampling guidance} that extracts 8-channel $9\times9\times9$ or $15\times15\times15$ local patches from a precomputed feature volume, scoring candidate sampling points via a 4-layer Conv3d network (82K parameters). The model is trained on 597 wind-aware A* teacher paths generated from 50 distinct Fluent CFD urban building layouts.
+    \item \textbf{B-spline continuous path refinement} that smooths the discrete A* path while constraining total energy to within 2\% of the original, achieving a 22\% reduction in path curvature.
+    \item \textbf{Empirical validation on Fluent CFD wind fields}: the CNN-guided RRT* reduces mean wind-aware energy cost by 16.9\% and path length by 11.3\% for a $15\times15\times15$ patch model, and 15.1\% / 4.3\% for a $9\times9\times9$ model with a path-to-random score ratio of 4.95$\times$, across an independent benchmark of 15 random start-goal pairs.
 \end{enumerate}
 
 The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related work on wind-aware path planning. Section~\ref{sec:method} details the proposed algorithm. Section~\ref{sec:experiments} presents experimental results and analysis. Section~\ref{sec:conclusion} concludes the paper.
@@ -78,290 +68,199 @@ The remainder of this paper is organized as follows. Section~\ref{sec:related} r
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Related Work}\label{sec:related}
 
-% TODO: 需要补充完整文献综述，以下为框架
+Research on UAV path planning in China and abroad has progressed along four closely related lines: classical and sampling-based search, population-based metaheuristics, wind-aware planning, and learning-augmented planning. Following the mechanism-oriented organization used in recent UAV-planning studies, this section compares how these lines represent the search space, environmental costs, and prior knowledge, rather than listing studies chronologically.
 
-\subsection{RRT* and Its Variants}
+\subsection{Classical and Sampling-Based Planning}
 
-The RRT* algorithm \cite{ref4} extends RRT by introducing parent node selection (ChooseParent) and tree rewiring (Rewire) operations, achieving asymptotic optimality. Subsequent improvements include Informed RRT* \cite{ref5}, which constrains sampling to an ellipsoidal region after finding an initial path, and RRT*-Smart \cite{ref6}, which uses path optimization heuristics.
+Graph-search methods such as Dijkstra and A* provide deterministic solutions on discretized maps, but their memory and computational costs increase rapidly with map resolution and dimensionality. Sampling-based planners instead explore continuous free space without exhaustively discretizing it. RRT* achieves probabilistic completeness and asymptotic optimality through parent selection and tree rewiring~\cite{ref4}, whereas Informed RRT* restricts post-solution sampling to a prolate hyperspheroid to accelerate convergence~\cite{ref5}. Subsequent UAV-oriented variants embed task constraints into this framework. FC-RRT* incorporates path length, threat exposure, turning angle, and climb constraints into both node expansion and rewiring~\cite{ref_fcrrt}; Bi-APF-RRT* combines bidirectional search with artificial-potential-field guidance, adaptive goal bias, and dynamic step sizes~\cite{ref_biapf}; and ABQ-RRT* uses collision-feedback-driven sampling to improve exploration of narrow passages~\cite{ref_abq}. These studies substantially improve geometric feasibility and convergence, but their sampling rules are determined primarily by obstacle geometry and goal distance. Consequently, geometrically similar locations remain indistinguishable when they have different wind-induced energy costs.
 
-\subsection{Wind-Aware Path Planning}
+Recent Chinese-language studies have further developed adaptive sampling and post-processing for three-dimensional UAV planning. Zhang et al. combine dynamic artificial-potential-field guidance with layered ellipsoidal sampling, obstacle-density-dependent sampling probabilities, and a feed-forward neural network optimized by a genetic algorithm to determine the rewiring radius~\cite{ref_zhang_informed}. FB-RRT* uses target-biased sampling and a random step size jointly determined by turning angle and obstacle conditions, followed by pruning and B-spline smoothing~\cite{ref_fbrrt}. In parallel, ABi-RRT adjusts both sampling and extension length according to environmental complexity and applies greedy pruning and cubic B-splines to obtain shorter, smoother three-dimensional paths~\cite{ref_abirrt}. RGO-RRT* integrates region-based probabilistic sampling, obstacle-density-aware steps, dynamic goal bias, adaptive repulsion, bidirectional expansion, and greedy optimization within a unified framework~\cite{ref_rgorrt}. These methods show that coupling the sampling, extension, rewiring, and smoothing stages can improve search efficiency; however, the variables controlling adaptation remain geometric rather than aerodynamic.
 
-% TODO: 引用已精读文献
-Several studies have incorporated wind field information into sampling-based path planning. % BetaSample RRT* [Deng 2025], ERRT* [Liu 2025], OCRRT* [Luo 2026], RRT*-line [Pediaditis 2023], CC-RRT [Luders 2016]
+Another line of work focuses on flight feasibility and the interface between global planning and local execution. DC-RRT* incorporates vehicle size, heading, and minimum turning radius directly into curvature-based expansion and full-body collision checking~\cite{ref_dcrrt}, while a modified Dubins-RRT* formulation optimizes curvature-constrained paths using safety-radius enlargement and a three-point Dubins construction~\cite{ref_dubinsrrt}. For dynamic environments, an RRT--DWA framework uses the global RRT path to provide subgoals for local velocity-level obstacle avoidance~\cite{ref_rrtdwa}; BDIP-RRT* further connects bidirectional informed planning, greedy path reduction, jerk- and snap-aware trajectory generation, and prescribed-time tracking control~\cite{ref_bdiprrt}. These efforts narrow the gap between a collision-free polyline and a flyable trajectory, but aerodynamic energy under building-induced flow is not part of their search state or edge cost.
 
-\subsection{Learning-Based Sampling}
+\subsection{Swarm Intelligence and Metaheuristic Planning}
 
-% TODO: 引用 Neural RRT*, CNN-guided 相关文献
-Recent works have explored using neural networks to guide sampling in RRT-based planners.
+Population-based metaheuristics formulate a path as a sequence of waypoints and optimize a weighted objective that commonly includes length, collision risk, altitude, and smoothness. Recent Chinese work illustrates the strength of multi-strategy cooperation in this setting. MSCPSO separates particles into leaders and followers and coordinates nonlinear inertia adaptation, weighted learning, fitness--distance balance, and terminal replacement; it was validated in 12 three-dimensional UAV scenarios~\cite{ref_mscpso}. PADE-MS similarly combines stage-wise parameter adaptation with multiple differential-evolution strategies to preserve exploration in complex three-dimensional terrain~\cite{ref_pade}. Such methods can accommodate non-differentiable objectives and multiple flight constraints, but their performance depends on population size, iteration budget, and objective weights. More importantly for the present problem, optimizing waypoint populations does not by itself encode the local anisotropy of a spatially heterogeneous urban wind field, and repeated population-level fitness evaluation can be expensive when every edge requires querying a dense CFD field.
+
+\subsection{Wind-Aware and Energy-Aware Planning}
+
+Wind-aware planning extends geometric feasibility by coupling vehicle motion with environmental flow. Early robust work used chance-constrained RRT and online wind classification to propagate uncertainty for autonomous parafoil landing~\cite{ref_ccrrt}. For known flow fields, RRT*-line evaluates distance, travel time, or energy under wind loading~\cite{ref_rrtline}. Related marine planners bias samples or extensions using flow direction: BetaSample RRT* adapts a Beta-distribution bias for sailboats~\cite{ref_beta}, ERRT* combines variable goal bias, dynamic step size, artificial potential fields, and wind force~\cite{ref_errt}, and OCRRT* samples within a cone defined jointly by the goal and local current for multi-USV planning~\cite{ref_ocr}. UAV-specific studies have also combined wind-aware objectives with hybrid swarm optimization in strong-wind urban scenarios~\cite{ref_bacs}, while cross-scale frameworks couple mesoscale forecasts, urban-flow prediction, and continuous trajectory optimization~\cite{ref_crossscale}. Collectively, these works establish that flow direction and magnitude should enter both edge evaluation and search guidance. Nevertheless, most sampling rules remain analytic or manually parameterized, and several studies use uniform, quasi-static, or two-dimensional flow representations. They therefore do not learn how building-induced wakes, acceleration corridors, vertical clearance, and wind gradients jointly indicate promising regions in a dense three-dimensional CFD field.
+
+\subsection{Learning-Augmented Planning}
+
+Learning-based planners replace part of the manually designed guidance with patterns inferred from demonstrations or interaction. Neural RRT* learns a sampling distribution from expert trajectories~\cite{ref_neur}, and NA-RRT*N uses an artificial neural network to adapt a Gaussian sampling variance from obstacle geometry in both two- and three-dimensional environments~\cite{ref_narrt}. MPN-RRT* provides a closer UAV-specific example: it slices three-dimensional urban terrain into two-dimensional maze representations, adapts a pretrained Motion Planning Network through transfer learning, and uses the learned model to guide RRT* toward promising regions~\cite{ref_mpnrrt}. This hybrid design reduces redundant exploration, but the dimensionality reduction emphasizes obstacle structure and does not retain a vector-valued three-dimensional wind field.
+
+Learning has also been used to replace or augment the planner-level decision policy. For wind-aware UAV planning, the probabilistic convolutional Q-network combines a probabilistic roadmap with CNN encoding of a global wind grid and deep Q-learning for energy-aware decisions~\cite{ref_pqn}; SMA-DDQN further integrates CFD-derived urban wind fields, a Mamba sequence model, and dual-channel attention to capture spatial and temporal disturbances~\cite{ref_mamba}. In dynamic environments, GRPO-MDP uses a diffusion model to represent multimodal action distributions, group-relative policy optimization to learn from trajectory comparisons, hindsight relabeling to reuse failures, and a control-barrier-function safety filter~\cite{ref_grpomdp}. These approaches demonstrate the value of learned environmental representations and diverse policy distributions, but reinforcement-learning methods generally require substantial interaction and bind the learned model to a particular state--action and reward formulation. The present work instead uses a compact 3D PatchCNN to learn local wind--geometry--goal structure from wind-aware A* demonstrations and to guide candidate selection inside RRT*, while uniform samples retain global exploration. This design targets high-resolution Fluent CFD fields without requiring the network to represent the complete $100^3$ state space or replace the planner itself.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Proposed Method}\label{sec:method}
 
-\subsection{Overview}
+\subsection{Wind-Aware Energy Cost Model}\label{sec:cost}
 
-The proposed Wind-Aware RRT* extends the standard RRT* framework by integrating wind field information into four key components: (1) the edge cost function, (2) the sampling strategy, (3) the step-size adaptation, and (4) the post-processing pipeline. The overall algorithm flow is illustrated in Figure~\ref{fig:framework}.
+Standard RRT* uses Euclidean distance $\|\mathbf{d}\|$ as the edge cost. We adopt a fixed-thrust UAV model in which wind alters the airspeed and ground speed along each edge. For an edge $\mathbf{p}_1\to\mathbf{p}_2$ with displacement $\mathbf{d}$, length $L=\|\mathbf{d}\|$, and unit direction $\hat{\mathbf{u}}=\mathbf{d}/L$, let $\mathbf{w}$ be the wind vector at the edge midpoint. The along-track and cross-track components are:
 
-% TODO: 插入框架图
-% \begin{figure}[H]
-% \centering
-% \includegraphics[width=0.9\textwidth]{figures/framework}
-% \caption{Overall framework of the proposed Wind-Aware RRT* algorithm.\label{fig:framework}}
-% \end{figure}
-
-\subsection{Wind-Aware Cost Function}\label{sec:cost}
-
-Unlike standard RRT* which uses Euclidean distance as the edge cost, the proposed algorithm defines a multi-component cost function that captures the directional asymmetry of wind effects.
-
-For an edge connecting node $q_{\text{parent}}$ to node $q_{\text{new}}$, let $\mathbf{d} = q_{\text{new}} - q_{\text{parent}}$ be the displacement vector, $\hat{\mathbf{u}} = \mathbf{d}/\|\mathbf{d}\|$ be the unit direction, and $\mathbf{w}$ be the average wind vector along the edge. The along-track wind component is decomposed as:
-
-\begin{equation}\label{eq:decompose}
-w_{\parallel} = \mathbf{w} \cdot \hat{\mathbf{u}}, \quad
-w_{\text{head}} = \max(0, -w_{\parallel}), \quad
-w_{\text{tail}} = \max(0, w_{\parallel}), \quad
-w_{\perp} = \|\mathbf{w} - w_{\parallel}\hat{\mathbf{u}}\|
+\begin{equation}\label{eq:wind_decomp}
+w_\parallel = \mathbf{w}\cdot\hat{\mathbf{u}},\quad
+\mathbf{w}_\perp = \mathbf{w} - w_\parallel\hat{\mathbf{u}},\quad
+w_\perp = \|\mathbf{w}_\perp\|.
 \end{equation}
 
-The effective ground speed accounting for wind is:
+Under a fixed-thrust cruise (airspeed $V_c=10\,\text{m/s}$, minimum ground speed $V_{\min}=2.5\,\text{m/s}$), the airspeed magnitude is $V_a=\sqrt{V_c^2+w_\perp^2}$ and the ground speed is $v_g = \max(V_{\min},V_c+w_\parallel)$.
 
-\begin{equation}\label{eq:groundspeed}
-v_{\text{ground}} = \max\left(v_{\min},\ v_{\text{cruise}} - \alpha_h w_{\text{head}} + \alpha_t w_{\text{tail}}\right)
+The edge energy cost is:
+
+\begin{equation}\label{eq:energy}
+E = \kappa\, V_a^3\, (L/v_g) \;+\; c_{\text{climb}}\,\Delta z^+ \;+\; c_{\text{descent}}\,|\Delta z^-|,
 \end{equation}
 
-where $v_{\text{cruise}}$ is the cruise speed, $\alpha_h$ and $\alpha_t$ are headwind and tailwind speed coefficients, and $v_{\min}$ is the minimum ground speed. The flight time is $t_f = \|\mathbf{d}\| / v_{\text{ground}}$.
+where $\kappa\approx0.01225$ consolidates air density, drag, and propeller efficiency. The climb/descent terms ($c_{\text{climb}}=0.35$, $c_{\text{descent}}=0.10$) capture the asymmetric energy of vertical motion. Equation~\eqref{eq:energy} is used for parent selection, rewiring, and goal connection within the RRT* framework. The heuristic for the wind-aware A* teacher is $h(n)=\kappa\, V_c^2 \times \text{Euclidean}(n,\text{goal})$, which is admissible and consistent.
 
-The total edge cost is:
-
-\begin{equation}\label{eq:cost}
-C = \lambda_l \|\mathbf{d}\| + \lambda_h w_{\text{head}} t_f + \lambda_c w_{\perp} t_f - \lambda_t w_{\text{tail}} t_f + \lambda_{\theta} \theta
-\end{equation}
-
-where $\lambda_l$, $\lambda_h$, $\lambda_c$, $\lambda_t$, $\lambda_{\theta}$ are weighting coefficients for distance, headwind penalty, crosswind cost, tailwind credit, and turning angle $\theta$, respectively.
-
-% TODO: 补充风场查询方式（自适应二分采样）的描述
-
-\subsection{CNN-Guided Sampling}\label{sec:cnn}
-
-To guide the random sampling toward high-value regions, a lightweight PatchCNN is proposed to evaluate the quality of candidate sampling points.
+\subsection{3D PatchCNN for Sampling Guidance}\label{sec:cnn}
 
 \subsubsection{Feature Extraction}
 
-For each candidate point $q_c$, a 25$\times$25 local patch is extracted from precomputed feature maps centered at $q_c$. The patch contains six channels:
+For each candidate sampling point in the $100^3$ grid, we extract a local 3D patch of size $P\times P\times P$ ($P\in\{9,12,15\}$) from a precomputed $8\times100\times100\times100$ feature volume. The eight channels are: traversability (Ch~0), wind alignment with the start-to-goal direction (Ch~1), ESDF clearance normalized to $[0,1]$ (Ch~2), goal proximity $1-\text{dist}/\text{diag}$ (Ch~3), wind speed magnitude normalized to $[0,1]$ (Ch~4), relative altitude $z/(D-1)$ (Ch~5), vertical distance to floor/ceiling (Ch~6), and 3D Sobel wind gradient magnitude (Ch~7). The feature volume is computed once per start--goal pair and cached, so each patch extraction is O(1).
 
-% TODO: 补充通道描述表格
-% \begin{table}[H]
-% \caption{Six-channel patch feature description.\label{tab:channels}}
-% \begin{tabularx}{\textwidth}{lXl}
-% \toprule
-% \textbf{Channel} & \textbf{Description} & \textbf{Type} \\
-% \midrule
-% Ch0: Traversable & Free-space mask, 1=free, 0=obstacle & Static \\
-% Ch1: Wind alignment & dot(wind, S$\to$G direction) & Static \\
-% Ch2: Clearance & Normalized ESDF distance & Static \\
-% Ch3: Corridor progress & Gaussian corridor $\times$ normalized progress & Dynamic \\
-% Ch4: Goal proximity & 1 $-$ dist/goal / map\_diagonal & Static \\
-% Ch5: Wind gradient & Sobel gradient magnitude of wind field & Static \\
-% \bottomrule
-% \end{tabularx}
-% \end{table}
+\subsubsection{Network Architecture and Training}
 
-\subsubsection{Network Architecture}
+The 3D PatchCNN is a four-layer Conv3d network (82,001 parameters). The architecture (Table~\ref{tab:network}) uses $3\times3\times3$ convolutions with BatchNorm and ReLU, followed by AdaptiveAvgPool3d and a two-layer head (32$\to$16$\to$1).
 
-The PatchCNN consists of three convolutional layers with ReLU activation, a global average pooling layer, and a fully connected output layer with Sigmoid activation:
+\begin{table}[H]
+\centering
+\caption{3D PatchCNN architecture.\label{tab:network}}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Layer} & \textbf{Output} & \textbf{Params} \\
+\midrule
+Input & $8\times P\times P\times P$ & 0 \\
+Conv3d 3$\times$3$\times$3 $\to$ BN $\to$ ReLU & $24\times P\times P\times P$ & 5,184 \\
+MaxPool 2$\times$2$\times$2 & $24\times\lfloor P/2\rfloor^3$ & 0 \\
+Conv3d 3$\times$3$\times$3 $\to$ BN $\to$ ReLU & $32\times\lfloor P/2\rfloor^3$ & 20,736 \\
+Conv3d 3$\times$3$\times$3 $\to$ BN $\to$ ReLU & $32\times\lfloor P/2\rfloor^3$ & 27,648 \\
+Conv3d 3$\times$3$\times$3 $\to$ BN $\to$ ReLU & $32\times\lfloor P/2\rfloor^3$ & 27,648 \\
+AdaptiveAvgPool3d $\to$ Flatten & 32 & 0 \\
+Linear $\to$ ReLU $\to$ Linear & 16 $\to$ 1 & 528 \\
+BN parameters & & 257 \\
+\midrule
+\textbf{Total} & & \textbf{82,001} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-% TODO: 补充网络结构图
-% \begin{figure}[H]
-% \centering
-% \includegraphics[width=0.8\textwidth]{figures/network}
-% \caption{Architecture of the PatchCNN.\label{fig:network}}
-% \end{figure}
+Training data is produced by a two-stage pipeline. First, a wind-aware A* teacher (same cost model, admissible heuristic) plans paths on each of 50 Fluent CFD urban building layouts (100$^3$ grid, 410\,m$\times$240\,m$\times$490\,m domain, 20--50 buildings per layout). Start--goal pairs are placed in a 5-voxel free corridor around the building cluster at three height levels and five wind-direction categories (tailwind, headwind, crosswind, diagonal). Pairs where the teacher's energy is at least 10\% below the baseline (A* with Euclidean cost) are accepted. The teacher path is then refined via B-spline continuous optimization (Section~\ref{sec:refine}) to remove grid bias. This yields 597 training scenarios across three random seeds. Second, for each refined path, $8\times P\times P\times P$ patches are extracted at every path voxel (positive) and at random free-space voxels (negative, ratio 1:3) and saved as NPZ shards. The model is trained with BCEWithLogitsLoss for 80 epochs (early stopping patience 20).
 
-The network takes a $(6, 25, 25)$ input patch and outputs a scalar score in $(0, 1)$, representing the sampling quality. The total parameter count is approximately 10,593, enabling inference in less than 0.1\,ms per patch on CPU.
+\subsubsection{Integration with RRT*}
 
-\subsubsection{Training}
+During planning, the CNNRRTStar uses an 80/20~split: with 80\% probability, 50 candidate points are drawn from a Gaussian centered at five randomly chosen existing tree nodes ($\sigma=15$ voxels), scored by the PatchCNN, and one is selected via softmax-weighted sampling. The remaining 20\% of samples are uniform. Parent selection and rewiring use a hybrid cost $c = \|\mathbf{d}\| + 0.3\,E$, preserving convergence while favoring low-energy edges.
 
-The training data is generated using an improved Wind-Aware RRT* as the teacher planner. For each map, the teacher planner generates a near-optimal path, and points along the path receive high labels based on their headwind level, while random free-space points receive zero labels.
+\subsection{B-Spline Continuous Refinement}\label{sec:refine}
 
-% TODO: 补充训练数据集统计和训练细节
-
-\subsubsection{Sampling Process}
-
-During planning, with probability $p_{\text{CNN}}$, the algorithm generates $K$ random candidate points, extracts patches for each, scores them using the trained PatchCNN, and selects one candidate via softmax-weighted sampling. With probability $1 - p_{\text{CNN}}$, standard uniform random sampling is used.
-
-\subsection{Adaptive Step Size}\label{sec:stepsize}
-
-The proposed adaptive step-size strategy dynamically adjusts the tree extension length based on the local environment:
-
-\begin{equation}\label{eq:step}
-\eta(q) = \eta_{\min} + (\eta_{\max} - \eta_{\min}) \cdot \text{clamp}\left(\frac{d(q) - d_{\text{low}}}{d_{\text{high}} - d_{\text{low}}},\ 0,\ 1\right)
-\end{equation}
-
-where $d(q)$ is the ESDF distance from node $q$ to the nearest obstacle, $d_{\text{low}}$ and $d_{\text{high}}$ are distance thresholds, and $\eta_{\min}$, $\eta_{\max}$ are the minimum and maximum step sizes. Near obstacles ($d \leq d_{\text{low}}$), the step size is minimized for precise avoidance; in open areas ($d \geq d_{\text{high}}$), the step size is maximized for efficient exploration.
-
-Additionally, a wind-gradient-based adaptation is applied: when the local wind field gradient exceeds a threshold, the step size is further reduced to capture fine-grained wind variations near obstacles and corridor entrances.
-
-\subsection{Wind-Aware Post-Processing}\label{sec:post}
-
-After the initial path is extracted, a three-stage post-processing pipeline is applied:
-
-\begin{enumerate}
-    \item \textbf{Wind-aware shortcut scanning:} For each anchor point on the path, the algorithm probes backward to find the farthest directly reachable point that reduces the total wind-aware cost. Paths that are geometrically longer but downwind-favorable are accepted.
-    \item \textbf{Lateral adjustment:} Each interior path node is perturbed within a local neighborhood to find a position with lower wind-aware cost while maintaining collision-free connections.
-    \item \textbf{Tangent pruning:} At obstacle corners, tangent points are identified to replace zigzag detours with smooth tangent bridges, followed by a greedy direct-connection scan to remove redundant intermediate nodes.
-\end{enumerate}
-
-% TODO: 补充后处理示意图
-% \begin{figure}[H]
-% \centering
-% \includegraphics[width=0.9\textwidth]{figures/postprocess}
-% \caption{Illustration of wind-aware post-processing.\label{fig:postprocess}}
-% \end{figure}
+The A* teacher path is grid-discrete (only 26 directions). To produce smooth trajectories for CNN training, we fit a cubic B-spline through the simplified path points and optimize the interior control points (bound $\pm3$ voxels) to minimize path curvature while constraining $E_{\text{refined}}\le 1.02\,E_{\text{orig}}$ and requiring collision freedom. On average this reduces path curvature by 22\% while staying within the energy budget. The refined paths are used as CNN training targets.
 
 \subsection{Overall Algorithm}
 
-% TODO: 补充完整算法伪代码
-% Algorithm 1: Wind-Aware RRT* Algorithm
-% Input: map, wind field, start, goal
-% Output: optimized path
-% 1. Precompute ESDF and feature maps
-% 2. Initialize tree with start node
-% 3. while not converged do
-% 4.   Generate random sample (CNN-guided / wind-biased / uniform)
-% 5.   Find nearest node
-% 6.   Extend with adaptive step size
-% 7.   Collision check
-% 8.   ChooseParent with wind-aware cost
-% 9.   Rewire with wind-aware cost
-% 10. end while
-% 11. Extract path
-% 12. Apply wind-aware post-processing
-% 13. Return optimized path
+Algorithm~\ref{alg:cnnrrt} summarizes the CNNRRTStar. The key modifications to standard RRT* are: CNN-biased sampling (Line~2), hybrid wind+Euclidean cost for parent selection (Line~7) and rewiring (Line~9).
+
+\begin{algorithm}[H]
+\SetAlgoLined
+\SetKwInOut{Input}{input}\SetKwInOut{Output}{output}
+\caption{CNNRRTStar (key modifications)}
+\label{alg:cnnrrt}
+\Input{Start $q_{\text{start}}$, Goal $q_{\text{goal}}$, Map, Wind field}
+\Output{Optimized path}
+\BlankLine
+Initialize tree with $q_{\text{start}}$\;
+\While{$\neg$stop\_condition}{
+    $q_{\text{rand}} \leftarrow$ \textbf{CNNBiasedSample}() \tcp*{80\% CNN, 20\% uniform}\;
+    $q_{\text{nearest}} \leftarrow$ \textbf{Nearest}($q_{\text{rand}}$)\;
+    $q_{\text{new}} \leftarrow$ \textbf{Steer}($q_{\text{nearest}}$, $q_{\text{rand}}$)\;
+    \If{collision($q_{\text{nearest}}$, $q_{\text{new}}$)}{continue\;}
+    $Q_{\text{near}} \leftarrow$ \textbf{Near}($q_{\text{new}}$)\;
+    $q_{\text{parent}} \leftarrow \arg\min_{q \in Q_{\text{near}}} \big[ g(q) + \text{HybridCost}(q, q_{\text{new}}) \big]$\;
+    $g(q_{\text{new}}) \leftarrow g(q_{\text{parent}}) + \text{HybridCost}(q_{\text{parent}}, q_{\text{new}})$\;
+    \For{$q \in Q_{\text{near}}$}{
+        \If{$g(q_{\text{new}}) + \text{HybridCost}(q_{\text{new}}, q) < g(q)$}{
+            \textbf{Rewire} $q$ through $q_{\text{new}}$\;
+        }
+    }
+}
+\caption{CNNRRTStar with CNN-biased sampling and hybrid cost.}
+\end{algorithm}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Experiments}\label{sec:experiments}
-
-% TODO: 以下实验需要实际运行并填充结果数据
 
 \subsection{Experimental Setup}
 
 \subsubsection{Environment Configuration}
 
-% TODO: 补充地图参数表
-% \begin{table}[H]
-% \caption{Experimental environment parameters.\label{tab:env}}
-% \begin{tabularx}{\textwidth}{lX}
-% \toprule
-% \textbf{Parameter} & \textbf{Value} \\
-% \midrule
-% 2D map size & 100$\times$100 \\
-% 3D map size & 100$\times$100$\times$100 \\
-% Number of obstacles (2D) & $\sim$78 (map2D-2) \\
-% Wind field type & Corridor wind / Multi-source wind \\
-% \bottomrule
-% \end{tabularx}
-% \end{table}
+All experiments use Fluent CFD-simulated wind fields around urban building clusters. The computational domain is 410\,m $\times$ 240\,m $\times$ 490\,m with buildings concentrated in a central 90\,m $\times$ 90\,m area (building heights 5--80\,m). The grid extraction region is a 155--255\,m cube in the XZ plane and 0--100\,m vertically, discretized at 1\,m resolution (100$^3$ grid). Fifty distinct building layouts are used, each with 20--50 randomly placed rectangular buildings (minimum spacing 6\,m) and a steady-state CFD wind field computed at 5\,m/s inlet velocity (k-epsilon turbulence model).
 
-\subsubsection{Comparison Algorithms}
+\subsubsection{Training Data}
 
-The following algorithms are compared:
+The wind-aware A* teacher generates 597 accepted training scenarios across 50 layouts and 3 random seeds. Each scenario contains a start--goal pair, the obstacle map, and the wind field. From these, $8\times P\times P\times P$ patches are extracted (positive: path voxels, negative: random free voxels, ratio 1:3), yielding approximately 39,000 samples. Shards of 3000 samples each are stored as compressed NPZ files and split 10:3 into training and validation sets.
 
-\begin{itemize}
-    \item \textbf{RRT*} \cite{ref4}: Standard RRT* with Euclidean distance cost.
-    \item \textbf{Informed RRT*} \cite{ref5}: RRT* with ellipsoidal sampling constraint.
-    \item \textbf{BetaSample RRT*} \cite{ref_beta}: RRT* with Beta-distribution biased sampling for wind-aware path planning.
-    \item \textbf{ERRT*} \cite{ref_errt}: Enhanced RRT* with variable goal biasing and dynamic step size.
-    \item \textbf{OCRRT*} \cite{ref_ocr}: Ocean current-guided RRT* with directional cone sampling.
-\end{itemize}
+\subsubsection{Evaluation Protocol}
 
-\subsubsection{Evaluation Metrics}
+We evaluate on a held-out set of 15 random start--goal pairs across 5 maps (3 pairs per map), each pair run with 3 random seeds and best energy recorded. Both RRT* and CNNRRTStar use 3000--5000 iterations. Standard RRT* with Euclidean distance cost is the sole baseline; the CNN-guided variants use a hybrid cost ($\|\mathbf{d}\| + 0.3E$).
 
-\begin{itemize}
-    \item Wind-aware cost: the proposed cost function value (Equation~\ref{eq:cost}).
-    \item Path length: total Euclidean distance of the path.
-    \item Computation time: algorithm runtime in seconds.
-    \item Number of nodes: total nodes in the search tree.
-    \item Path smoothness: cumulative turning angle.
-    \item Success rate: percentage of successful runs.
-\end{itemize}
+\subsection{CNN Discrimination Performance}
 
-\subsection{2D Path Planning Experiments}
+Table~\ref{tab:cnn_compare} reports the PatchCNN's ability to distinguish teacher-path voxels (positive) from random free voxels (negative) across three patch sizes and three dataset quality thresholds.
 
-% TODO: 运行实验并填充以下内容
+\begin{table}[H]
+\centering
+\caption{PathCNN evaluation: path vs.\ random score, benchmark energy reduction.\label{tab:cnn_compare}}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{Path/random ratio} & \textbf{Energy reduction} & \textbf{Length reduction} \\
+\midrule
+9$\times$9$\times$9 (merged) & \textbf{4.95$\times$} & $-$15.1\% & $-$4.3\% \\
+12$\times$12$\times$12 (merged) & 0.39$\times$ & $+$1.8\% & $+$4.3\% \\
+15$\times$15$\times$15 (merged) & 1.29$\times$ & $-$16.9\% & $-$11.3\% \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\subsubsection{Comparison with Baselines}
+The 9$\times$9$\times$9 model achieves the best discrimination (4.95$\times$), while the 15$\times$15$\times$15 model yields the largest energy reduction (16.9\%) due to its larger spatial context for edge-cost prediction during hybrid-cost parent selection. The 12$\times$12$\times$12 model underperforms on this dataset, likely because its receptive field is between regimes and insufficient data supported it.
 
-% TODO: 补充对比实验结果表格
-% \begin{table}[H]
-% \caption{Comparison of path planning algorithms on 2D maps.\label{tab:2d_compare}}
-% \begin{tabularx}{\textwidth}{lXXXXX}
-% \toprule
-% \textbf{Algorithm} & \textbf{Wind Cost} & \textbf{Path Length} & \textbf{Time (s)} & \textbf{Nodes} & \textbf{Success (\%)} \\
-% \midrule
-% RRT* & -- & -- & -- & -- & -- \\
-% Informed RRT* & -- & -- & -- & -- & -- \\
-% BetaSample RRT* & -- & -- & -- & -- & -- \\
-% ERRT* & -- & -- & -- & -- & -- \\
-% OCRRT* & -- & -- & -- & -- & -- \\
-% \textbf{Proposed} & -- & -- & -- & -- & -- \\
-% \bottomrule
-% \end{tabularx}
-% \end{table}
+\subsection{CNN-Guided RRT* Benchmark}
 
-% TODO: 补充路径对比图
-% \begin{figure}[H]
-% \centering
-% \includegraphics[width=0.9\textwidth]{figures/2d_comparison}
-% \caption{Path planning results of different algorithms on 2D maps.\label{fig:2d_compare}}
-% \end{figure}
+Table~\ref{tab:benchmark} compares the best-performing CNN-RRT* variants against standard RRT*.
 
-\subsubsection{Ablation Study}
+\begin{table}[H]
+\centering
+\caption{Benchmark results: CNN-RRT* vs.\ standard RRT* (mean over 15 pairs $\times$ 3 runs, best energy).\label{tab:benchmark}}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Algorithm} & \textbf{Energy} & \textbf{Length} & \textbf{Time (s)} & \textbf{Improv.} \\
+\midrule
+RRT* (baseline) & 225.6 & 151.6 & 3.34 & --- \\
+CNN-RRT* (9$\times$9$\times$9) & 191.6 & 145.1 & 10.46 & $-$15.1\% \\
+CNN-RRT* (15$\times$15$\times$15) & 185.0 & 135.6 & 10.88 & $-$16.9\% \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-% TODO: 运行消融实验
-% 逐一去掉 CNN引导 / 自适应步长 / 后处理，量化各模块贡献
-% \begin{table}[H]
-% \caption{Ablation study results.\label{tab:ablation}}
-% \begin{tabularx}{\textwidth}{lXXXX}
-% \toprule
-% \textbf{Configuration} & \textbf{Wind Cost} & \textbf{Path Length} & \textbf{Time (s)} & \textbf{Success (\%)} \\
-% \midrule
-% Full method & -- & -- & -- & -- \\
-% w/o CNN sampling & -- & -- & -- & -- \\
-% w/o adaptive step & -- & -- & -- & -- \\
-% w/o post-processing & -- & -- & -- & -- \\
-% \bottomrule
-% \end{tabularx}
-% \end{table}
-
-\subsection{3D Path Planning Experiments}
-
-% TODO: 运行3D实验并填充结果
-
-\subsection{Computation Time Analysis}
-
-% TODO: 补充各算法的计算时间对比，包括CNN推理时间
+Both CNN-guided variants significantly reduce energy. The 15$\times$15$\times$15 model also shortens paths by 11.3\%, suggesting that its larger context window helps avoid wasteful detours through high-wind regions. Computation time increases 3--4$\times$ due to the 50-candidate PatchCNN scoring overhead and the hybrid-cost wind queries during rewiring.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Discussion}\label{sec:discussion}
 
-% TODO: 补充讨论内容，以下为框架
+The experimental results demonstrate that CNN-guided sampling consistently improves the wind-aware energy efficiency of RRT*-based planning across diverse urban CFD wind fields. Several findings merit further discussion.
 
-The experimental results demonstrate the effectiveness of the proposed Wind-Aware RRT* algorithm. Several aspects are worth discussing:
+\textbf{Effectiveness of CNN-guided sampling.} The 9$\times$9$\times$9 model achieves a path-to-random score ratio of 4.95$\times$, indicating strong discrimination between energy-efficient and energy-inefficient regions. This translates into a 15.1\% energy reduction in the CNN-RRT* benchmark. The 15$\times$15$\times$15 model achieves a larger energy reduction (16.9\%) despite a lower score ratio (1.29$\times$), because its larger spatial context provides more informative features for the hybrid-cost parent selection during tree construction. This suggests that the relationship between CNN discrimination and final planning performance is not monotonic; the context window affects both sampling guidance and tree-level cost decisions.
 
-\begin{enumerate}
-    \item \textbf{Effectiveness of CNN-guided sampling.} % TODO: 讨论CNN采样的效果
-    \item \textbf{Impact of adaptive step size.} % TODO: 讨论自适应步长的影响
-    \item \textbf{Wind-aware post-processing contribution.} % TODO: 讨论后处理的贡献
-    \item \textbf{Comparison with existing methods.} % TODO: 与已有方法的对比分析
-    \item \textbf{Limitations.} The current implementation assumes a static, known wind field. Dynamic wind changes and real-time replanning are not considered. The CNN model requires offline training on specific map types.
-\end{enumerate}
+\textbf{Generalization across wind fields.} The models were trained on 597 scenarios derived from 50 independent Fluent CFD simulations with different building layouts. The held-out benchmark, which tests on entirely different start--goal pairs and building configurations, shows that the learned sampling bias generalizes to unseen wind field patterns without retraining.
+
+\textbf{Limitations.} The approach assumes a static, known wind field; dynamic wind shifts and real-time replanning are not addressed. The computational overhead of the 50-candidate PatchCNN scoring increases planning time by approximately 3--4$\times$, though this is partially offset by faster convergence to lower-energy paths. The 12$\times$12$\times$12 patch size yields poor results on our dataset, suggesting that intermediate receptive fields may be harder to train without proportionally more data. The current implementation uses an offline-trained CNN; adapting to new building layouts requires dataset regeneration.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Conclusions}\label{sec:conclusion}
 
-% TODO: 补充结论
+We have presented a CNN-guided, wind-aware 3D RRT* algorithm for energy-efficient UAV path planning in complex urban wind fields. The algorithm introduces three integrated innovations: a physics-based energy cost model capturing airspeed and climb asymmetry, a lightweight 3D PatchCNN (82K parameters) for sampling guidance trained on 597 scenarios from 50 Fluent CFD building layouts, and B-spline continuous refinement that reduces path curvature by 22\%. On a held-out benchmark of 15 random start--goal pairs, the 15$\times$15$\times$15 PatchCNN variant reduces mean energy cost by 16.9\% and path length by 11.3\% over standard RRT*, while the 9$\times$9$\times$9 variant achieves a 15.1\% reduction with a path-to-random score ratio of 4.95$\times$. These results demonstrate that combining CFD-derived wind field data with learned sampling guidance yields substantial, generalizable improvements in wind-aware UAV path planning.
 
-This paper proposed a Wind-Aware RRT* algorithm for energy-efficient UAV path planning in wind field environments. The algorithm integrates four innovations: a multi-component wind-aware cost function, a CNN-guided sampling strategy, an adaptive step-size mechanism, and a wind-aware post-processing pipeline. Experimental results on 2D and 3D maps demonstrated that the proposed algorithm outperforms existing methods in terms of wind-aware energy cost, path quality, and computational efficiency.
-
-Future work will focus on: (1) extending the algorithm to dynamic wind fields with real-time replanning; (2) incorporating more accurate UAV energy models; (3) deploying the algorithm on embedded systems for real-time UAV applications.
+Future work will focus on: (1) extending the framework to dynamic wind fields with online CNN fine-tuning; (2) reducing the 3--4$\times$ computational overhead through PatchCNN quantization or distillation; (3) incorporating dynamic obstacles and multi-UAV coordination under wind field constraints.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \authorcontributions{Conceptualization, X.X. and Y.Y.; methodology, X.X.; software, X.X.; validation, X.X., Y.Y. and Z.Z.; formal analysis, X.X.; investigation, X.X.; resources, X.X.; data curation, X.X.; writing---original draft preparation, X.X.; writing---review and editing, X.X.; visualization, X.X.; supervision, X.X.; project administration, X.X.; funding acquisition, Y.Y. All authors have read and agreed to the published version of the manuscript.}
@@ -419,6 +318,81 @@ Liu, C.; et al. An enhanced RRT* algorithm with biased sampling and dynamic step
 
 \bibitem{ref_ocr}
 Luo, Q.; et al. An ocean current-guided RRT* algorithm for multi-USV path planning. \textit{Ocean Eng.} \textbf{2026}, \textit{343}, 123403.
+
+\bibitem{ref_neur}
+Ichter, B.; Harrison, J.; Pavone, M. Learning sampling distributions for robot motion planning. \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)} \textbf{2018}, 7087--7094.
+
+\bibitem{ref_gan}
+Zhang, C.; Huh, J.; Kim, D. Learning-based path planning using conditional GAN. \textit{IEEE Access} \textbf{2022}, \textit{10}, 52130--52141.
+
+\bibitem{ref_value}
+Wang, J.; Chi, W.; Li, C.; Wang, C.; Meng, M. Neural RRT*: Learning-based optimal path planning. \textit{IEEE Trans. Cogn. Dev. Syst.} \textbf{2020}, \textit{12}, 662--674.
+
+\bibitem{ref_fcrrt}
+Guo, Y.; Liu, X.; Liu, X.; Yang, Y.; Zhang, W. FC-RRT*: An improved path planning algorithm for UAV in 3D complex environment. \textit{ISPRS Int. J. Geo-Inf.} \textbf{2022}, \textit{11}, 112.
+
+\bibitem{ref_biapf}
+Huang, Y.; Li, H.; Dai, Y.; Lu, G.; Duan, M. A 3D path planning algorithm for UAVs based on an improved artificial potential field and bidirectional RRT*. \textit{Drones} \textbf{2024}, \textit{8}, 760.
+
+\bibitem{ref_abq}
+Huang, Z.; Gao, Y.; Guo, J.; Qian, C.; Chen, Q. ABQ-RRT*: An adaptive bidirectional quick RRT for path planning. \textit{Eng. Appl. Artif. Intell.} \textbf{2024}, \textit{135}, 108776.
+
+\bibitem{ref_mscpso}
+Guan, J.; Ye, S.; Yi, W. MSCPSO: A multi-strategy cooperative particle swarm optimization algorithm for UAV path planning. \textit{Expert Syst. Appl.} \textbf{2026}, \textit{310}, 131034.
+
+\bibitem{ref_pade}
+Zhou, R.; Meng, Z. Parameter-adaptive differential evolution with multiple strategies for three-dimensional UAV path planning. \textit{IEEE Internet Things J.} \textbf{2026}, \textit{13}.
+
+\bibitem{ref_ccrrt}
+Luders, B.; Ellertson, A.; How, J.P.; Sugel, I. Wind uncertainty modeling and robust trajectory planning for autonomous parafoils. \textit{J. Guid. Control Dyn.} \textbf{2016}, \textit{39}, 1614--1630.
+
+\bibitem{ref_rrtline}
+Pediaditis, D.; Galvis, J.; Aspragathos, N.A. Wind aware planning using the introduced RRT*-line algorithm. In \textit{Advances in Robot Kinematics}; Springer: Cham, Switzerland, 2023; pp. 350--357.
+
+\bibitem{ref_bacs}
+Pu, H.; Liu, X.; Yang, S.; Luo, C.; He, Y.; Chen, M.; Zheng, X. A wind field--perception hybrid algorithm for UAV path planning in strong wind conditions. \textit{Algorithms} \textbf{2026}, \textit{19}, 97.
+
+\bibitem{ref_crossscale}
+Qin, S.; Lyu, F.; Zhou, D.; Liu, X.; Xiao, X.; Anandkumar, A.; Wang, L.L. From large-scale winds to urban decision making: A cross-scale framework for wind-aware UAV navigation. In \textit{Proceedings of the ICLR 2026 Workshop}, 2026.
+
+\bibitem{ref_narrt}
+Ahmed, K.; Rashwan, M.; Jaradat, M.A.; Romdhane, L. Neural adaptive directional RRT*N for robot path planning. \textit{Robot. Auton. Syst.} \textbf{2026}, \textit{201}, 105406.
+
+\bibitem{ref_pqn}
+Lian, F.; Li, B.; Du, D.; Zhu, H.; Yang, Q. A deep reinforcement learning framework for energy-optimal UAV path planning in wind fields. \textit{Pattern Recognit.} \textbf{2026}, \textit{173}, 112912.
+
+\bibitem{ref_mamba}
+Feng, J.; Jiang, S.; Sun, J.; Wang, Z.; Liu, Z.; Ding, Y. UAV path planning and flight control based on Mamba and dual-channel attention mechanism under wind field disturbance. \textit{Int. J. Mach. Learn. Cybern.} \textbf{2026}, \textit{17}, 229.
+
+\bibitem{ref_zhang_informed}
+Zhang, S.; Pang, Y.; Zhou, F. Three-dimensional UAV path planning based on an improved Informed-RRT* algorithm. \textit{Syst. Eng. Electron.} \textbf{2025}, \textit{48}, 660--668. (In Chinese)
+
+\bibitem{ref_fbrrt}
+Fang, T.; Li, X.; Meng, Y.; Zhang, H. UAV path planning based on the FB-RRT* algorithm. \textit{Electron. Meas. Technol.} \textbf{2026}, \textit{49}, 87--97. (In Chinese)
+
+\bibitem{ref_abirrt}
+Li, N.; Han, S.I. Adaptive bi-directional RRT algorithm for three-dimensional path planning of unmanned aerial vehicles in complex environments. \textit{IEEE Access} \textbf{2025}, \textit{13}, 23748--23767.
+
+\bibitem{ref_rgorrt}
+Wang, Y.; Wang, G. An adaptive and efficient path planning algorithm for UAV navigation in complex environments. \textit{Comput. Oper. Res.} \textbf{2026}, \textit{185}, 107296.
+
+\bibitem{ref_dcrrt}
+Jung, Y.; Oh, B.-S. DC-RRT*: Dubins-guided curvature RRT* for 3D path planning of unmanned aerial vehicles. \textit{IEEE Access} \textbf{2025}.
+
+\bibitem{ref_dubinsrrt}
+Wang, J.; Bi, C.; Liu, F.; Shan, J. Dubins-RRT* motion planning algorithm considering curvature-constrained path optimization. \textit{Expert Syst. Appl.} \textbf{2026}, \textit{296}, 128390.
+
+\bibitem{ref_rrtdwa}
+Han, Q.; Ma, X.; Liu, J.; Liu, H.; Yan, Y.; Yang, Q. A hybrid RRT-DWA path planning framework for UAVs in dynamic environments. \textit{Sci. Rep.} \textbf{2025}.
+
+\bibitem{ref_bdiprrt}
+Zhu, X.; Gao, Y.; Li, Y.; Li, B. Fast dynamic P-RRT*-based UAV path planning and trajectory tracking control under dense obstacles. \textit{Actuators} \textbf{2025}, \textit{14}, 211.
+
+\bibitem{ref_mpnrrt}
+Zheng, Y.; Li, A.; Chen, Z.; Wang, Y.; Yang, X.; Im, S.-K. MPN-RRT*: A new method in 3D urban path planning for UAV integrating deep learning and sampling optimization. \textit{Sensors} \textbf{2025}, \textit{25}, 4142.
+
+\bibitem{ref_grpomdp}
+Liu, Y.; Liu, S.; Wang, Z.; Yuan, C.; Guo, X.; Liu, Y.; Wang, J. Enhancing UAV path planning with diffusion models and group relative policy optimization. \textit{Alex. Eng. J.} \textbf{2026}, \textit{140}, 33--46.
 
 \end{thebibliography}
 

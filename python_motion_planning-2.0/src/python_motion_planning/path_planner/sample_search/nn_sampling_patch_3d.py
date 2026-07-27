@@ -53,67 +53,39 @@ except ImportError:  # pragma: no cover
 if nn is not None:
 
     class PatchCNN3D(nn.Module):
-        """Enhanced 9x9x9 3D patch classifier for sampling quality.
+        """3D patch classifier supporting 9/12/15 patch sizes (~82K)."""
 
-        Architecture (v2, ~65K params):
-          Input:  (B, C, 9, 9, 9)   C = in_channels
-          Conv3d(C->24, 3, pad=1) -> BN -> ReLU -> MaxPool3d(2)
-          Conv3d(24->32, 3, pad=1) -> BN -> ReLU
-          Conv3d(32->32, 3, pad=1) -> BN -> ReLU
-          Conv3d(32->32, 3, pad=1) -> BN -> ReLU
-          AdaptiveAvgPool3d(1) -> Flatten
-          Linear(32->16) -> ReLU -> Linear(16->1)
-        """
-
-        def __init__(self, in_channels: int = 8) -> None:
+        def __init__(self, in_channels: int = 8, patch_size: int = 9) -> None:
             super().__init__()
-
             if in_channels < 1 or in_channels > 64:
                 raise ValueError(
                     f"PatchCNN3D: in_channels must be in [1, 64], got {in_channels}."
                 )
-
             self.in_channels = in_channels
+            self.patch_size = patch_size
 
             self.features = nn.Sequential(
-                # Conv1: (B, C, 9, 9, 9) -> (B, 24, 9, 9, 9)
+                # (B, C, P, P, P) -> (B, 24, P, P, P)
                 nn.Conv3d(in_channels, 24, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm3d(24),
-                nn.ReLU(inplace=True),
-                # Pool: (B, 24, 9, 9, 9) -> (B, 24, 4, 4, 4)
+                nn.BatchNorm3d(24), nn.ReLU(inplace=True),
+                # Pool: (B, 24, P, P, P) -> (B, 24, P//2, P//2, P//2)
                 nn.MaxPool3d(kernel_size=2),
-                # Conv2: (B, 24, 4, 4, 4) -> (B, 32, 4, 4, 4)
+                # Conv2-4: (B, 24/32, P//2, P//2, P//2) -> (B, 32, ..., ..., ...)
                 nn.Conv3d(24, 32, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm3d(32),
-                nn.ReLU(inplace=True),
-                # Conv3: (B, 32, 4, 4, 4) -> (B, 32, 4, 4, 4)
+                nn.BatchNorm3d(32), nn.ReLU(inplace=True),
                 nn.Conv3d(32, 32, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm3d(32),
-                nn.ReLU(inplace=True),
-                # Conv4: (B, 32, 4, 4, 4) -> (B, 32, 4, 4, 4)
+                nn.BatchNorm3d(32), nn.ReLU(inplace=True),
                 nn.Conv3d(32, 32, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm3d(32),
-                nn.ReLU(inplace=True),
-                # Global pooling: (B, 32, 4, 4, 4) -> (B, 32, 1, 1, 1)
+                nn.BatchNorm3d(32), nn.ReLU(inplace=True),
                 nn.AdaptiveAvgPool3d(1),
             )
-
             self.head = nn.Sequential(
                 nn.Flatten(),
-                nn.Linear(32, 16),
-                nn.ReLU(inplace=True),
+                nn.Linear(32, 16), nn.ReLU(inplace=True),
                 nn.Linear(16, 1),
             )
 
         def forward(self, x):
-            """Forward pass.
-
-            Args:
-                x: (B, C, 9, 9, 9) input patches
-
-            Returns:
-                (B, 1) raw logits (apply torch.sigmoid for probabilities)
-            """
             return self.head(self.features(x))
 
 else:
@@ -135,14 +107,19 @@ class PatchFeatureExtractor3D:
     Wind queries iterate per z-slice for efficiency.
     """
 
-    PATCH_SIZE = 9
+    PATCH_SIZE = 9      # 默认值, 可通过 init 参数覆盖
     HALF = 4
 
     def __init__(
         self,
+        patch_size: int = 9,
         wind_scale: float = 1.5,
         use_wind_gradient: bool = True,
     ) -> None:
+        if patch_size not in (9, 12, 15):
+            raise ValueError(f"patch_size must be 9/12/15, got {patch_size}")
+        self.PATCH_SIZE = patch_size
+        self.HALF = patch_size // 2
         self.wind_scale = wind_scale
         self.use_wind_gradient = use_wind_gradient
         self._full_features: Optional[np.ndarray] = None

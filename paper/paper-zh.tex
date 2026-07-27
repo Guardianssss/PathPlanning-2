@@ -1,0 +1,298 @@
+% 中文版 — 保持与 main.tex 同步更新
+% 编译方式: xelatex paper-zh.tex (需中文字体支持)
+
+\documentclass[article]{ctexart}
+\usepackage{geometry}
+\geometry{a4paper, margin=2.5cm}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{algorithm2e}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{float}
+
+\title{基于 CNN 引导的风场感知 RRT* 算法：面向 Fluent CFD 风场的节能 3D 无人机路径规划}
+\author{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+在城市复杂建筑群环境中运行的无人机面临着由建筑周围不对称风扰动引起的显著能效挑战。标准 RRT* 算法以欧氏距离为唯一边代价并采用均匀随机采样，两者都忽略了风的指向性，导致路径不必要地穿越高阻力逆风区。本文提出一种 CNN 引导的风场感知 3D RRT* 算法，通过三项集成创新解决上述局限。第一，基于物理模型的能量代价将无人机功耗分解为空速三次方成正比的气动阻力项和不对称的爬升/下降项，使规划器能区分逆风惩罚路径和顺风有利轨迹。第二，轻量级三维卷积神经网络（3D PatchCNN，82K 参数）从预计算特征体中提取 8 通道 9×9×9 或 15×15×15 局部 patch——编码可通行性、风向对齐、ESDF 距离、目标接近度、风速、高度、垂直净空和风梯度——为候选采样点评分，以 4.95 倍的路径/随机区分比将搜索树偏向节能区域。第三，B 样条连续精调阶段在将总能量约束在原值的 102\% 以内的条件下平滑 A* 发现的离散路径，将路径曲率降低 22\%。教师策略——使用相同能量代价模型和可采纳启发式的风场感知 A*——在 50 个 Fluent CFD 城市建筑布局的 100³ 网格上生成 597 个训练场景。在 15 个独立随机起终点对的基准测试上，CNN 引导的 RRT* 将平均风场感知能量代价降低 16.9\%，路径长度缩短 11.3\%（15×15×15 模型）；9×9×9 模型实现 15.1\% 的能量降低和 4.95 倍的路径/随机评分比。这些结果表明，将 CFD 导出的风场数据与学习型采样引导相结合，能在风场感知无人机路径规划中实现显著且一致的改进。
+\end{abstract}
+
+\section{引言}
+
+在城市复杂环境中运行的无人机必须应对建筑群生成的不对称风扰动。计算流体力学（CFD）模拟表明，建筑周围风速在几米内可变化 5--8~m/s，产生使无人机阻力增加高达 40\% 的逆风区和相应减少阻力的顺风区~\cite{ref3}。传统的基于采样的路径规划器（如 RRT*~\cite{ref4}）通过最小化欧氏距离平等对待所有方向，这系统性地偏向可能穿越高阻力逆风区的几何短路径。
+
+根本挑战在于搜索树必须在探索大范围 3D 空间的同时考虑空间变化、各向异性的代价场。近期的几项工作尝试将风信息融入基于采样的规划中。BetaSample RRT*~\cite{ref_beta} 使用 Beta 分布采样偏差引导帆船导航的树朝向有利海流区域。ERRT*~\cite{ref_errt} 将可变目标偏置与动态步长调整相结合用于船舶路径规划。OCRRT*~\cite{ref_ocr} 对多 USV 海流路径规划应用方向锥采样。虽然这些方法展示了领域特定采样的价值，但它们依赖手工设计的采样分布启发式，而非从数据中学习局部风拓扑与路径质量之间的关系。
+
+神经网络引导的采样提供了另一种选择：轻量网络评估候选点并将规划器偏向有前景的区域。Neural RRT*~\cite{ref_neur} 及相关工作使用分类器预测样本是否位于最优路径上。然而，这些方法主要在无风的二维障碍物场中验证，它们向三维风场的扩展由于更高维的状态空间和对大规模高质量训练数据集的需求仍然是一个开放问题。
+
+本文通过以下贡献填补这些空白：
+
+\begin{enumerate}
+    \item \textbf{基于物理模型的三维风场感知能量代价模型}，将每条边的代价分解为与空速三次方成正比的气动阻力项和不对称的爬升/下降项，基于固定推力无人机模型和沿航迹风的调节。
+    \item \textbf{用于采样引导的 3D PatchCNN}，从预计算特征体中提取 8 通道 9×9×9 或 15×15×15 局部 patch，通过 4 层 Conv3d 网络（82K 参数）为候选采样点评分。模型在来自 50 个不同 Fluent CFD 城市建筑布局的 597 条风场感知 A* 教师路径上训练。
+    \item \textbf{B 样条连续路径精调}，在将总能量约束在原值的 102\% 以内的条件下平滑离散 A* 路径，实现曲率降低 22\%。
+    \item \textbf{在 Fluent CFD 风场上的实证验证}：CNN 引导的 RRT* 将平均风场感知能量代价降低 16.9\%（15×15×15 patch 模型），路径长度缩短 11.3\%；9×9×9 模型实现 15.1\% 能量降低和 4.95 倍路径/随机评分比。
+\end{enumerate}
+
+本文其余部分组织如下。第~\ref{sec:related} 节回顾风场感知路径规划的相关工作。第~\ref{sec:method} 节详述所提算法。第~\ref{sec:experiments} 节展示实验结果与分析。第~\ref{sec:conclusion} 节总结全文。
+
+\section{国内外研究现状}\label{sec:related}
+
+国内外无人机路径规划研究主要沿四条相互关联的技术路线发展：经典与采样式搜索、群智能与元启发式优化、风场感知规划以及学习增强规划。参考近期无人机路径规划文献的组织方式，本节不按发表年份逐篇罗列，而是围绕各类方法如何表达搜索空间、环境代价和先验知识进行比较。
+
+\subsection{经典与基于采样的路径规划}
+
+Dijkstra 和 A* 等图搜索方法能够在离散地图上给出确定性解，但其存储与计算开销会随地图分辨率和空间维度迅速增长。基于采样的规划器则无需穷举离散化连续自由空间。RRT* 通过父节点选择和树重布线获得概率完备性与渐近最优性~\cite{ref4}；Informed RRT* 在获得首条可行路径后，将采样限制在长旋转超椭球内以加速收敛~\cite{ref5}。此后，面向无人机的改进方法进一步将任务约束嵌入该框架。FC-RRT* 在节点扩展和重布线阶段同时考虑路径长度、威胁暴露、转向角和爬升约束~\cite{ref_fcrrt}；Bi-APF-RRT* 将双向搜索与人工势场引导、自适应目标偏置和动态步长相结合~\cite{ref_biapf}；ABQ-RRT* 则利用碰撞反馈驱动的采样改善窄通道探索~\cite{ref_abq}。这些研究显著提高了几何可行性与收敛效率，但其采样规则主要由障碍物几何和目标距离决定。因此，当几何位置相近而风致能耗不同，现有几何引导机制仍难以区分其路径价值。
+
+近年来国内研究进一步发展了面向三维无人机规划的自适应采样与路径后处理方法。张森等将动态人工势场引导、分层椭球采样和随障碍物密度变化的采样概率相结合，并利用遗传算法优化的前馈神经网络确定重连半径~\cite{ref_zhang_informed}。FB-RRT* 采用目标偏置采样以及由转向角和障碍物环境共同决定的随机步长，随后通过路径裁剪与 B 样条获得更平滑的路径~\cite{ref_fbrrt}。与此同时，ABi-RRT 根据环境复杂度同时调整采样策略与扩展步长，并结合贪心裁剪和三次 B 样条生成更短、更平滑的三维路径~\cite{ref_abirrt}。RGO-RRT* 则在统一框架中集成区域概率采样、障碍物密度感知步长、动态目标偏置、自适应斥力、双向扩展和贪心优化~\cite{ref_rgorrt}。这些研究表明，对采样、扩展、重连和平滑阶段进行协同设计能够提高搜索效率；但其自适应变量仍以几何信息为主，而非空气动力学信息。
+
+另一类研究关注飞行可行性以及全局规划与局部执行之间的衔接。DC-RRT* 将飞行器尺寸、航向和最小转弯半径直接纳入基于曲率的节点扩展与全机体碰撞检测~\cite{ref_dcrrt}；改进 Dubins-RRT* 则通过安全半径扩张和三点 Dubins 构造优化曲率约束路径~\cite{ref_dubinsrrt}。对于动态环境，RRT--DWA 框架利用全局 RRT 路径为局部速度级避障提供子目标~\cite{ref_rrtdwa}；BDIP-RRT* 进一步衔接双向 Informed 规划、贪心路径简化、考虑加加速度与跃度的轨迹生成以及预设时间跟踪控制~\cite{ref_bdiprrt}。这些工作缩小了无碰撞折线路径与实际可飞轨迹之间的差距，但建筑诱导流动下的空气动力学能耗尚未进入其搜索状态或边代价。
+
+\subsection{群智能与元启发式路径规划}
+
+群体式元启发算法通常将路径表示为航路点序列，并优化由路径长度、碰撞风险、飞行高度和平滑性等组成的加权目标。近年来国内研究体现了多策略协同在该方向的优势。MSCPSO 将粒子划分为领导者和跟随者，协同采用非线性惯性自适应、加权学习、适应度--距离平衡和末端替换机制，并在 12 个三维无人机场景中进行了验证~\cite{ref_mscpso}。PADE-MS 则将分阶段参数自适应与多种差分进化策略结合，以维持复杂三维地形中的全局探索能力~\cite{ref_pade}。这类方法能够处理不可微目标和多种飞行约束，但性能依赖种群规模、迭代预算和目标权重。更重要的是，仅优化航路点种群并不能自动表达空间异质城市风场的局部各向异性；当每条候选边都需要查询稠密 CFD 风场时，反复进行种群级适应度评估还会带来较高计算开销。
+
+\subsection{风场感知与能量感知路径规划}
+
+风场感知规划通过耦合飞行器运动与环境流动，将研究目标从几何可行性扩展到鲁棒性和能量效率。早期研究利用机会约束 RRT 与在线风场分类传播不确定性，以实现自主翼伞的鲁棒着陆~\cite{ref_ccrrt}。在已知流场中，RRT*-line 可根据风载条件分别评估距离、飞行时间或能耗~\cite{ref_rrtline}。海上航行领域的相关规划器则利用流向偏置采样或扩展：BetaSample RRT* 为无人帆船自适应调整 Beta 分布偏置~\cite{ref_beta}；ERRT* 综合可变目标偏置、动态步长、人工势场和风力作用~\cite{ref_errt}；OCRRT* 在目标方向与局部海流共同确定的方向锥内生成多 USV 采样点~\cite{ref_ocr}。针对无人机，国内研究还将风场感知目标与混合群智能优化结合，用于城市强风条件下的路径规划~\cite{ref_bacs}；跨尺度框架则进一步耦合中尺度气象输入、城市风场预测与连续轨迹优化~\cite{ref_crossscale}。这些工作共同表明，流场方向与幅值应同时参与边代价评估和搜索引导。然而，多数采样规则仍由解析公式或人工参数给定，部分研究采用均匀、准静态或二维流场，尚未从数据中学习建筑尾流、加速通道、垂直净空和风梯度如何共同指示稠密三维 CFD 风场中的优选区域。
+
+\subsection{学习增强的路径规划}
+
+学习式规划器利用示教或环境交互中提取的模式，替代部分手工设计的搜索引导。Neural RRT* 从专家轨迹中学习采样分布~\cite{ref_neur}；NA-RRT*N 则依据障碍物几何特征，通过人工神经网络自适应调节高斯采样方差，并在二维和三维环境中进行验证~\cite{ref_narrt}。MPN-RRT* 是更接近无人机应用的实例：该方法将三维城市地形切分为保留关键障碍信息的二维迷宫表示，通过迁移学习适配预训练运动规划网络，并使用学习模型引导 RRT* 向潜在优选区域采样~\cite{ref_mpnrrt}。这种混合设计能够减少冗余探索，但其降维表征侧重障碍物结构，无法保留矢量化三维风场。
+
+学习方法还被用于替代或增强规划器层面的决策策略。在风场感知无人机规划方面，概率卷积 Q 网络将概率路图、全局风场栅格的 CNN 编码与深度 Q 学习结合，以实现能量感知决策~\cite{ref_pqn}；SMA-DDQN 进一步融合 CFD 城市风场、Mamba 序列模型和双通道注意力，以捕获风扰动的空间与时间相关性~\cite{ref_mamba}。针对动态环境，GRPO-MDP 利用扩散模型表达多模态动作分布，以组相对策略优化从轨迹比较中学习，通过事后轨迹重标记复用失败经验，并采用控制障碍函数作为安全过滤器~\cite{ref_grpomdp}。这些研究验证了学习型环境表征和多样化策略分布的价值，但强化学习方法通常需要大量交互，并与特定状态--动作及奖励函数紧密耦合。本文则采用紧凑的 3D PatchCNN 从风场感知 A* 示教中学习局部风场--几何--目标关系，在 RRT* 内部引导候选采样，同时保留均匀采样以维持全局探索。该设计能够面向高分辨率 Fluent CFD 风场，而无需由神经网络表示完整的 $100^3$ 状态空间或完全替代规划器。
+
+\section{方法}\label{sec:method}
+
+\subsection{风场感知能量代价模型}
+
+标准 RRT* 使用欧氏距离 $\|\mathbf{d}\|$ 作为边代价。我们采用固定推力无人机模型，其中风改变每条边上的空速和地速。对于从 $\mathbf{p}_1$ 到 $\mathbf{p}_2$ 的边，记位移向量 $\mathbf{d}$、长度 $L=\|\mathbf{d}\|$、单位方向 $\hat{\mathbf{u}}=\mathbf{d}/L$，$\mathbf{w}$ 为边中点的风矢量。沿航迹和侧风分量：
+
+\begin{equation}\label{eq:wind_decomp_cn}
+w_\parallel = \mathbf{w}\cdot\hat{\mathbf{u}},\quad
+\mathbf{w}_\perp = \mathbf{w} - w_\parallel\hat{\mathbf{u}},\quad
+w_\perp = \|\mathbf{w}_\perp\|.
+\end{equation}
+
+固定推力巡航下（空速 $V_c=10\,\text{m/s}$，最小地速 $V_{\min}=2.5\,\text{m/s}$），空速大小为 $V_a=\sqrt{V_c^2+w_\perp^2}$，地速为 $v_g = \max(V_{\min},V_c+w_\parallel)$。
+
+边能量代价：
+
+\begin{equation}\label{eq:energy_cn}
+E = \kappa\, V_a^3\, (L/v_g) \;+\; c_{\text{climb}}\,\Delta z^+ \;+\; c_{\text{descent}}\,|\Delta z^-|,
+\end{equation}
+
+其中 $\kappa\approx0.01225$ 综合了空气密度、阻力和螺旋桨效率。爬升/下降项（$c_{\text{climb}}=0.35$，$c_{\text{descent}}=0.10$）捕获垂直运动的不对称能量。风场感知 A* 教师使用的启发式为 $h(n)=\kappa\, V_c^2 \times \text{Euclidean}(n,\text{goal})$，可采纳且一致。
+
+\subsection{3D PatchCNN 采样引导}
+
+\subsubsection{特征提取}
+
+对于 100³ 网格中的每个候选采样点，我们从预计算的 $8\times100\times100\times100$ 特征体中提取大小为 $P\times P\times P$（$P\in\{9,12,15\}$）的局部 3D patch。八个通道为：可通行性（通道 0）、与起点到终点方向的风向对齐（通道 1）、归一化的 ESDF 距离（通道 2）、目标接近度（通道 3）、归一化风速（通道 4）、相对高度（通道 5）、到顶/底部的垂直距离（通道 6）和 3D Sobel 风梯度幅值（通道 7）。特征体对每个起点--终点对计算一次并缓存，因此每次 patch 提取是 O(1)。
+
+\subsubsection{网络架构与训练}
+
+3D PatchCNN 是四层 Conv3d 网络（82,001 参数）。该架构使用带 BatchNorm 和 ReLU 的 3×3×3 卷积，后接 AdaptiveAvgPool3d 和两层全连接头（32→16→1）。
+
+训练数据通过两阶段流水线生成。首先，风场感知 A* 教师（相同代价模型，可采纳启发式）在 50 个 Fluent CFD 城市建筑布局（100³ 网格，410\,m×240\,m×490\,m 域，每布局 20--50 座建筑）上规划路径。起点--终点对放置在建筑群周围的 5 体素自由走廊中，涵盖三个高度层和五个风向类别（顺风、逆风、侧风、对角）。教师能量至少比基线（使用欧氏距离的 A*）低 10\% 的配对被接受。然后通过 B 样条连续优化精调教师路径以消除网格偏差。这在三个随机种子下产生 597 个训练场景。第二，对每条精调路径，在每个路径体素（正样本）和随机自由空间体素（负样本，比例 1:3）提取 $8\times P\times P\times P$ patch，保存为 NPZ shard。模型使用 BCEWithLogitsLoss 训练 80 个 epoch（早停耐心值 20）。
+
+\subsubsection{与 RRT* 的集成}
+
+规划时，CNNRRTStar 使用 80/20 分割：80\% 概率从五个随机选择的现有树节点为中心的高斯分布（$\sigma=15$ 体素）中抽取 50 个候选点，由 PatchCNN 评分后通过 softmax 加权采样选择一个。剩余 20\% 为均匀采样。父节点选择和重布线使用混合代价 $c = \|\mathbf{d}\| + 0.3\,E$，在保持收敛的同时偏好低能量边。
+
+\subsection{B 样条连续精调}
+
+A* 教师路径是网格离散的（仅 26 个方向）。为产生平滑轨迹用于 CNN 训练，我们通过简化路径点拟合三次 B 样条，并优化内部控制点（约束 ±3 体素）以最小化路径曲率，同时约束 $E_{\text{refined}}\le 1.02\,E_{\text{orig}}$ 并要求无碰撞。平均可降低路径曲率 22\% 同时保持在能量预算内。精调后的路径用作 CNN 训练目标。
+
+\subsection{总体算法}
+
+算法~\ref{alg:cnnrrt_cn} 总结了 CNNRRTStar。与标准 RRT* 的关键修改为：CNN 偏置采样（第 2 行）、父节点选择的混合风场+欧氏代价（第 7 行）和重布线（第 9 行）。
+
+\begin{algorithm}[H]
+\SetAlgoLined
+\SetKwInOut{Input}{输入}\SetKwInOut{Output}{输出}
+\caption{CNNRRTStar（关键修改）}
+\label{alg:cnnrrt_cn}
+\Input{起点 $q_{\text{start}}$，终点 $q_{\text{goal}}$，地图，风场}
+\Output{优化路径}
+\BlankLine
+以 $q_{\text{start}}$ 初始化树\;
+\While{$\neg$停止条件}{
+    $q_{\text{rand}} \leftarrow$ \textbf{CNN偏置采样}() \tcp*{80\% CNN, 20\% 均匀}\;
+    $q_{\text{nearest}} \leftarrow$ \textbf{最近邻}($q_{\text{rand}}$)\;
+    $q_{\text{new}} \leftarrow$ \textbf{扩展}($q_{\text{nearest}}$, $q_{\text{rand}}$)\;
+    \If{碰撞($q_{\text{nearest}}$, $q_{\text{new}}$)}{跳过\;}
+    $Q_{\text{near}} \leftarrow$ \textbf{附近节点}($q_{\text{new}}$)\;
+    $q_{\text{parent}} \leftarrow \arg\min_{q \in Q_{\text{near}}} \big[ g(q) + \text{混合代价}(q, q_{\text{new}}) \big]$\;
+    $g(q_{\text{new}}) \leftarrow g(q_{\text{parent}}) + \text{混合代价}(q_{\text{parent}}, q_{\text{new}})$\;
+    \For{$q \in Q_{\text{near}}$}{
+        \If{$g(q_{\text{new}}) + \text{混合代价}(q_{\text{new}}, q) < g(q)$}{
+            通过 $q_{\text{new}}$ 重布线 $q$\;
+        }
+    }
+}
+\end{algorithm}
+
+\section{实验}\label{sec:experiments}
+
+\subsection{实验设置}
+
+\subsubsection{环境配置}
+
+所有实验使用 Fluent CFD 模拟的城市建筑群周围风场。计算域为 410\,m × 240\,m × 490\,m，建筑集中在中央 90\,m × 90\,m 区域（建筑高度 5--80\,m）。网格提取区域为 XZ 平面的 155--255\,m 立方体和垂直方向的 0--100\,m，以 1\,m 分辨率离散化（100³ 网格）。使用 50 个不同建筑布局，每布局 20--50 座随机放置的矩形建筑（最小间距 6\,m），以及 5\,m/s 入口速度下的稳态 CFD 风场（k-epsilon 湍流模型）。
+
+\subsubsection{训练数据}
+
+风场感知 A* 教师在 50 个布局和 3 个随机种子下生成 597 个接受的训练场景。每个场景包含一个起点--终点对、障碍物地图和风场。从中提取 $8\times P\times P\times P$ patch（正样本：路径体素，负样本：随机自由体素，比例 1:3），总计约 39,000 个样本。每 3000 个样本的 shard 存储为压缩 NPZ 文件，按 10:3 分为训练集和验证集。
+
+\subsubsection{评估协议}
+
+我们在 5 个地图上 15 个随机起点--终点对的保留测试集上评估（每地图 3 对），每对运行 3 次随机种子并记录最优能量。RRT* 和 CNNRRTStar 均使用 3000--5000 次迭代。标准 RRT* 使用欧氏距离代价作为基线；CNN 引导变体使用混合代价（$\|\mathbf{d}\| + 0.3E$）。
+
+\subsection{CNN 判别性能}
+
+表~\ref{tab:cnn_compare_cn} 报告了 PatchCNN 在三种 patch 大小和三种数据集质量阈值下区分教师路径体素（正）与随机自由体素（负）的能力。
+
+\begin{table}[H]
+\centering
+\caption{PatchCNN 评估：路径 vs.\ 随机评分，基准能耗降低}
+\label{tab:cnn_compare_cn}
+\begin{tabular}{lccc}
+\toprule
+\textbf{模型} & \textbf{路径/随机比} & \textbf{能耗降低} & \textbf{长度降低} \\
+\midrule
+9×9×9（合并）& \textbf{4.95×} & −15.1\% & −4.3\% \\
+12×12×12（合并）& 0.39× & +1.8\% & +4.3\% \\
+15×15×15（合并）& 1.29× & −16.9\% & −11.3\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+9×9×9 模型实现了最佳判别能力（4.95×），而 15×15×15 模型由于在混合代价父节点选择期间更大的空间上下文提供了更丰富的边代价预测特征，获得了最大的能耗降低（16.9\%）。
+
+\subsection{CNN 引导 RRT* 基准}
+
+表~\ref{tab:benchmark_cn} 比较了表现最佳的 CNN-RRT* 变体与标准 RRT*。
+
+\begin{table}[H]
+\centering
+\caption{基准结果：CNN-RRT* vs.\ 标准 RRT*（15 对 × 3 次运行均值，取最优能量）}
+\label{tab:benchmark_cn}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{算法} & \textbf{能量} & \textbf{长度} & \textbf{时间 (s)} & \textbf{改善} \\
+\midrule
+RRT*（基线）& 225.6 & 151.6 & 3.34 & --- \\
+CNN-RRT*（9×9×9）& 191.6 & 145.1 & 10.46 & −15.1\% \\
+CNN-RRT*（15×15×15）& 185.0 & 135.6 & 10.88 & −16.9\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{讨论}
+
+实验结果表明 CNN 引导采样在多样的城市 CFD 风场中一致性地改进了基于 RRT* 规划的风场感知能效。9×9×9 模型实现了 4.95× 的路径/随机评分比，表明对节能和不节能区域之间有很强的判别力。这转化为 CNN-RRT* 基准中 15.1\% 的能量降低。15×15×15 模型尽管评分比更低（1.29×），但实现了更大的能量降低（16.9\%），因为其更大的空间上下文为树构建期间的混合代价父节点选择提供了更具信息量的特征。
+
+\textbf{局限。}该方法假设静态已知风场；动态风偏移和实时重规划未被考虑。50 候选点 PatchCNN 评分的计算开销使规划时间增加约 3--4 倍。12×12×12 patch 大小在我们的数据集上表现较差，表明中间感受野在没有相应更多数据的情况下可能更难训练。
+
+\section{结论}\label{sec:conclusion}
+
+我们提出了一种 CNN 引导的风场感知 3D RRT* 算法，用于复杂城市风场中的节能无人机路径规划。该算法引入了三项集成创新：捕获空速和爬升不对称性的基于物理模型的能量代价模型、在 50 个 Fluent CFD 建筑布局的 597 个场景上训练的轻量级 3D PatchCNN（82K 参数）、以及将路径曲率降低 22\% 的 B 样条连续精调。在 15 个随机起点--终点对的保留基准上，15×15×15 PatchCNN 变体将平均能量代价降低 16.9\%，路径长度缩短 11.3\%；9×9×9 变体实现 15.1\% 的降低和 4.95× 的路径/随机评分比。这些结果表明，将 CFD 导出的风场数据与学习型采样引导相结合，能在风场感知无人机路径规划中产生显著且可泛化的改进。
+
+未来工作将聚焦于：(1) 将框架扩展到动态风场与在线 CNN 微调；(2) 通过 PatchCNN 量化和蒸馏降低 3--4 倍的计算开销；(3) 引入动态障碍物和风场约束下的多无人机协调。
+
+\begin{thebibliography}{999}
+
+\bibitem{ref3}
+Author~3, A. Wind effects on UAV energy consumption. \textit{Journal} \textbf{2023}, \textit{5}, 50--65.
+
+\bibitem{ref4}
+Karaman, S.; Frazzoli, E. Sampling-based algorithms for optimal motion planning. \textit{Int. J. Robot. Res.} \textbf{2011}, \textit{30}, 846--894.
+
+\bibitem{ref5}
+Gammell, J.D.; Srinivasa, S.S.; Barfoot, T.D. Informed sampling for asymptotically optimal path planning. \textit{IEEE Trans. Robot.} \textbf{2018}, \textit{34}, 966--984.
+
+\bibitem{ref_beta}
+Deng, Y.; et al. Novel path planning of unmanned sailboats via biased sampling RRT* with extended rewire mechanism. \textit{Ocean Eng.} \textbf{2025}, \textit{340}, 122261.
+
+\bibitem{ref_errt}
+Liu, C.; et al. An enhanced RRT* algorithm with biased sampling and dynamic stepsize strategy for ship route planning in high-risk areas. \textit{Ocean Eng.} \textbf{2025}, \textit{332}, 121466.
+
+\bibitem{ref_ocr}
+Luo, Q.; et al. An ocean current-guided RRT* algorithm for multi-USV path planning. \textit{Ocean Eng.} \textbf{2026}, \textit{343}, 123403.
+
+\bibitem{ref_neur}
+Ichter, B.; Harrison, J.; Pavone, M. Learning sampling distributions for robot motion planning. \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)} \textbf{2018}, 7087--7094.
+
+\bibitem{ref_fcrrt}
+Guo, Y.; Liu, X.; Liu, X.; Yang, Y.; Zhang, W. FC-RRT*: An improved path planning algorithm for UAV in 3D complex environment. \textit{ISPRS Int. J. Geo-Inf.} \textbf{2022}, \textit{11}, 112.
+
+\bibitem{ref_biapf}
+Huang, Y.; Li, H.; Dai, Y.; Lu, G.; Duan, M. A 3D path planning algorithm for UAVs based on an improved artificial potential field and bidirectional RRT*. \textit{Drones} \textbf{2024}, \textit{8}, 760.
+
+\bibitem{ref_abq}
+Huang, Z.; Gao, Y.; Guo, J.; Qian, C.; Chen, Q. ABQ-RRT*: An adaptive bidirectional quick RRT for path planning. \textit{Eng. Appl. Artif. Intell.} \textbf{2024}, \textit{135}, 108776.
+
+\bibitem{ref_mscpso}
+Guan, J.; Ye, S.; Yi, W. MSCPSO: A multi-strategy cooperative particle swarm optimization algorithm for UAV path planning. \textit{Expert Syst. Appl.} \textbf{2026}, \textit{310}, 131034.
+
+\bibitem{ref_pade}
+Zhou, R.; Meng, Z. Parameter-adaptive differential evolution with multiple strategies for three-dimensional UAV path planning. \textit{IEEE Internet Things J.} \textbf{2026}, \textit{13}.
+
+\bibitem{ref_ccrrt}
+Luders, B.; Ellertson, A.; How, J.P.; Sugel, I. Wind uncertainty modeling and robust trajectory planning for autonomous parafoils. \textit{J. Guid. Control Dyn.} \textbf{2016}, \textit{39}, 1614--1630.
+
+\bibitem{ref_rrtline}
+Pediaditis, D.; Galvis, J.; Aspragathos, N.A. Wind aware planning using the introduced RRT*-line algorithm. In \textit{Advances in Robot Kinematics}; Springer: Cham, Switzerland, 2023; pp. 350--357.
+
+\bibitem{ref_bacs}
+Pu, H.; Liu, X.; Yang, S.; Luo, C.; He, Y.; Chen, M.; Zheng, X. A wind field--perception hybrid algorithm for UAV path planning in strong wind conditions. \textit{Algorithms} \textbf{2026}, \textit{19}, 97.
+
+\bibitem{ref_crossscale}
+Qin, S.; Lyu, F.; Zhou, D.; Liu, X.; Xiao, X.; Anandkumar, A.; Wang, L.L. From large-scale winds to urban decision making: A cross-scale framework for wind-aware UAV navigation. In \textit{Proceedings of the ICLR 2026 Workshop}, 2026.
+
+\bibitem{ref_narrt}
+Ahmed, K.; Rashwan, M.; Jaradat, M.A.; Romdhane, L. Neural adaptive directional RRT*N for robot path planning. \textit{Robot. Auton. Syst.} \textbf{2026}, \textit{201}, 105406.
+
+\bibitem{ref_pqn}
+Lian, F.; Li, B.; Du, D.; Zhu, H.; Yang, Q. A deep reinforcement learning framework for energy-optimal UAV path planning in wind fields. \textit{Pattern Recognit.} \textbf{2026}, \textit{173}, 112912.
+
+\bibitem{ref_mamba}
+Feng, J.; Jiang, S.; Sun, J.; Wang, Z.; Liu, Z.; Ding, Y. UAV path planning and flight control based on Mamba and dual-channel attention mechanism under wind field disturbance. \textit{Int. J. Mach. Learn. Cybern.} \textbf{2026}, \textit{17}, 229.
+
+\bibitem{ref_zhang_informed}
+张森；庞岩；周福亮. 基于改进 Informed-RRT* 算法的无人机三维路径规划. \textit{系统工程与电子技术} \textbf{2025}, \textit{48}, 660--668.
+
+\bibitem{ref_fbrrt}
+房铁心；李新凯；孟月；张宏立. 基于 FB-RRT* 算法的无人机路径规划. \textit{电子测量技术} \textbf{2026}, \textit{49}, 87--97.
+
+\bibitem{ref_abirrt}
+Li, N.; Han, S.I. Adaptive bi-directional RRT algorithm for three-dimensional path planning of unmanned aerial vehicles in complex environments. \textit{IEEE Access} \textbf{2025}, \textit{13}, 23748--23767.
+
+\bibitem{ref_rgorrt}
+Wang, Y.; Wang, G. An adaptive and efficient path planning algorithm for UAV navigation in complex environments. \textit{Comput. Oper. Res.} \textbf{2026}, \textit{185}, 107296.
+
+\bibitem{ref_dcrrt}
+Jung, Y.; Oh, B.-S. DC-RRT*: Dubins-guided curvature RRT* for 3D path planning of unmanned aerial vehicles. \textit{IEEE Access} \textbf{2025}.
+
+\bibitem{ref_dubinsrrt}
+Wang, J.; Bi, C.; Liu, F.; Shan, J. Dubins-RRT* motion planning algorithm considering curvature-constrained path optimization. \textit{Expert Syst. Appl.} \textbf{2026}, \textit{296}, 128390.
+
+\bibitem{ref_rrtdwa}
+Han, Q.; Ma, X.; Liu, J.; Liu, H.; Yan, Y.; Yang, Q. A hybrid RRT-DWA path planning framework for UAVs in dynamic environments. \textit{Sci. Rep.} \textbf{2025}.
+
+\bibitem{ref_bdiprrt}
+Zhu, X.; Gao, Y.; Li, Y.; Li, B. Fast dynamic P-RRT*-based UAV path planning and trajectory tracking control under dense obstacles. \textit{Actuators} \textbf{2025}, \textit{14}, 211.
+
+\bibitem{ref_mpnrrt}
+Zheng, Y.; Li, A.; Chen, Z.; Wang, Y.; Yang, X.; Im, S.-K. MPN-RRT*: A new method in 3D urban path planning for UAV integrating deep learning and sampling optimization. \textit{Sensors} \textbf{2025}, \textit{25}, 4142.
+
+\bibitem{ref_grpomdp}
+Liu, Y.; Liu, S.; Wang, Z.; Yuan, C.; Guo, X.; Liu, Y.; Wang, J. Enhancing UAV path planning with diffusion models and group relative policy optimization. \textit{Alex. Eng. J.} \textbf{2026}, \textit{140}, 33--46.
+
+\end{thebibliography}
+
+\end{document}

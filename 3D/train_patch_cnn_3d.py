@@ -29,7 +29,7 @@ from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d impo
 
 try:
     import torch
-    from torch.utils.data import DataLoader, Dataset
+    from torch.utils.data import DataLoader, Dataset, ConcatDataset
 except ImportError:
     raise ImportError("PyTorch is required. Install torch in your environment.")
 
@@ -43,6 +43,11 @@ class PatchShardDataset3D(Dataset):
     def __init__(self, features: np.ndarray, labels: np.ndarray):
         self.f = features.astype(np.float32)
         self.l = labels.astype(np.float32)
+
+    @classmethod
+    def load(cls, path: Path) -> "PatchShardDataset3D":
+        data = np.load(path)
+        return cls(data["features"], data["labels"])
 
     def __len__(self):
         return int(self.f.shape[0])
@@ -169,7 +174,7 @@ def parse_args():
                    help="Batch size (smaller than 2D due to larger patch size)")
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--weight-decay", type=float, default=1e-4)
-    p.add_argument("--early-stop", type=int, default=10,
+    p.add_argument("--early-stop", type=int, default=20,
                    help="Stop if val_loss doesn't improve for N epochs")
     p.add_argument("--no-augment", action="store_true",
                    help="Disable 3D data augmentation")
@@ -188,49 +193,53 @@ def main():
     ds_root = Path(args.dataset)
     augment = not args.no_augment
 
-    # Load datasets
-    train_feats, train_labs = [], []
+    # Load datasets（逐 shard 懒加载，避免大数组 OOM）
+    train_sets: list[PatchShardDataset3D] = []
     for f in sorted((ds_root / "train").glob("shard-*.npz")):
-        data = np.load(f)
-        train_feats.append(data["features"].astype(np.float32))
-        train_labs.append(data["labels"].astype(np.float32))
-
-    val_feats, val_labs = [], []
+        train_sets.append(PatchShardDataset3D.load(f))
+    val_sets: list[PatchShardDataset3D] = []
     for f in sorted((ds_root / "val").glob("shard-*.npz")):
-        data = np.load(f)
-        val_feats.append(data["features"].astype(np.float32))
-        val_labs.append(data["labels"].astype(np.float32))
+        val_sets.append(PatchShardDataset3D.load(f))
 
-    if not train_feats:
+    if not train_sets:
         raise FileNotFoundError(f"No training shards in {ds_root / 'train'}")
-    if not val_feats:
+    if not val_sets:
         raise FileNotFoundError(f"No validation shards in {ds_root / 'val'}")
 
-    train_set = AugmentedPatchDataset3D(
-        np.concatenate(train_feats, 0),
-        np.concatenate(train_labs, 0),
-        augment=augment,
-    )
-    val_set = PatchShardDataset3D(
-        np.concatenate(val_feats, 0),
-        np.concatenate(val_labs, 0),
-    )
+    n_pos = sum(int(d.l.sum()) for d in train_sets)
+    n_neg = sum(len(d) for d in train_sets) - n_pos
 
-    n_pos = int(train_set.l.sum())
-    n_neg = len(train_set) - n_pos
+    train_set = ConcatDataset(train_sets)
+    val_set = ConcatDataset(val_sets)
+
+    in_ch = train_sets[0].f.shape[1]
     print(f"Train: {len(train_set)} samples ({n_pos} pos, {n_neg} neg)")
-    print(f"Val:   {len(val_set)} samples ({int(val_set.l.sum())} pos)")
+    print(f"Val:   {len(val_set)} samples ({sum(int(d.l.sum()) for d in val_sets)} pos)")
     print(f"Augmentation: {'enabled' if augment else 'disabled'}")
 
-    train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True, drop_last=False)
-    val_loader = DataLoader(val_set, batch_size=args.batch_size, shuffle=False)
+    train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True,
+                              drop_last=False, num_workers=0, pin_memory=False)
+    val_loader = DataLoader(val_set, batch_size=args.batch_size, shuffle=False,
+                            num_workers=0, pin_memory=False)
 
     # Auto-detect channels from data
-    in_ch = train_set.f.shape[1]
+
+    # Auto-detect channels and patch shape from data
+    in_ch = train_sets[0].f.shape[1]
+    patch_shape = train_sets[0].f.shape[2:]
     print(f"Input channels: {in_ch}")
-    print(f"Patch shape: {train_set.f.shape[2:]}")
+    print(f"Patch shape: {patch_shape}")
 
     model = PatchCNN3D(in_channels=in_ch)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type == "cuda":
+        model = model.cuda()
+        torch.backends.cudnn.benchmark = True
+        scaler = torch.cuda.amp.GradScaler()
+        print(f"Using GPU: {torch.cuda.get_device_name(0)}  (AMP enabled)")
+    else:
+        scaler = None
+        print("Using CPU")
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Model parameters: {n_params:,} ({n_params/1000:.1f}K)")
 
@@ -238,6 +247,12 @@ def main():
     loss_fn = torch.nn.BCEWithLogitsLoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
+
+    # 如果启用 GPU，把增强操作移到 GPU 上执行
+    if augment and device.type == "cuda":
+        print("Data augmentation: GPU (fast)")
+    elif augment:
+        print("Data augmentation: CPU (slow)")
 
     best_val_loss = float("inf")
     best_epoch = 0
@@ -249,10 +264,28 @@ def main():
         train_loss = 0.0
         for feats, labels in train_loader:
             optimizer.zero_grad(set_to_none=True)
-            logits = model(feats).squeeze(-1)
-            loss = loss_fn(logits, labels)
-            loss.backward()
-            optimizer.step()
+            feats, labels = feats.to(device, non_blocking=True), labels.to(device, non_blocking=True)
+            if augment and device.type == "cuda":
+                # GPU 上做增强：随机旋转 + 翻转
+                k = int(torch.randint(0, 4, (1,)).item())
+                if k > 0:
+                    feats = torch.rot90(feats, k=k, dims=(2, 3))
+                if torch.rand(1).item() < 0.5:
+                    feats = feats.flip(dims=(2,))
+                if torch.rand(1).item() < 0.5:
+                    feats = feats.flip(dims=(3,))
+            if scaler is not None:
+                with torch.cuda.amp.autocast():
+                    logits = model(feats).squeeze(-1)
+                    loss = loss_fn(logits, labels)
+                scaler.scale(loss).backward()
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                logits = model(feats).squeeze(-1)
+                loss = loss_fn(logits, labels)
+                loss.backward()
+                optimizer.step()
             train_loss += float(loss.item())
 
         scheduler.step()
@@ -265,6 +298,7 @@ def main():
         all_labels: List[float] = []
         with torch.no_grad():
             for feats, labels in val_loader:
+                feats, labels = feats.to(device), labels.to(device)
                 logits = model(feats).squeeze(-1)
                 val_loss += float(loss_fn(logits, labels).item())
                 probs = torch.sigmoid(logits)
@@ -313,3 +347,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

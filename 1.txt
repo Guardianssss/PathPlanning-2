@@ -1,3 +1,96 @@
-python 3D/train_patch_cnn_3d.py -d datasets/sampling_patch_3d_v1 -e 80 -o models/patch_cnn_3d_v3.pt
-python 3D/eval_patch_cnn_3d.py --geometry 3D/fluent_batch/geometry --wind 3D/fluent_batch/wind_fields/building_0000.npy --model models/patch_cnn_3d_v3.pt --output eval_cnn_v3.png
-python 3D/generate_dataset_3d.py --geometry 3D/fluent_batch/geometry --wind 3D/fluent_batch/wind_fields --refine --accepted-per-map 12 --output datasets/sampling_patch_3d_v2 --shard-size 3000 --workers 4
+python 3D/train_patch_cnn_3d.py -d datasets/3D/sampling_patch_3d_v2_10_p9 -e 80 -o models/patch_cnn_3d_v2_10_p9.pt
+epoch 016  train_loss=0.3206  val_loss=0.3218  val_auc=0.9056  val_acc=0.8474
+评估完成!
+  路径上CNN均分: 0.2040
+  随机自由均分: 0.1452
+  路径/随机比值: 1.40x
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  216.0       194.8      -9.8%
+路径长度                  149.8       143.2      -4.5%
+规划时间                   3.00s       9.36s    +212.2%
+python 3D/train_patch_cnn_3d.py -d datasets/3D/sampling_patch_3d_v2_15_p9 -e 80 -o models/patch_cnn_3d_v2_15_p9.pt
+epoch 034  train_loss=0.2752  val_loss=0.3191  val_auc=0.9127  val_acc=0.8564
+评估完成!
+  路径上CNN均分: 0.2309
+  随机自由均分: 0.1288
+  路径/随机比值: 1.79x
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  210.1       195.8      -6.8%
+路径长度                  146.8       144.9      -1.4%
+规划时间                   2.85s       9.49s    +232.5%
+python 3D/train_patch_cnn_3d.py -d datasets/3D/sampling_patch_3d_v2_20_p9 -e 80 -o models/patch_cnn_3d_v2_20_p9.pt
+epoch 043  train_loss=0.2512  val_loss=0.3019  val_auc=0.9216  val_acc=0.8650
+评估完成!
+  路径上CNN均分: 0.1915
+  随机自由均分: 0.1110
+  路径/随机比值: 1.72x
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  212.7       194.8      -8.4%
+路径长度                  148.7       144.0      -3.2%
+规划时间                   3.19s       9.65s    +202.3%
+
+python 3D/train_patch_cnn_3d.py -d datasets/3D/sampling_patch_3d_v2_10_p15 -e 80 -o models/patch_cnn_3d_v2_10_p15.pt
+epoch 016  train_loss=0.3206  val_loss=0.3218  val_auc=0.9056  val_acc=0.8474
+评估完成!
+  路径上CNN均分: 0.2040
+  随机自由均分: 0.1452
+  路径/随机比值: 1.40x
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  209.9       197.5      -5.9%
+路径长度                  146.8       146.1      -0.5%
+规划时间                   3.08s       9.13s    +196.1%
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  212.7       201.6      -5.2%
+路径长度                  149.2       148.2      -0.7%
+规划时间                   3.15s       9.32s    +195.9%
+python 3D/train_patch_cnn_3d.py -d datasets/3D/sampling_patch_3d_v2_15_p15 -e 80 -o models/patch_cnn_3d_v2_15_p15.pt
+epoch 023  train_loss=0.2662  val_loss=0.3160  val_auc=0.9118  val_acc=0.8536
+评估完成!
+  路径上CNN均分: 0.2451
+  随机自由均分: 0.2696
+  路径/随机比值: 0.91x
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  214.5       207.8      -3.1%
+路径长度                  147.9       151.8      +2.6%
+规划时间                   3.13s      13.08s    +318.1%
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  214.9       202.1      -6.0%
+路径长度                  147.9       148.5      +0.4%
+规划时间                   3.06s      12.85s    +319.4%
+python 3D/train_patch_cnn_3d.py -d datasets/3D/sampling_patch_3d_v2_20_p15 -e 80 -o models/patch_cnn_3d_v2_20_p15.pt
+epoch 043  train_loss=0.1964  val_loss=0.2678  val_auc=0.9428  val_acc=0.8880
+评估完成!
+  路径上CNN均分: 0.1133
+  随机自由均分: 0.1966
+  路径/随机比值: 0.58x
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  208.7       205.3      -1.6%
+路径长度                  147.4       148.4      +0.6%
+规划时间                   3.29s      11.87s    +260.6%
+指标                       RRT*      CNN-RRT*          改善
+综合能耗                  211.7       214.2      +1.2%
+路径长度                  146.8       151.8      +3.4%
+规划时间                   2.91s      12.68s    +335.8%
+
+
+New-Item -ItemType Directory -Force -Path datasets/scenarios_all | Out-Null
+
+$folders = @(
+    @{Path="datasets/3D/sampling_patch_3d_v2_10/scenarios"; Prefix="thr10_"},
+    @{Path="datasets/3D/sampling_patch_3d_v2_15/scenarios"; Prefix="thr15_"},
+    @{Path="datasets/3D/sampling_patch_3d_v2_20/scenarios"; Prefix="thr20_"}
+)
+foreach ($f in $folders) {
+    Get-ChildItem "$($f.Path)/*.npz" | ForEach-Object {
+        Copy-Item $_.FullName "datasets/scenarios_all/$($f.Prefix)$($_.Name)"
+    }
+}
+
+Write-Host "共 $(@(Get-ChildItem datasets/scenarios_all/*.npz).Length) 个场景文件"
+
+foreach ($ps in @(9, 12, 15)) {
+    python 3D/extract_shards.py -i datasets/scenarios_all -o datasets/scenarios_all_p${ps} --patch-size $ps
+}
+foreach ($ps in @(9, 12, 15)) {
+    python 3D/train_patch_cnn_3d.py -d datasets/scenarios_all_p${ps} -e 80 -o models/patch_cnn_3d_all_p${ps}.pt
+}

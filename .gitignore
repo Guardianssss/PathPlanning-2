@@ -17,3 +17,7 @@ datasets/
 wind_data/
 wind_data_2d/
 3D/fluent_batch/
+kms/
+models/
+pic/
+wenzhang/

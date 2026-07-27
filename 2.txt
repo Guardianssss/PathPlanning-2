@@ -1,0 +1,182 @@
+=== patch_cnn_3d_10_p9.pt ===
+—— 双方均成功的 14 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  219.9       193.9     -11.8%
+路径长度                  150.1       142.4      -5.1%
+规划时间                   2.82s      11.14s    +294.5%
+
+epoch 016  train_loss=0.3206  val_loss=0.3218  val_auc=0.9056  val_acc=0.8474
+
+=== patch_cnn_3d_10_p12.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  214.8       211.1      -1.7%
+路径长度                  147.5       152.9      +3.7%
+规划时间                   3.23s      13.02s    +303.4%
+
+epoch 063  train_loss=0.1779  val_loss=0.2575  val_auc=0.9484  val_acc=0.8965
+
+=== patch_cnn_3d_10_p15.pt ===
+—— 双方均成功的 14 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  205.9       197.0      -4.3%
+路径长度                  144.6       143.5      -0.8%
+规划时间                   2.29s      11.17s    +387.4%
+
+epoch 048  train_loss=0.1924  val_loss=0.2528  val_auc=0.9496  val_acc=0.8920
+
+=== patch_cnn_3d_15_p9.pt ===
+—— 双方均成功的 14 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  214.2       188.1     -12.2%
+路径长度                  145.1       136.8      -5.8%
+规划时间                   2.23s       7.69s    +244.9%
+
+epoch 034  train_loss=0.2752  val_loss=0.3191  val_auc=0.9127  val_acc=0.8564
+
+=== patch_cnn_3d_15_p12.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  217.6       207.6      -4.6%
+路径长度                  148.8       151.6      +1.9%
+规划时间                   3.49s      11.34s    +224.8%
+
+epoch 037  train_loss=0.2261  val_loss=0.2970  val_auc=0.9261  val_acc=0.8676
+
+=== patch_cnn_3d_15_p15.pt ===
+—— 双方均成功的 14 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  214.1       208.3      -2.7%
+路径长度                  144.5       148.2      +2.6%
+规划时间                   2.12s      10.56s    +399.2%
+
+epoch 023  train_loss=0.2662  val_loss=0.3160  val_auc=0.9118  val_acc=0.8536
+
+=== patch_cnn_3d_20_p9.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  205.9       193.5      -6.0%
+路径长度                  144.4       141.8      -1.8%
+规划时间                   2.54s       8.73s    +243.8%
+
+epoch 043  train_loss=0.2512  val_loss=0.3019  val_auc=0.9216  val_acc=0.8650
+
+=== patch_cnn_3d_20_p12.pt ===
+—— 双方均成功的 14 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  192.6       213.5     +10.9%
+路径长度                  139.2       153.4     +10.2%
+规划时间                   2.94s      13.67s    +365.4%
+
+epoch 060  train_loss=0.1583  val_loss=0.2366  val_auc=0.9565  val_acc=0.9053
+
+=== patch_cnn_3d_20_p15.pt ===
+—— 双方均成功的 15 组 ——
+指标                       RRT*      CNN-RRT*          改善
+───────────────────────────────────────────────────
+综合能耗                  221.0       206.0      -6.8%
+路径长度                  149.5       146.7      -1.9%
+规划时间                   2.80s      10.84s    +287.6%
+
+epoch 043  train_loss=0.1964  val_loss=0.2678  val_auc=0.9428  val_acc=0.8880
+
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+
+  路径上样本: 13 个, 均分: 0.2040
+  随机自由样本: 500 个, 均分: 0.1452
+  路径/随机比值: 1.40x
+评估完成!
+  路径上CNN均分: 0.2040
+  随机自由均分: 0.1452
+  路径/随机比值: 1.40x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.2679
+  随机自由样本: 500 个, 均分: 0.3645
+  路径/随机比值: 0.74x
+评估完成!
+  路径上CNN均分: 0.2679
+  随机自由均分: 0.3645
+  路径/随机比值: 0.74x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.2711
+  随机自由样本: 500 个, 均分: 0.3049
+  路径/随机比值: 0.89x
+评估完成!
+  路径上CNN均分: 0.2711
+  随机自由均分: 0.3049
+  路径/随机比值: 0.89x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.2309
+  随机自由样本: 500 个, 均分: 0.1288
+  路径/随机比值: 1.79x
+评估完成!
+  路径上CNN均分: 0.2309
+  随机自由均分: 0.1288
+  路径/随机比值: 1.79x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.1672
+  随机自由样本: 500 个, 均分: 0.1943
+  路径/随机比值: 0.86x
+评估完成!
+  路径上CNN均分: 0.1672
+  随机自由均分: 0.1943
+  路径/随机比值: 0.86x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.2451
+  随机自由样本: 500 个, 均分: 0.2696
+  路径/随机比值: 0.91x
+评估完成!
+  路径上CNN均分: 0.2451
+  随机自由均分: 0.2696
+  路径/随机比值: 0.91x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.1915
+  随机自由样本: 500 个, 均分: 0.1110
+  路径/随机比值: 1.72x
+评估完成!
+  路径上CNN均分: 0.1915
+  随机自由均分: 0.1110
+  路径/随机比值: 1.72x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.2947
+  随机自由样本: 500 个, 均分: 0.2620
+  路径/随机比值: 1.12x
+评估完成!
+  路径上CNN均分: 0.2947
+  随机自由均分: 0.2620
+  路径/随机比值: 1.12x  (越高说明模型越准确)
+---
+D:\UAV\PathPlanning-2\3D\eval_patch_cnn_3d.py:321: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+  ax.legend(fontsize=8)
+  路径上样本: 13 个, 均分: 0.1133
+  随机自由样本: 500 个, 均分: 0.1966
+  路径/随机比值: 0.58x
+评估完成!
+  路径上CNN均分: 0.1133
+  随机自由均分: 0.1966
+  路径/随机比值: 0.58x  (越高说明模型越准确)
+
+

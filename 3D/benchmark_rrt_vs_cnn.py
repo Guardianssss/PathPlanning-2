@@ -127,8 +127,15 @@ def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, runs=3) -> dict
         # —— CNN-RRT* ——
         t0 = time.time()
         planner2 = CNNRRTStar3D(
-            model_path=model_path, n_candidates=50,
-            wind_weight=0.3, cnn_rate=0.8,
+            model_path=model_path,
+            n_candidates=30,
+            candidate_queue_size=6,
+            wind_weight=0.3,
+            cnn_rate=0.60,
+            frontier_rate=0.20,
+            global_rate=0.15,
+            stagnation_steps=100,
+            stagnation_global_rate=0.30,
             map_=map_, start=start, goal=goal, max_sample_step=cnn_steps,
         )
         raw2, info2 = planner2.plan()

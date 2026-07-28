@@ -258,3 +258,10 @@ python demo-3D-complex.py --planner astar --no-show --headwind-weight 1.5 --risk
 | `--no-show` | 不弹出可视化窗口 |
 | `--no-tree` | 不显示采样树 |
 | `--save` | 保存图片 |
+### 3D CNN-RRT* sampling defaults
+
+`CNNRRTStar3D` uses a goal-directed multi-scale frontier sampler by default: 5% direct
+goal samples, 60% CNN-ranked samples, 20% unscored frontier samples, and 15% global
+samples. A CNN batch scores 30 candidates and queues six spatially separated high-score
+points for reuse. If the tree makes no meaningful goal progress for 100 steps, global
+exploration temporarily increases to 30%.

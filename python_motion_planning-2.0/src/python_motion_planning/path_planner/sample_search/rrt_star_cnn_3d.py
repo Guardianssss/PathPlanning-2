@@ -38,16 +38,29 @@ class CNNRRTStar3D(RRTStar):
         model_path: PatchCNN3D checkpoint path.
         n_candidates: Candidate patches scored in each guided sampling step.
         wind_weight: Weight of wind energy in ``distance + weight * energy``.
-        cnn_rate: Probability of using CNN-guided rather than base sampling.
+        cnn_rate: Probability of using queued CNN-ranked samples.
+        frontier_rate: Probability of unscored goal-directed frontier sampling.
+        global_rate: Normal probability of uniform global exploration.
+        candidate_queue_size: Spatially separated candidates retained per inference.
+        stagnation_steps: Steps without goal progress before increasing exploration.
         device: PyTorch inference device.
     """
 
     def __init__(
         self,
         model_path: str | Path,
-        n_candidates: int = 50,
+        n_candidates: int = 30,
         wind_weight: float = 0.3,
-        cnn_rate: float = 0.8,
+        cnn_rate: float = 0.60,
+        frontier_rate: float = 0.20,
+        global_rate: float = 0.15,
+        candidate_queue_size: int = 6,
+        candidate_min_separation: float = 5.0,
+        stagnation_steps: int = 100,
+        stagnation_global_rate: float = 0.30,
+        longitudinal_sigma: float = 15.0,
+        lateral_sigma: float = 6.0,
+        vertical_sigma: float = 4.0,
         device: str = "cpu",
         wind_scale: float = 1.5,
         use_wind_gradient: bool = True,
@@ -65,8 +78,15 @@ class CNNRRTStar3D(RRTStar):
             raise ValueError("n_candidates must be at least 1.")
         if wind_weight < 0:
             raise ValueError("wind_weight must be non-negative.")
-        if not 0.0 <= cnn_rate <= 1.0:
-            raise ValueError("cnn_rate must be between 0 and 1.")
+        sampling_rate = self.goal_sample_rate + cnn_rate + frontier_rate + global_rate
+        if min(cnn_rate, frontier_rate, global_rate) < 0 or sampling_rate > 1.0 + 1e-12:
+            raise ValueError("goal, CNN, frontier, and global sampling rates must be non-negative and sum to at most 1.")
+        if candidate_queue_size < 1 or candidate_queue_size > n_candidates:
+            raise ValueError("candidate_queue_size must be between 1 and n_candidates.")
+        if candidate_min_separation < 0:
+            raise ValueError("candidate_min_separation must be non-negative.")
+        if stagnation_steps < 1 or not global_rate <= stagnation_global_rate <= 1.0:
+            raise ValueError("stagnation settings are invalid.")
         if torch is None or PatchCNN3D is None:
             raise ImportError("PyTorch is required for CNNRRTStar3D.")
 
@@ -74,6 +94,15 @@ class CNNRRTStar3D(RRTStar):
         self.n_candidates = int(n_candidates)
         self.wind_weight = float(wind_weight)
         self.cnn_rate = float(cnn_rate)
+        self.frontier_rate = float(frontier_rate)
+        self.global_rate = float(global_rate)
+        self.candidate_queue_size = int(candidate_queue_size)
+        self.candidate_min_separation = float(candidate_min_separation)
+        self.stagnation_steps = int(stagnation_steps)
+        self.stagnation_global_rate = float(stagnation_global_rate)
+        self.longitudinal_sigma = float(longitudinal_sigma)
+        self.lateral_sigma = float(lateral_sigma)
+        self.vertical_sigma = float(vertical_sigma)
         self.device = device
         self.cruise_speed = float(cruise_speed)
         self.min_ground_speed = float(min_ground_speed)
@@ -97,6 +126,8 @@ class CNNRRTStar3D(RRTStar):
         )
         self._feature_start = None
         self._feature_goal = None
+        self._candidate_queue: list[tuple[float, ...]] = []
+        self._steps_since_goal_progress = 0
 
     def __str__(self) -> str:
         return "CNN-guided RRT* 3D"
@@ -133,38 +164,109 @@ class CNNRRTStar3D(RRTStar):
     def _hybrid_cost(self, p1, p2) -> float:
         return self._euclidean(p1, p2) + self.wind_weight * self._wind_cost(p1, p2)
 
-    def _generate_random_node(self) -> Node:
-        if np.random.random() > self.cnn_rate:
-            return super()._generate_random_node()
+    def _clip_point(self, point: np.ndarray) -> tuple[float, ...]:
+        upper = np.asarray(self.map_.shape, dtype=float) - 0.01
+        clipped = np.clip(point, np.zeros(3), upper)
+        return tuple(float(value) for value in clipped)
 
+    def _frontier_points(self) -> list[tuple[float, ...]]:
+        if not self._tree:
+            return [self.start]
+        parents = {node.parent for node in self._tree.values() if node.parent is not None}
+        leaves = [point for point in self._tree if point not in parents and point != self.goal]
+        return leaves or list(self._tree.keys())
+
+    def _select_frontier(self) -> np.ndarray:
+        frontiers = self._frontier_points()
+        distances = np.asarray([self._euclidean(point, self.goal) for point in frontiers])
+        # Prefer goal-progressing leaves while retaining a non-zero chance for every frontier.
+        scale = max(self.max_dist * 4.0, 1.0)
+        weights = np.exp(-(distances - distances.min()) / scale) + 0.05
+        weights /= weights.sum()
+        return np.asarray(frontiers[int(np.random.choice(len(frontiers), p=weights))], dtype=float)
+
+    def _direction_basis(self, anchor: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        direction = np.asarray(self.goal, dtype=float) - anchor
+        norm = float(np.linalg.norm(direction))
+        forward = direction / norm if norm > 1e-9 else np.asarray([1.0, 0.0, 0.0])
+        reference = np.asarray([0.0, 0.0, 1.0])
+        if abs(float(np.dot(forward, reference))) > 0.9:
+            reference = np.asarray([0.0, 1.0, 0.0])
+        lateral = np.cross(forward, reference)
+        lateral /= np.linalg.norm(lateral)
+        vertical = np.cross(lateral, forward)
+        return forward, lateral, vertical
+
+    def _ellipsoid_candidate(self, anchor: np.ndarray, scale: float = 1.0) -> tuple[float, ...]:
+        forward, lateral, vertical = self._direction_basis(anchor)
+        # A positive longitudinal mean makes the ellipsoid advance instead of oscillating in place.
+        longitudinal = np.random.normal(self.longitudinal_sigma * 0.65, self.longitudinal_sigma * 0.45)
+        offset = (
+            longitudinal * forward
+            + np.random.normal(0.0, self.lateral_sigma) * lateral
+            + np.random.normal(0.0, self.vertical_sigma) * vertical
+        ) * scale
+        return self._clip_point(anchor + offset)
+
+    def _uniform_candidate(self) -> tuple[float, ...]:
+        return tuple(float(np.random.uniform(0.0, size)) for size in self.map_.shape)
+
+    def _build_candidate_pool(self) -> list[tuple[float, ...]]:
+        # Recommended 30-point split: 14 local, 8 medium, 4 long-range, 4 global.
+        proportions = np.asarray([14, 8, 4, 4], dtype=float)
+        counts = np.floor(proportions / proportions.sum() * self.n_candidates).astype(int)
+        for index in range(self.n_candidates - int(counts.sum())):
+            counts[index % len(counts)] += 1
+
+        candidates: list[tuple[float, ...]] = []
+        for count, scale in zip(counts[:3], (0.75, 1.5, 3.0), strict=True):
+            for _ in range(int(count)):
+                candidates.append(self._ellipsoid_candidate(self._select_frontier(), scale))
+        candidates.extend(self._uniform_candidate() for _ in range(int(counts[3])))
+        return candidates
+
+    def _refill_candidate_queue(self) -> None:
         self._ensure_features()
-        width, height, depth = self.map_.shape
-        tree_points = list(self._tree.keys()) if self._tree else []
-        candidates = []
-
-        if len(tree_points) > 5:
-            indices = np.random.choice(len(tree_points), min(5, len(tree_points)), replace=False)
-            centers = [np.asarray(tree_points[index], dtype=float) for index in indices]
-            for _ in range(self.n_candidates):
-                point = centers[np.random.randint(len(centers))] + np.random.randn(3) * 15.0
-                point = np.clip(point, [0, 0, 0], [width - 0.01, height - 0.01, depth - 0.01])
-                candidates.append(tuple(float(value) for value in point))
-        else:
-            for _ in range(self.n_candidates):
-                candidates.append((
-                    float(np.random.uniform(0, width)),
-                    float(np.random.uniform(0, height)),
-                    float(np.random.uniform(0, depth)),
-                ))
-
+        candidates = self._build_candidate_pool()
         patches = [self._extractor.extract_patch(*candidate) for candidate in candidates]
-        batch = torch.from_numpy(np.stack(patches, axis=0)).to(self.device)
+        batch = torch.from_numpy(np.stack(patches, axis=0)).float().to(self.device)
         with torch.inference_mode():
             logits = self._model(batch).squeeze(-1).cpu().numpy()
-        probabilities = 1.0 / (1.0 + np.exp(-np.clip(logits, -15, 15)))
-        probabilities /= probabilities.sum() + 1e-12
-        selected = int(np.random.choice(len(candidates), p=probabilities))
-        return Node(candidates[selected], None, 0, 0)
+
+        selected: list[tuple[float, ...]] = []
+        for index in np.argsort(logits)[::-1]:
+            candidate = candidates[int(index)]
+            if all(self._euclidean(candidate, other) >= self.candidate_min_separation for other in selected):
+                selected.append(candidate)
+            if len(selected) == self.candidate_queue_size:
+                break
+        if len(selected) < self.candidate_queue_size:
+            for index in np.argsort(logits)[::-1]:
+                candidate = candidates[int(index)]
+                if candidate not in selected:
+                    selected.append(candidate)
+                if len(selected) == self.candidate_queue_size:
+                    break
+        self._candidate_queue = selected
+
+    def _generate_random_node(self) -> Node:
+        draw = float(np.random.random())
+        if draw < self.goal_sample_rate:
+            return Node(self.goal, None, 0, 0)
+
+        stalled = self._steps_since_goal_progress >= self.stagnation_steps
+        effective_global_rate = self.stagnation_global_rate if stalled else self.global_rate
+        effective_cnn_rate = max(0.0, self.cnn_rate - (effective_global_rate - self.global_rate))
+
+        if draw < self.goal_sample_rate + effective_cnn_rate:
+            if not self._candidate_queue:
+                self._refill_candidate_queue()
+            return Node(self._candidate_queue.pop(0), None, 0, 0)
+
+        if draw < self.goal_sample_rate + effective_cnn_rate + self.frontier_rate:
+            return Node(self._ellipsoid_candidate(self._select_frontier(), 0.75), None, 0, 0)
+
+        return Node(self._uniform_candidate(), None, 0, 0)
 
     def plan(self):
         """Plan using wind-aware costs while retaining Euclidean goal reachability."""
@@ -172,6 +274,9 @@ class CNNRRTStar3D(RRTStar):
         self._child = ChildTree()
         start_node = Node(self.start, None, 0, 0)
         self._tree[self.start] = start_node
+        self._candidate_queue.clear()
+        self._steps_since_goal_progress = 0
+        best_goal_distance = self._euclidean(self.start, self.goal)
 
         faiss_index = None
         faiss_nodes = None
@@ -186,6 +291,7 @@ class CNNRRTStar3D(RRTStar):
         first_success_step = None
         while not self.stop_func(step, first_success_step, self.max_sample_step):
             step += 1
+            self._steps_since_goal_progress += 1
             random_node = self._generate_random_node()
             if random_node.current in self._tree:
                 continue
@@ -217,6 +323,10 @@ class CNNRRTStar3D(RRTStar):
             new_node.parent = best_parent.current
             new_node.g = best_cost
             self._tree[new_node.current] = new_node
+            goal_distance = self._euclidean(new_node.current, self.goal)
+            if goal_distance < best_goal_distance - 0.5 * self.max_dist:
+                best_goal_distance = goal_distance
+                self._steps_since_goal_progress = 0
             if self.use_faiss:
                 self._faiss_add_node(new_node, faiss_index, faiss_nodes)
 

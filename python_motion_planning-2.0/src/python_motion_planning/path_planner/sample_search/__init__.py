@@ -7,3 +7,4 @@ from .rrt_connect_tangent import *
 from .rrt_connect_tangent3D import *
 from .rrt_star_2d_wind import *
 from .rrt_star_cnn import *
+from .rrt_star_cnn_3d import *

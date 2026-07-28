@@ -71,7 +71,7 @@ def _wind_along_segment_uniform(
 # PathInfo type
 # ---------------------------------------------------------------------------
 
-class CNNRRTStarPathInfoType(RRTStarPathInfoType, total=False):
+class CNNRRTStar2DPathInfoType(RRTStarPathInfoType, total=False):
     raw_path: List[Tuple[float, ...]]
     optimized_path: List[Tuple[float, ...]]
     headwind_cost: float
@@ -86,10 +86,10 @@ class CNNRRTStarPathInfoType(RRTStarPathInfoType, total=False):
 
 
 # ---------------------------------------------------------------------------
-# CNNRRTStar
+# CNNRRTStar2D
 # ---------------------------------------------------------------------------
 
-class CNNRRTStar(RRTStar):
+class CNNRRTStar2D(RRTStar):
     """2D RRT* with CNN-guided sampling and wind-aware cost.
 
     Improvements over vanilla RRT*:
@@ -175,11 +175,11 @@ class CNNRRTStar(RRTStar):
 
     def plan(self) -> PlanResult:
         if self.map_.dim != 2:
-            raise ValueError("CNNRRTStar requires a 2D Grid map.")
+            raise ValueError("CNNRRTStar2D requires a 2D Grid map.")
 
         self.best_results = (
             self.failed_info[0],
-            cast(CNNRRTStarPathInfoType, dict(self.failed_info[1])),
+            cast(CNNRRTStar2DPathInfoType, dict(self.failed_info[1])),
         )
 
         self._tree = {}
@@ -293,7 +293,7 @@ class CNNRRTStar(RRTStar):
                         final_info["expand"] = self._tree
                         self.best_results = final_path, final_info
 
-        best_info = cast(CNNRRTStarPathInfoType, dict(self.best_results[1]))
+        best_info = cast(CNNRRTStar2DPathInfoType, dict(self.best_results[1]))
         best_info["total_step"] = i
         best_info["expand"] = self._tree
         return self.best_results[0], best_info
@@ -458,8 +458,8 @@ class CNNRRTStar(RRTStar):
     def _finalize_path(
         self,
         raw_path: List[Tuple[float, ...]],
-        raw_info: CNNRRTStarPathInfoType,
-    ) -> Tuple[List[Tuple[float, ...]], CNNRRTStarPathInfoType]:
+        raw_info: CNNRRTStar2DPathInfoType,
+    ) -> Tuple[List[Tuple[float, ...]], CNNRRTStar2DPathInfoType]:
         path = list(raw_path)
         if self.post_optimize and _has_wind_2d(self.map_) and len(path) > 2:
             path = self._wind_shortcut_path(path)
@@ -550,15 +550,15 @@ class CNNRRTStar(RRTStar):
         self,
         final_path: List[Tuple[float, ...]],
         raw_path: List[Tuple[float, ...]],
-        raw_info: CNNRRTStarPathInfoType,
-    ) -> CNNRRTStarPathInfoType:
+        raw_info: CNNRRTStar2DPathInfoType,
+    ) -> CNNRRTStar2DPathInfoType:
         totals = self._zero_metrics()
         if len(final_path) > 1:
             for i in range(len(final_path) - 1):
                 prev_point = final_path[i - 1] if i > 0 else None
                 metrics = self._edge_metrics(final_path[i], final_path[i + 1], prev_point)
                 self._accumulate_metrics(totals, metrics)
-        info = cast(CNNRRTStarPathInfoType, dict(raw_info))
+        info = cast(CNNRRTStar2DPathInfoType, dict(raw_info))
         info["raw_path"] = raw_path
         info["optimized_path"] = final_path
         info["length"] = totals["length"]
@@ -590,7 +590,7 @@ class CNNRRTStar(RRTStar):
     def _extract_wind_path_info(self, closed_list: TreeType):
         node = closed_list.get(self.goal)
         if node is None:
-            return [], cast(CNNRRTStarPathInfoType, dict(self.failed_info[1]))
+            return [], cast(CNNRRTStar2DPathInfoType, dict(self.failed_info[1]))
 
         path = [node.current]
         totals = self._zero_metrics()
@@ -604,7 +604,7 @@ class CNNRRTStar(RRTStar):
             path.append(node.current)
         path.reverse()
 
-        info: CNNRRTStarPathInfoType = {
+        info: CNNRRTStar2DPathInfoType = {
             "success": True,
             "start": self.start,
             "goal": self.goal,
@@ -654,3 +654,6 @@ class CNNRRTStar(RRTStar):
     def _accumulate_metrics(self, totals: Dict[str, float], metrics: Dict[str, float]) -> None:
         for key in totals:
             totals[key] += float(metrics.get(key, 0.0))
+
+
+__all__ = ["CNNRRTStar2D", "CNNRRTStar2DPathInfoType"]

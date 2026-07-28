@@ -151,7 +151,7 @@ Training data is produced by a two-stage pipeline. First, a wind-aware A* teache
 
 \subsubsection{Integration with RRT*}
 
-During planning, the CNNRRTStar uses an 80/20~split: with 80\% probability, 50 candidate points are drawn from a Gaussian centered at five randomly chosen existing tree nodes ($\sigma=15$ voxels), scored by the PatchCNN, and one is selected via softmax-weighted sampling. The remaining 20\% of samples are uniform. Parent selection and rewiring use a hybrid cost $c = \|\mathbf{d}\| + 0.3\,E$, preserving convergence while favoring low-energy edges.
+During planning, the CNNRRTStar3D uses an 80/20~split: with 80\% probability, 50 candidate points are drawn from a Gaussian centered at five randomly chosen existing tree nodes ($\sigma=15$ voxels), scored by the PatchCNN, and one is selected via softmax-weighted sampling. The remaining 20\% of samples are uniform. Parent selection and rewiring use a hybrid cost $c = \|\mathbf{d}\| + 0.3\,E$, preserving convergence while favoring low-energy edges.
 
 \subsection{B-Spline Continuous Refinement}\label{sec:refine}
 
@@ -159,12 +159,12 @@ The A* teacher path is grid-discrete (only 26 directions). To produce smooth tra
 
 \subsection{Overall Algorithm}
 
-Algorithm~\ref{alg:cnnrrt} summarizes the CNNRRTStar. The key modifications to standard RRT* are: CNN-biased sampling (Line~2), hybrid wind+Euclidean cost for parent selection (Line~7) and rewiring (Line~9).
+Algorithm~\ref{alg:cnnrrt} summarizes the CNNRRTStar3D. The key modifications to standard RRT* are: CNN-biased sampling (Line~2), hybrid wind+Euclidean cost for parent selection (Line~7) and rewiring (Line~9).
 
 \begin{algorithm}[H]
 \SetAlgoLined
 \SetKwInOut{Input}{input}\SetKwInOut{Output}{output}
-\caption{CNNRRTStar (key modifications)}
+\caption{CNNRRTStar3D (key modifications)}
 \label{alg:cnnrrt}
 \Input{Start $q_{\text{start}}$, Goal $q_{\text{goal}}$, Map, Wind field}
 \Output{Optimized path}
@@ -184,7 +184,7 @@ Initialize tree with $q_{\text{start}}$\;
         }
     }
 }
-\caption{CNNRRTStar with CNN-biased sampling and hybrid cost.}
+\caption{CNNRRTStar3D with CNN-biased sampling and hybrid cost.}
 \end{algorithm}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -202,7 +202,7 @@ The wind-aware A* teacher generates 597 accepted training scenarios across 50 la
 
 \subsubsection{Evaluation Protocol}
 
-We evaluate on a held-out set of 15 random start--goal pairs across 5 maps (3 pairs per map), each pair run with 3 random seeds and best energy recorded. Both RRT* and CNNRRTStar use 3000--5000 iterations. Standard RRT* with Euclidean distance cost is the sole baseline; the CNN-guided variants use a hybrid cost ($\|\mathbf{d}\| + 0.3E$).
+We evaluate on a held-out set of 15 random start--goal pairs across 5 maps (3 pairs per map), each pair run with 3 random seeds and best energy recorded. Both RRT* and CNNRRTStar3D use 3000--5000 iterations. Standard RRT* with Euclidean distance cost is the sole baseline; the CNN-guided variants use a hybrid cost ($\|\mathbf{d}\| + 0.3E$).
 
 \subsection{CNN Discrimination Performance}
 

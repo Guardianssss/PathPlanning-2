@@ -27,29 +27,15 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
-from python_motion_planning.common import Grid, TYPES, Node
-from python_motion_planning.common.utils.child_tree import ChildTree
+from python_motion_planning.common import Grid, TYPES
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
-from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
-    PatchCNN3D,
-    PatchFeatureExtractor3D,
-)
+from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
 from astar_wind_teacher_3d import (
     GRID_BOUNDS,
     GRID_RESOLUTION,
     simplify_path_3d,
     compute_energy_3d,
-    DRAG_FACTOR,
-    CRUISE_SPEED,
-    MIN_GROUND_SPEED,
-    CLIMB_FACTOR,
-    DESCENT_FACTOR,
 )
-
-try:
-    import torch
-except ImportError:
-    torch = None
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -113,211 +99,6 @@ def generate_sg_pair(map_: Grid, rng: np.random.RandomState,
 
 
 # ═══════════════════════════════════════════════════════════════
-# CNN-RRT* 包装
-# ═══════════════════════════════════════════════════════════════
-
-class CNNRRTStar(RRTStar):
-    """RRT* with CNN-guided sampling bias."""
-
-    def __init__(self, model_path: str, n_candidates: int = 50, **kwargs):
-        super().__init__(**kwargs)
-        self.n_candidates = n_candidates
-        self._extractor = None
-        self._model = None
-        self._start_c = None
-        self._goal_c = None
-
-        if torch is None:
-            raise ImportError("PyTorch required")
-        ckpt = torch.load(model_path, map_location="cpu", weights_only=False)
-        state = ckpt.get("state_dict", ckpt)
-        in_ch = state.get("features.0.weight", state).shape[1]
-        self._model = PatchCNN3D(in_channels=in_ch)
-        self._model.load_state_dict(state)
-        self._model.eval()
-        self._extractor = PatchFeatureExtractor3D(wind_scale=1.5, use_wind_gradient=True)
-
-    def _ensure_cnn(self):
-        if self._start_c != self.start or self._goal_c != self.goal:
-            self._extractor.build_full_features(self.map_, self.start, self.goal)
-            self._start_c, self._goal_c = self.start, self.goal
-
-    def _wind_cost(self, p1, p2) -> float:
-        """风场能耗（父节点选择 + 重布线用）。"""
-        import math as _m
-        a, b = np.asarray(p1, dtype=float), np.asarray(p2, dtype=float)
-        d, l = b - a, float(np.linalg.norm(b - a))
-        if l < 1e-9:
-            return 0.0
-        u, dz = d / l, b[2] - a[2]
-        mid = tuple(((a + b) / 2.0).tolist())
-        w = np.asarray(self.map_.wind_at_point(mid), dtype=float)
-        along = float(np.dot(w, u))
-        cross = float(np.linalg.norm(w - along * u))
-        gs = max(MIN_GROUND_SPEED, CRUISE_SPEED + along)
-        va = _m.sqrt(CRUISE_SPEED ** 2 + cross ** 2)
-        e = DRAG_FACTOR * va ** 3 * l / gs
-        return e + (CLIMB_FACTOR * dz if dz > 0 else DESCENT_FACTOR * abs(dz))
-
-    def _hybrid_cost(self, p1, p2, wind_weight=0.3) -> float:
-        """混合代价 = 欧氏距离 + wind_weight × 风场能耗。
-
-        欧氏骨架保证 RRT* 正常收敛，风场项做偏好微调。
-        """
-        return self._euclidean(p1, p2) + wind_weight * self._wind_cost(p1, p2)
-
-    def _euclidean(self, p1, p2) -> float:
-        return float(np.linalg.norm(np.asarray(p1, dtype=float) - np.asarray(p2, dtype=float)))
-
-    def _generate_random_node(self) -> Node:
-        # 80% CNN 局部引导采样，20% 均匀采样（保持探索性）
-        if self._model is None or np.random.random() > 0.8:
-            return super()._generate_random_node()
-
-        self._ensure_cnn()
-
-        # ── 在树节点附近采样（高斯分布），而非全图均匀 ───────
-        candidates = []
-        W, H, D = self.map_.shape
-        tree_keys = list(self.tree.keys()) if hasattr(self, 'tree') and self.tree else None
-
-        if tree_keys and len(tree_keys) > 5:
-            # 从树中随机选 5 个已有节点作为中心
-            centers = [np.array(tree_keys[i], dtype=float)
-                       for i in np.random.choice(len(tree_keys), min(5, len(tree_keys)), replace=False)]
-            for _ in range(self.n_candidates):
-                center = centers[np.random.randint(len(centers))]
-                # 高斯偏移，std = 15（探索半径）
-                pt = center + np.random.randn(3) * 15.0
-                pt = np.clip(pt, [0, 0, 0], [W - 0.01, H - 0.01, D - 0.01])
-                candidates.append((float(pt[0]), float(pt[1]), float(pt[2])))
-        else:
-            # 树还未建立，回退到均匀采样
-            for _ in range(self.n_candidates):
-                candidates.append((
-                    float(np.random.uniform(0, W)),
-                    float(np.random.uniform(0, H)),
-                    float(np.random.uniform(0, D)),
-                ))
-
-        with torch.no_grad():
-            patches = [self._extractor.extract_patch(*c) for c in candidates]
-            batch = torch.from_numpy(np.stack(patches, 0)).float()
-            logits = self._model(batch).squeeze(-1).numpy()
-            probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -15, 15)))
-            probs = probs / (probs.sum() + 1e-12)
-
-        idx = int(np.random.choice(len(candidates), p=probs))
-        return Node(candidates[idx], None, 0, 0)
-
-    def plan(self):
-        """覆盖 RRT*.plan()：父节点选择 + 重布线用风场能耗，目标阈值保持欧氏距离。"""
-        self._tree = {}
-        self._child = ChildTree()
-        start_node = Node(self.start, None, 0, 0)
-        self._tree[self.start] = start_node
-        if self.use_faiss:
-            import faiss
-            faiss_index = faiss.IndexFlatL2(self.dim)
-            faiss_nodes = []
-            self._faiss_add_node(start_node, faiss_index, faiss_nodes)
-
-        i = 0
-        first_success_i = None
-        while True:
-            if self.stop_func(i, first_success_i, self.max_sample_step):
-                break
-            i += 1
-
-            node_rand = self._generate_random_node()
-            if node_rand.current in self._tree:
-                continue
-
-            node_nearest = self._get_nearest_node(self._tree, node_rand,
-                                                  faiss_index if self.use_faiss else None,
-                                                  faiss_nodes if self.use_faiss else None)
-            node_new = self._steer(node_nearest, node_rand)
-            if node_new is None:
-                continue
-            if self.map_.in_collision(
-                self.map_.point_float_to_int(node_nearest.current),
-                self.map_.point_float_to_int(node_new.current)
-            ):
-                continue
-
-            near_nodes = self._get_near_nodes(node_new,
-                                              faiss_index if self.use_faiss else None,
-                                              faiss_nodes if self.use_faiss else None)
-
-            # 父节点选择（混合代价）
-            min_p, min_c = node_nearest, node_nearest.g + self._hybrid_cost(node_nearest.current, node_new.current)
-            for node in near_nodes:
-                if self.map_.in_collision(
-                    self.map_.point_float_to_int(node.current),
-                    self.map_.point_float_to_int(node_new.current)
-                ):
-                    continue
-                c = node.g + self._hybrid_cost(node.current, node_new.current)
-                if c < min_c:
-                    min_p, min_c = node, c
-
-            if self.propagate_cost_to_children:
-                self._child.remove(node_new.parent, node_new.current)
-                self._child.add(min_p.current, node_new.current)
-            node_new.parent = min_p.current
-            node_new.g = min_c
-            self._tree[node_new.current] = node_new
-            if self.use_faiss:
-                self._faiss_add_node(node_new, faiss_index, faiss_nodes)
-
-            # 重布线（混合代价）
-            for node in near_nodes:
-                if node.current == min_p.current:
-                    continue
-                if self.map_.in_collision(
-                    self.map_.point_float_to_int(node.current),
-                    self.map_.point_float_to_int(node_new.current)
-                ):
-                    continue
-                nc = node_new.g + self._hybrid_cost(node_new.current, node.current)
-                if nc < node.g:
-                    if self.propagate_cost_to_children:
-                        self._child.remove(node.parent, node.current)
-                        self._child.add(node_new.current, node.current)
-                    node.parent = node_new.current
-                    node.g = nc
-                    self._tree[node.current] = node
-                    if self.propagate_cost_to_children:
-                        self._propagate_cost_to_children(node)
-
-            # 目标检查（欧氏距离阈值，混合代价）
-            if self._euclidean(node_new.current, self.goal) <= self.max_dist:
-                if not self.map_.in_collision(
-                    self.map_.point_float_to_int(node_new.current),
-                    self.map_.point_float_to_int(self.goal)
-                ):
-                    goal_cost = node_new.g + self._hybrid_cost(node_new.current, self.goal)
-                    if self.goal not in self._tree or goal_cost < self._tree[self.goal].g:
-                        if node_new.current == self.goal:
-                            self._tree[self.goal] = node_new
-                        else:
-                            self._tree[self.goal] = Node(self.goal, node_new.current, goal_cost, 0)
-                        path, length, cost = self.extract_path(self._tree)
-                        if first_success_i is None:
-                            first_success_i = i
-                        self.best_results = path, {
-                            "success": True, "start": self.start, "goal": self.goal,
-                            "length": length, "cost": cost,
-                            "first_success_step": first_success_i, "best_step": i,
-                            "total_step": i, "expand": self._tree,
-                        }
-
-        self.best_results[1]["total_step"] = i
-        self.best_results[1]["expand"] = self._tree
-        return self.best_results
-
-
-# ═══════════════════════════════════════════════════════════════
 # 运行
 # ═══════════════════════════════════════════════════════════════
 
@@ -345,8 +126,9 @@ def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, runs=3) -> dict
 
         # —— CNN-RRT* ——
         t0 = time.time()
-        planner2 = CNNRRTStar(
+        planner2 = CNNRRTStar3D(
             model_path=model_path, n_candidates=50,
+            wind_weight=0.3, cnn_rate=0.8,
             map_=map_, start=start, goal=goal, max_sample_step=cnn_steps,
         )
         raw2, info2 = planner2.plan()

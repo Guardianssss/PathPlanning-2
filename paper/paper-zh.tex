@@ -101,7 +101,7 @@ E = \kappa\, V_a^3\, (L/v_g) \;+\; c_{\text{climb}}\,\Delta z^+ \;+\; c_{\text{d
 
 \subsubsection{与 RRT* 的集成}
 
-规划时，CNNRRTStar 使用 80/20 分割：80\% 概率从五个随机选择的现有树节点为中心的高斯分布（$\sigma=15$ 体素）中抽取 50 个候选点，由 PatchCNN 评分后通过 softmax 加权采样选择一个。剩余 20\% 为均匀采样。父节点选择和重布线使用混合代价 $c = \|\mathbf{d}\| + 0.3\,E$，在保持收敛的同时偏好低能量边。
+规划时，CNNRRTStar3D 使用 80/20 分割：80\% 概率从五个随机选择的现有树节点为中心的高斯分布（$\sigma=15$ 体素）中抽取 50 个候选点，由 PatchCNN 评分后通过 softmax 加权采样选择一个。剩余 20\% 为均匀采样。父节点选择和重布线使用混合代价 $c = \|\mathbf{d}\| + 0.3\,E$，在保持收敛的同时偏好低能量边。
 
 \subsection{B 样条连续精调}
 
@@ -109,12 +109,12 @@ A* 教师路径是网格离散的（仅 26 个方向）。为产生平滑轨迹�
 
 \subsection{总体算法}
 
-算法~\ref{alg:cnnrrt_cn} 总结了 CNNRRTStar。与标准 RRT* 的关键修改为：CNN 偏置采样（第 2 行）、父节点选择的混合风场+欧氏代价（第 7 行）和重布线（第 9 行）。
+算法~\ref{alg:cnnrrt_cn} 总结了 CNNRRTStar3D。与标准 RRT* 的关键修改为：CNN 偏置采样（第 2 行）、父节点选择的混合风场+欧氏代价（第 7 行）和重布线（第 9 行）。
 
 \begin{algorithm}[H]
 \SetAlgoLined
 \SetKwInOut{Input}{输入}\SetKwInOut{Output}{输出}
-\caption{CNNRRTStar（关键修改）}
+\caption{CNNRRTStar3D（关键修改）}
 \label{alg:cnnrrt_cn}
 \Input{起点 $q_{\text{start}}$，终点 $q_{\text{goal}}$，地图，风场}
 \Output{优化路径}
@@ -150,7 +150,7 @@ A* 教师路径是网格离散的（仅 26 个方向）。为产生平滑轨迹�
 
 \subsubsection{评估协议}
 
-我们在 5 个地图上 15 个随机起点--终点对的保留测试集上评估（每地图 3 对），每对运行 3 次随机种子并记录最优能量。RRT* 和 CNNRRTStar 均使用 3000--5000 次迭代。标准 RRT* 使用欧氏距离代价作为基线；CNN 引导变体使用混合代价（$\|\mathbf{d}\| + 0.3E$）。
+我们在 5 个地图上 15 个随机起点--终点对的保留测试集上评估（每地图 3 对），每对运行 3 次随机种子并记录最优能量。RRT* 和 CNNRRTStar3D 均使用 3000--5000 次迭代。标准 RRT* 使用欧氏距离代价作为基线；CNN 引导变体使用混合代价（$\|\mathbf{d}\| + 0.3E$）。
 
 \subsection{CNN 判别性能}
 

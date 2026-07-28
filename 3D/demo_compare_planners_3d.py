@@ -29,28 +29,14 @@ sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 from python_motion_planning.common import Grid, TYPES, Visualizer3D
 from python_motion_planning.path_planner.graph_search.a_star import AStar
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
-from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
-    PatchCNN3D,
-    PatchFeatureExtractor3D,
-)
+from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
 from astar_wind_teacher_3d import (
     WindAStarTeacher3D,
     GRID_BOUNDS,
     GRID_RESOLUTION,
     simplify_path_3d,
     compute_energy_3d,
-    DRAG_FACTOR,
-    CRUISE_SPEED,
-    MIN_GROUND_SPEED,
-    CLIMB_FACTOR,
-    DESCENT_FACTOR,
 )
-
-try:
-    import torch
-    import torch.nn as nn
-except ImportError:
-    torch = None
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -81,97 +67,6 @@ def build_map(buildings: list, wind_npy_path: Path, inflation: int = 1) -> Grid:
     wind_grid = np.where(obs_mask, 0.0, wind_grid)
     map_.set_dense_wind_3d(wind_grid)
     return map_
-
-
-# ═══════════════════════════════════════════════════════════════
-# CNN-guided RRT* wrapper
-# ═══════════════════════════════════════════════════════════════
-
-class CNNRRTStar(RRTStar):
-    """RRT* with CNN-guided sampling bias."""
-
-    def __init__(self, model_path: str, n_candidates: int = 50, **kwargs):
-        super().__init__(**kwargs)
-        self.n_candidates = n_candidates
-        self._cnn_ready = False
-        self._extractor = None
-        self._model = None
-        self._last_start = None
-        self._last_goal = None
-
-        if torch is None:
-            raise ImportError("PyTorch required for CNN-guided RRT*")
-
-        ckpt = torch.load(model_path, map_location="cpu", weights_only=False)
-        state = ckpt.get("state_dict", ckpt)
-        in_ch = state.get("features.0.weight", state).shape[1]
-        self._model = PatchCNN3D(in_channels=in_ch)
-        self._model.load_state_dict(state)
-        self._model.eval()
-        self._extractor = PatchFeatureExtractor3D(
-            wind_scale=1.5, use_wind_gradient=True
-        )
-
-    def _ensure_cnn(self, start, goal):
-        if (self._last_start != start or self._last_goal != goal):
-            self._extractor.build_full_features(self.map_, start, goal)
-            self._last_start = start
-            self._last_goal = goal
-
-    def _wind_cost(self, p1, p2) -> float:
-        """风场能耗（父节点选择 + 重布线用）。"""
-        import math as _m
-        a, b = np.asarray(p1, dtype=float), np.asarray(p2, dtype=float)
-        d, l = b - a, float(np.linalg.norm(b - a))
-        if l < 1e-9:
-            return 0.0
-        u, dz = d / l, b[2] - a[2]
-        mid = tuple(((a + b) / 2.0).tolist())
-        w = np.asarray(self.map_.wind_at_point(mid), dtype=float)
-        along = float(np.dot(w, u))
-        cross = float(np.linalg.norm(w - along * u))
-        gs = max(MIN_GROUND_SPEED, CRUISE_SPEED + along)
-        va = _m.sqrt(CRUISE_SPEED ** 2 + cross ** 2)
-        e = DRAG_FACTOR * va ** 3 * l / gs
-        return e + (CLIMB_FACTOR * dz if dz > 0 else DESCENT_FACTOR * abs(dz))
-
-    def _euclidean(self, p1, p2) -> float:
-        return float(np.linalg.norm(np.asarray(p1, dtype=float) - np.asarray(p2, dtype=float)))
-
-    def _generate_random_node(self) -> Node:
-        """用 CNN 引导在树节点附近采样，80% 局部 + 20% 均匀。"""
-        from python_motion_planning.common import Node as N
-
-        if self._model is None or np.random.random() > 0.8:
-            return super()._generate_random_node()
-
-        self._ensure_cnn(self.start, self.goal)
-        W, H, D = self.map_.shape
-
-        candidates = []
-        tree_keys = list(self.tree.keys()) if hasattr(self, 'tree') and self.tree else None
-        if tree_keys and len(tree_keys) > 5:
-            centers = [np.array(tree_keys[i], dtype=float)
-                       for i in np.random.choice(len(tree_keys), min(5, len(tree_keys)), replace=False)]
-            for _ in range(self.n_candidates):
-                c = centers[np.random.randint(len(centers))] + np.random.randn(3) * 15.0
-                candidates.append((float(np.clip(c[0], 0, W - 0.01)),
-                                   float(np.clip(c[1], 0, H - 0.01)),
-                                   float(np.clip(c[2], 0, D - 0.01))))
-        else:
-            for _ in range(self.n_candidates):
-                candidates.append((float(np.random.uniform(0, W)),
-                                   float(np.random.uniform(0, H)),
-                                   float(np.random.uniform(0, D))))
-
-        with torch.no_grad():
-            patches = [self._extractor.extract_patch(*c) for c in candidates]
-            batch = torch.from_numpy(np.stack(patches, 0)).float()
-            logits = self._model(batch).squeeze(-1).numpy()
-            probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -15, 15)))
-            probs /= probs.sum() + 1e-12
-
-        return N(candidates[int(np.random.choice(len(candidates), p=probs))], None, 0, 0)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -221,9 +116,11 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
         if not model_path:
             print("  [SKIP CNN_RRTStar] 未指定模型路径")
             return None, float("inf"), 0, False
-        planner = CNNRRTStar(
+        planner = CNNRRTStar3D(
             model_path=model_path,
             n_candidates=50,
+            wind_weight=0.3,
+            cnn_rate=0.8,
             map_=map_, start=start, goal=goal,
             max_sample_step=max_step,
         )

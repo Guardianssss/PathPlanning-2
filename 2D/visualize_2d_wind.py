@@ -49,7 +49,7 @@ from python_motion_planning.path_planner.hybrid_search.voronoi_planner import (
 from python_motion_planning.path_planner.sample_search.rrt_star_2d_wind import (
     WindAwareRRTStar2D,
 )
-from python_motion_planning.path_planner.sample_search.rrt_star_cnn import CNNRRTStar
+from python_motion_planning.path_planner.sample_search.rrt_star_cnn import CNNRRTStar2D
 from astar_wind_teacher import WindAStarTeacher, simplify_path, compute_energy
 
 from wind_io import load_wind_data_2d, list_wind_data_files_2d, DEFAULT_WIND_DATA_2D_DIR
@@ -198,7 +198,7 @@ def run_planner(
             raw_path = simplify_path(raw_path, map_=map_)
 
     elif name == "cnn-rrt":
-        planner = CNNRRTStar(
+        planner = CNNRRTStar2D(
             map_=map_, start=start, goal=goal,
             max_sample_step=max_sample_step,
             use_nn_patch_sample=False,

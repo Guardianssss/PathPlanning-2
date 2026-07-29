@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +129,9 @@ class CNNRRTStar3D(RRTStar):
         self._feature_goal = None
         self._candidate_queue: list[tuple[float, ...]] = []
         self._steps_since_goal_progress = 0
+        self.cnn_inference_calls = 0
+        self.cnn_inference_time = 0.0
+        self.feature_extraction_time = 0.0
 
     def __str__(self) -> str:
         return "CNN-guided RRT* 3D"
@@ -228,10 +232,15 @@ class CNNRRTStar3D(RRTStar):
     def _refill_candidate_queue(self) -> None:
         self._ensure_features()
         candidates = self._build_candidate_pool()
+        feature_t0 = time.perf_counter()
         patches = [self._extractor.extract_patch(*candidate) for candidate in candidates]
+        self.feature_extraction_time += time.perf_counter() - feature_t0
         batch = torch.from_numpy(np.stack(patches, axis=0)).float().to(self.device)
+        inference_t0 = time.perf_counter()
         with torch.inference_mode():
             logits = self._model(batch).squeeze(-1).cpu().numpy()
+        self.cnn_inference_time += time.perf_counter() - inference_t0
+        self.cnn_inference_calls += 1
 
         selected: list[tuple[float, ...]] = []
         for index in np.argsort(logits)[::-1]:
@@ -276,6 +285,9 @@ class CNNRRTStar3D(RRTStar):
         self._tree[self.start] = start_node
         self._candidate_queue.clear()
         self._steps_since_goal_progress = 0
+        self.cnn_inference_calls = 0
+        self.cnn_inference_time = 0.0
+        self.feature_extraction_time = 0.0
         best_goal_distance = self._euclidean(self.start, self.goal)
 
         faiss_index = None

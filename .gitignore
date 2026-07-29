@@ -7,7 +7,6 @@ __pycache__/
 # Generated figures and reports
 *.png
 *.docx
-*.csv
 *.zip
 *.trn
 

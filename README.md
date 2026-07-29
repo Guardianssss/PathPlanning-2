@@ -265,3 +265,14 @@ goal samples, 60% CNN-ranked samples, 20% unscored frontier samples, and 15% glo
 samples. A CNN batch scores 30 candidates and queues six spatially separated high-score
 points for reuse. If the tree makes no meaningful goal progress for 100 steps, global
 exploration temporarily increases to 30%.
+
+The batch benchmark keeps A* comparisons optional. Enable either planner independently,
+or enable both at once:
+
+```bash
+python 3D/benchmark_rrt_vs_cnn.py --astar
+python 3D/benchmark_rrt_vs_cnn.py --teacher
+python 3D/benchmark_rrt_vs_cnn.py --all-planners
+```
+
+`--no-astar` and `--no-teacher` explicitly disable the corresponding optional planner.

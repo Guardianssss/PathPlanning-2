@@ -153,3 +153,57 @@ def test_build_map_accepts_new_float32_nan_obstacle_field(tmp_path: Path) -> Non
     grid = generator.build_map([building], wind_path)
     assert np.isfinite(grid._dense_wind_3d).all()
     assert np.count_nonzero(grid.type_map.data == generator.TYPES.OBSTACLE) == 27
+
+
+def test_quality_thresholds_and_ratio_rounding() -> None:
+    assert generator.classify_quality(0.0049, 0.005, 0.02) == "neutral"
+    assert generator.classify_quality(0.005, 0.005, 0.02) == "weak"
+    assert generator.classify_quality(0.02, 0.005, 0.02) == "strong"
+    assert generator.ratio_targets(8, (0.25, 0.30, 0.45)) == {
+        "neutral": 2,
+        "weak": 2,
+        "strong": 4,
+    }
+    totals = {quality: 0 for quality in generator.QUALITY_CLASSES}
+    for index in range(1000):
+        targets = generator.ratio_targets(
+            8, (0.25, 0.30, 0.45), allocation_key=f"case-{index}"
+        )
+        for quality, count in targets.items():
+            totals[quality] += count
+    assert totals["neutral"] == 2000
+    assert abs(totals["weak"] / 8000 - 0.30) < 0.02
+    assert abs(totals["strong"] / 8000 - 0.45) < 0.02
+
+
+def test_quality_selector_keeps_endpoint_pairs_across_winds() -> None:
+    case_ids = ["building_sparse_0000__u2", "building_sparse_0000__u5"]
+    candidates = []
+    for index, quality in enumerate(
+        ["neutral", "neutral", "weak", "weak", "strong", "strong", "strong", "strong"]
+    ):
+        candidates.append({
+            case_id: {
+                "pair_id": f"pair-{index}",
+                "quality_class": quality,
+                "energy_saving_ratio": index / 100,
+            }
+            for case_id in case_ids
+        })
+    selected = generator.select_paired_candidates(
+        candidates, case_ids, 8, (0.25, 0.30, 0.45), "stratified"
+    )
+    assert len(selected) == 8
+    assert all(
+        candidate[case_ids[0]]["pair_id"] == candidate[case_ids[1]]["pair_id"]
+        for candidate in selected
+    )
+    for case_id in case_ids:
+        counts = {
+            quality: sum(
+                candidate[case_id]["quality_class"] == quality
+                for candidate in selected
+            )
+            for quality in generator.QUALITY_CLASSES
+        }
+        assert counts == {"neutral": 2, "weak": 2, "strong": 4}

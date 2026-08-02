@@ -14,11 +14,11 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
-from python_motion_planning.common import Grid, TYPES
-from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
-    CHANNEL_NAMES, FEATURE_VERSION, PatchFeatureExtractor3D,
+from python_motion_planning.common import Grid, TYPES  # noqa: E402
+from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
+    PatchFeatureExtractor3D,
 )
-from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION
+from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION  # noqa: E402
 
 
 def reconstruct_map(scenario):
@@ -36,8 +36,44 @@ def _unique_path_points(path, map_):
     for point in path:
         voxel = tuple(int(round(value)) for value in point[:3])
         if voxel not in seen and map_.is_expandable(voxel):
-            seen.add(voxel); result.append(voxel)
+            seen.add(voxel)
+            result.append(voxel)
     return result, seen
+
+
+def _subsample_path_points(path_points, features, max_count):
+    """Keep endpoints, turns, difficult cells, then fill uniformly along the path."""
+    if max_count is None or len(path_points) <= max_count:
+        return path_points
+    points = np.asarray(path_points, dtype=int)
+    selected = {0, len(points) - 1}
+    if len(points) > 2:
+        before = np.sign(points[1:-1] - points[:-2])
+        after = np.sign(points[2:] - points[1:-1])
+        selected.update(int(index + 1) for index in np.flatnonzero(np.any(before != after, axis=1)))
+
+    remaining = np.asarray([index for index in range(len(points)) if index not in selected])
+    difficult_quota = max(0, (max_count - len(selected)) // 2)
+    if len(remaining) and difficult_quota:
+        coordinates = tuple(points[remaining].T)
+        clearance = features[1][coordinates]
+        wind_strength = np.linalg.norm(features[2:5][(slice(None), *coordinates)], axis=0)
+        obstacle_order = remaining[np.argsort(clearance, kind="stable")]
+        wind_order = remaining[np.argsort(-wind_strength, kind="stable")]
+        for index in np.concatenate((obstacle_order, wind_order)):
+            selected.add(int(index))
+            if len(selected) >= min(max_count, 2 + difficult_quota):
+                break
+
+    if len(selected) < max_count:
+        uniform = np.linspace(0, len(points) - 1, max_count, dtype=int)
+        selected.update(int(index) for index in uniform)
+    if len(selected) > max_count:
+        mandatory = {0, len(points) - 1}
+        extras = sorted(selected - mandatory)
+        keep = np.linspace(0, len(extras) - 1, max_count - len(mandatory), dtype=int)
+        selected = mandatory | {extras[index] for index in keep}
+    return [path_points[index] for index in sorted(selected)]
 
 
 def _candidate_pool(map_):
@@ -54,11 +90,13 @@ def select_hard_negatives(path_points, positives, candidates, features, goal, co
     candidate_set = set(candidates)
 
     def add(points, quota):
-        points = list(points); rng.shuffle(points)
+        points = list(points)
+        rng.shuffle(points)
         for point in points:
             if point not in candidate_set or point in positives or point in selected_set:
                 continue
-            selected.append(point); selected_set.add(point)
+            selected.append(point)
+            selected_set.add(point)
             if len(selected) >= quota:
                 break
 
@@ -107,7 +145,10 @@ def select_hard_negatives(path_points, positives, candidates, features, goal, co
     return selected[:count]
 
 
-def extract_scenario(scenario, extractor, map_, candidates, rng, negatives_per_positive=3.0):
+def extract_scenario(
+    scenario, extractor, map_, candidates, rng, negatives_per_positive=3.0,
+    max_positives_per_scenario=128,
+):
     if "teacher_raw_path" not in scenario:
         raise KeyError("Scenario lacks teacher_raw_path; legacy datasets must be regenerated.")
     start, goal = tuple(scenario["start"]), tuple(scenario["goal"])
@@ -115,6 +156,11 @@ def extract_scenario(scenario, extractor, map_, candidates, rng, negatives_per_p
     if not path_points:
         return None
     features = extractor.build_full_features(map_, start, goal)
+    path_points = _subsample_path_points(
+        path_points, features,
+        None if max_positives_per_scenario == 0 else max_positives_per_scenario,
+    )
+    positive_set = set(path_points)
     negative_count = int(round(len(path_points) * negatives_per_positive))
     negatives = select_hard_negatives(
         path_points, positive_set, candidates, features, np.asarray(goal), negative_count, rng
@@ -126,7 +172,12 @@ def extract_scenario(scenario, extractor, map_, candidates, rng, negatives_per_p
         np.zeros(len(negatives), dtype=np.float32),
     ))
     order = rng.permutation(len(labels))
-    return patches[order], labels[order]
+    quality_names = ("neutral", "weak", "strong")
+    quality = str(scenario.get("quality_class", "neutral"))
+    if quality not in quality_names:
+        raise ValueError(f"Invalid scenario quality class: {quality!r}")
+    quality_codes = np.full(len(labels), quality_names.index(quality), dtype=np.int8)
+    return patches[order], labels[order], quality_codes[order]
 
 
 def main():
@@ -137,10 +188,18 @@ def main():
     parser.add_argument("--patch-size", type=int, choices=(9, 12, 15), default=12)
     parser.add_argument("--wind-reference-speed", type=float, default=15.0)
     parser.add_argument("--negatives-per-positive", type=float, default=3.0)
+    parser.add_argument(
+        "--max-positives-per-scenario",
+        type=int,
+        default=128,
+        help="每个教师场景最多提取的正样本数；0表示不限制",
+    )
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if args.negatives_per_positive <= 0:
         parser.error("--negatives-per-positive must be positive")
+    if args.max_positives_per_scenario < 0:
+        parser.error("--max-positives-per-scenario cannot be negative")
     output = Path(args.output or f"datasets/shards_3d_12ch_p{args.patch_size}_seed{args.seed}")
     for split in ("train", "val", "test"):
         (output / split).mkdir(parents=True, exist_ok=True)
@@ -149,23 +208,36 @@ def main():
         wind_reference_speed=args.wind_reference_speed,
     )
     rng = np.random.RandomState(args.seed)
-    buffers = {split: [[], []] for split in ("train", "val", "test")}
+    buffers = {split: [[], [], []] for split in ("train", "val", "test")}
     shard_indices = {split: 0 for split in buffers}
 
     def flush(split, force=False):
-        features, labels = buffers[split]
+        features, labels, qualities = buffers[split]
         total = sum(len(array) for array in labels)
         if not features or (not force and total < args.shard_size):
             return
-        x, y = np.concatenate(features), np.concatenate(labels)
+        x, y, q = np.concatenate(features), np.concatenate(labels), np.concatenate(qualities)
         while len(y) >= args.shard_size or (force and len(y)):
             take = min(args.shard_size, len(y))
             path = output / split / f"shard-{shard_indices[split]:04d}.npz"
-            np.savez_compressed(path, features=x[:take], labels=y[:take])
-            shard_indices[split] += 1; x, y = x[take:], y[take:]
-        buffers[split] = ([x] if len(y) else [], [y] if len(y) else [])
+            np.savez_compressed(
+                path, features=x[:take], labels=y[:take], quality_codes=q[:take]
+            )
+            shard_indices[split] += 1
+            x, y, q = x[take:], y[take:], q[take:]
+        buffers[split] = (
+            [x] if len(y) else [], [y] if len(y) else [], [q] if len(y) else []
+        )
 
     scenario_count = sample_count = 0
+    quality_scenarios = {
+        split: {quality: 0 for quality in ("neutral", "weak", "strong")}
+        for split in buffers
+    }
+    quality_samples = {
+        split: {quality: 0 for quality in ("neutral", "weak", "strong")}
+        for split in buffers
+    }
     started = time.time()
     for scenario_file in sorted(Path(args.input).glob("*.npz")):
         scenarios = np.load(scenario_file, allow_pickle=True)["scenarios"].tolist()
@@ -179,17 +251,29 @@ def main():
                 raise ValueError(f"Invalid or missing scenario split: {split!r}")
             extracted = extract_scenario(
                 scenario, extractor, map_, candidates, rng, args.negatives_per_positive
+                , args.max_positives_per_scenario
             )
             if extracted is None:
                 continue
-            x, y = extracted
-            buffers[split][0].append(x); buffers[split][1].append(y)
-            scenario_count += 1; sample_count += len(y); flush(split)
+            x, y, q = extracted
+            buffers[split][0].append(x)
+            buffers[split][1].append(y)
+            buffers[split][2].append(q)
+            quality = str(scenario.get("quality_class", "neutral"))
+            quality_scenarios[split][quality] += 1
+            quality_samples[split][quality] += len(y)
+            scenario_count += 1
+            sample_count += len(y)
+            flush(split)
     for split in buffers:
         flush(split, force=True)
     config = {
         **extractor.feature_config,
         "negatives_per_positive": args.negatives_per_positive,
+        "max_positives_per_scenario": args.max_positives_per_scenario,
+        "quality_code_names": ["neutral", "weak", "strong"],
+        "quality_scenarios": quality_scenarios,
+        "quality_samples": quality_samples,
         "negative_strategy": "near_path+goal_matched+energy_hard+obstacle_near",
         "input": str(Path(args.input).resolve()), "seed": args.seed,
         "scenario_count": scenario_count, "sample_count": sample_count,

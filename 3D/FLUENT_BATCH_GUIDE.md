@@ -140,15 +140,20 @@ python 3D/visualize_fluent_building_wind.py \
 
 ### 制作三维训练数据集
 
-`--num-maps`表示几何模型数量，每个模型会保留全部指定风速；设置为0表示使用
-所有完整模型。同一建筑的2/5/8 m/s工况始终划入相同的train或val集合。
+`--num-maps`表示三类合计的几何模型数量，每个模型会保留全部指定风速；设置为0
+表示使用所有完整模型。同一建筑的2/5/8 m/s工况使用相同起终点，并始终划入
+相同的train、val或test集合。每个场景同时保存距离最短A*基线、相对节能率和
+neutral/weak/strong质量标签。
 
 ```bash
 # 当前只有稀疏风场时
 python 3D/generate_dataset_3d.py \
   --mesh-family sparse --wind-speeds 2 5 8 \
   --qc-policy velocity-usable --require-complete-winds \
-  --num-maps 0 --accepted-per-case 12 --max-tries-per-map 300 \
+  --num-maps 0 --accepted-per-case 8 --max-tries-per-map 300 \
+  --quality-policy stratified --quality-ratios 0.25 0.30 0.45 \
+  --candidate-multiplier 2 \
+  --validation-fraction 0.2 --test-fraction 0.2 \
   --workers 2 --seed 42 \
   --output datasets/scenarios_3d_sparse_u258_seed42
 
@@ -156,13 +161,19 @@ python 3D/generate_dataset_3d.py \
 python 3D/generate_dataset_3d.py \
   --mesh-family sparse normal dense --wind-speeds 2 5 8 \
   --qc-policy velocity-usable --require-complete-winds \
-  --num-maps 0 --accepted-per-case 12 --max-tries-per-map 300 \
+  --num-maps 0 --accepted-per-case 8 --max-tries-per-map 300 \
+  --quality-policy stratified --quality-ratios 0.25 0.30 0.45 \
+  --candidate-multiplier 2 \
+  --validation-fraction 0.2 --test-fraction 0.2 \
   --workers 2 --seed 42 \
   --output datasets/scenarios_3d_all_u258_seed42
 ```
 
-中断后使用相同命令并增加 `--skip-existing`。16 GB内存建议最多使用2个教师进程；
-如果出现换页或内存不足，改为 `--workers 1`。
+`candidate-multiplier=1/2/3`分别表示每个建筑先计算8/16/24组配对候选；倍数越高，
+质量比例越容易达到目标，但教师计算量近似同比增长。建议先用2；只做流程测试时使用
+`--quality-policy annotate --candidate-multiplier 1`。中断后使用相同命令并增加
+`--skip-existing`。16 GB内存建议最多使用2个教师进程；如果出现换页或内存不足，
+改为 `--workers 1`。
 
 场景生成后提取PatchCNN shard：
 
@@ -170,8 +181,14 @@ python 3D/generate_dataset_3d.py \
 python 3D/extract_shards.py \
   --input datasets/scenarios_3d_all_u258_seed42/scenarios \
   --output datasets/shards_3d_all_u258_seed42 \
-  --shard-size 3000 --patch-size 9 --seed 42
+  --shard-size 3000 --patch-size 9 \
+  --max-positives-per-scenario 128 --seed 42
 ```
+
+输出目录中的`quality_distribution.json`按split、建筑密度和风速记录场景质量分布；
+shard中的`quality_codes`及`extract_config.json`记录最终Patch级质量分布。
+默认仅对训练集执行25%/30%/45%的质量分层，验证集和测试集保留自然分布；如需
+三者全部分层，可增加`--no-quality-stratify-train-only`。
 
 ---
 

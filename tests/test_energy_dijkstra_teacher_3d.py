@@ -1,7 +1,6 @@
 """Correctness tests for the minimum-energy 3D dataset teacher."""
 
 import heapq
-import math
 import sys
 import unittest
 from pathlib import Path
@@ -13,9 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "3D"))
 sys.path.insert(0, str(ROOT / "python_motion_planning-2.0" / "src"))
 
-from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
-from python_motion_planning.common import Grid
-from python_motion_planning.common.wind.uav_energy_3d import DEFAULT_UAV_ENERGY_MODEL_3D
+from energy_dijkstra_teacher_3d import (  # noqa: E402
+    EnergyAStarTeacher3D,
+    EnergyDijkstraTeacher3D,
+)
+from python_motion_planning.common import Grid  # noqa: E402
+from python_motion_planning.common.wind.uav_energy_3d import (  # noqa: E402
+    DEFAULT_UAV_ENERGY_MODEL_3D,
+)
 
 
 class EnergyDijkstraTeacher3DTests(unittest.TestCase):
@@ -81,6 +85,21 @@ class EnergyDijkstraTeacher3DTests(unittest.TestCase):
         expected = model.mass_kg * model.gravity_m_s2 / model.climb_efficiency
         self.assertAlmostEqual(climb["climb_energy"], expected, places=12)
         self.assertEqual(descent["climb_energy"], 0.0)
+
+    def test_admissible_astar_matches_exact_dijkstra(self):
+        map_ = self.make_map((5, -2, 1), size=6)
+        args = dict(map_=map_, start=(0, 1, 0), goal=(5, 4, 3), diagonal=True)
+        dijkstra_path, dijkstra_info = EnergyDijkstraTeacher3D(**args).plan()
+        astar_path, astar_info = EnergyAStarTeacher3D(**args).plan()
+        self.assertAlmostEqual(astar_info["cost"], dijkstra_info["cost"], places=10)
+        self.assertAlmostEqual(
+            DEFAULT_UAV_ENERGY_MODEL_3D.path_energy(astar_path, map_),
+            DEFAULT_UAV_ENERGY_MODEL_3D.path_energy(dijkstra_path, map_),
+            places=10,
+        )
+        self.assertLessEqual(
+            len(astar_info["expand"]), len(dijkstra_info["expand"])
+        )
 
 
 if __name__ == "__main__":

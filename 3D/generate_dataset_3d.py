@@ -3,10 +3,10 @@
 3D 数据集生成 v2 — 高多样性 + 场景文件 + 可重提取
 
 流程:
-  Step 1 [本脚本]: 能耗 Dijkstra 教师 → 保存场景文件 (.npz + metadata)
+  Step 1 [本脚本]: 精确能耗 A* 教师 → 保存场景文件 (.npz + metadata)
   Step 2 [extract_shards.py]: 读场景文件 → 提取 patch → 导出 shard
 
-Step 2 可在模型结构改变后重新运行, 无需重跑 Dijkstra 教师。
+Step 2 可在模型结构改变后重新运行, 无需重跑能耗教师。
 """
 
 from __future__ import annotations
@@ -32,7 +32,10 @@ from python_motion_planning.common import Grid, TYPES  # noqa: E402
 from python_motion_planning.common.wind.uav_energy_3d import (  # noqa: E402
     DEFAULT_UAV_ENERGY_MODEL_3D,
 )
-from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D  # noqa: E402
+from energy_dijkstra_teacher_3d import (  # noqa: E402
+    DistanceAStarTeacher3D,
+    EnergyAStarTeacher3D,
+)
 from planning_common_3d import (  # noqa: E402
     GRID_BOUNDS,
     GRID_RESOLUTION,
@@ -410,9 +413,9 @@ def generate_sg_pair(map_: Grid, rng: np.random.RandomState,
 # ── 规划 ───────────────────────────────────────────────────
 
 def run_teacher(map_, start, goal):
-    # Dataset labels deliberately use h=0: exact global minimum on the finite
-    # 26-neighbour directed grid graph under the shared UAV energy edge model.
-    planner = EnergyDijkstraTeacher3D(
+    # The conservative aerodynamic/climb lower bound keeps A* globally exact
+    # on the same finite directed graph while avoiding many Dijkstra expansions.
+    planner = EnergyAStarTeacher3D(
         map_=map_, start=start, goal=goal, diagonal=True,
     )
     raw, info = planner.plan()
@@ -425,78 +428,282 @@ def run_teacher(map_, start, goal):
     return raw, energy, True
 
 
-# ── 单地图处理（可并行） ─────────────────────────────────
+# ── 距离基线与质量分层 ───────────────────────────────────
 
-def _process_one_map(json_path_str: str, wind_path_str: str, cfg: dict, split: str):
-    """返回 (scenario_list, csv_rows)。scenario_list 为可保存的路径数据。"""
-    import json as _j
-    jp, wp = Path(json_path_str), Path(wind_path_str)
-    with jp.open(encoding="utf-8") as f:
-        buildings = _j.load(f).get("buildings", [])
+QUALITY_CLASSES = ("neutral", "weak", "strong")
+
+
+def run_distance_teacher(map_, start, goal):
+    planner = DistanceAStarTeacher3D(
+        map_=map_, start=start, goal=goal, diagonal=True,
+    )
+    raw, info = planner.plan()
+    info = dict(info)
+    if not info.get("success"):
+        return None, float("inf"), False
+    return raw, float(info["length"]), True
+
+
+def classify_quality(
+    energy_saving_ratio: float,
+    neutral_max_saving: float,
+    strong_min_saving: float,
+) -> str:
+    if energy_saving_ratio < neutral_max_saving:
+        return "neutral"
+    if energy_saving_ratio < strong_min_saving:
+        return "weak"
+    return "strong"
+
+
+def path_quality_metrics(
+    teacher_path, distance_path, map_, teacher_energy: float,
+    neutral_max_saving: float, strong_min_saving: float,
+) -> dict[str, float | bool | str]:
+    teacher = np.asarray(teacher_path, dtype=float)
+    distance = np.asarray(distance_path, dtype=float)
+    distance_energy = compute_energy_3d(distance, map_)
+    tolerance = 1e-7 * max(1.0, distance_energy)
+    if teacher_energy > distance_energy + tolerance:
+        raise RuntimeError(
+            "Energy teacher is worse than the distance baseline under the same wind."
+        )
+    saving = max(0.0, distance_energy - teacher_energy)
+    saving_ratio = saving / max(distance_energy, 1e-12)
+    teacher_voxels = {tuple(int(round(v)) for v in point[:3]) for point in teacher}
+    distance_voxels = {tuple(int(round(v)) for v in point[:3]) for point in distance}
+    union = teacher_voxels | distance_voxels
+    jaccard = len(teacher_voxels & distance_voxels) / max(1, len(union))
+    if len(teacher) and len(distance):
+        distances = np.linalg.norm(
+            teacher[:, None, :3] - distance[None, :, :3], axis=-1
+        )
+        max_deviation = float(
+            max(np.min(distances, axis=1).max(), np.min(distances, axis=0).max())
+        )
+    else:
+        max_deviation = float("inf")
+    return {
+        "distance_path_energy": float(distance_energy),
+        "energy_saving": float(saving),
+        "energy_saving_ratio": float(saving_ratio),
+        "path_identical": bool(np.array_equal(teacher, distance)),
+        "path_jaccard": float(jaccard),
+        "path_max_deviation": max_deviation,
+        "teacher_path_length": float(
+            np.linalg.norm(np.diff(teacher[:, :3], axis=0), axis=1).sum()
+        ),
+        "quality_class": classify_quality(
+            saving_ratio, neutral_max_saving, strong_min_saving
+        ),
+    }
+
+
+def ratio_targets(
+    total: int,
+    ratios: tuple[float, float, float],
+    allocation_key: str | None = None,
+) -> dict[str, int]:
+    """Integer quotas with deterministic cross-case stochastic rounding."""
+    raw = np.asarray(ratios, dtype=float) * total
+    counts = np.floor(raw).astype(int)
+    remainder = total - int(counts.sum())
+    fractions = raw - counts
+    if allocation_key is None:
+        order = np.argsort(-fractions, kind="stable")
+        for index in order[:remainder]:
+            counts[index] += 1
+    else:
+        rng = np.random.RandomState(_stable_case_seed(0, allocation_key))
+        available = fractions.copy()
+        for _ in range(remainder):
+            probabilities = available / available.sum()
+            index = int(rng.choice(len(counts), p=probabilities))
+            counts[index] += 1
+            available[index] = 0.0
+    return dict(zip(QUALITY_CLASSES, (int(value) for value in counts), strict=True))
+
+
+def select_paired_candidates(
+    candidates: list[dict[str, dict]],
+    case_ids: list[str],
+    target: int,
+    ratios: tuple[float, float, float],
+    policy: str,
+) -> list[dict[str, dict]]:
+    """Greedily satisfy each wind case's quality quotas with paired endpoints."""
+    if policy == "annotate" or len(candidates) <= target:
+        return candidates[:target]
+    desired = {
+        case_id: ratio_targets(target, ratios, allocation_key=case_id)
+        for case_id in case_ids
+    }
+    actual = {
+        case_id: {quality: 0 for quality in QUALITY_CLASSES}
+        for case_id in case_ids
+    }
+    remaining = list(candidates)
+    selected: list[dict[str, dict]] = []
+    while remaining and len(selected) < target:
+        def score(candidate: dict[str, dict]) -> tuple[int, float]:
+            unmet = 0
+            gain = 0.0
+            for case_id in case_ids:
+                scenario = candidate[case_id]
+                quality = str(scenario["quality_class"])
+                unmet += int(actual[case_id][quality] < desired[case_id][quality])
+                gain += float(scenario["energy_saving_ratio"])
+            return unmet, gain
+
+        best_index = max(range(len(remaining)), key=lambda index: score(remaining[index]))
+        chosen = remaining.pop(best_index)
+        selected.append(chosen)
+        for case_id in case_ids:
+            actual[case_id][str(chosen[case_id]["quality_class"])] += 1
+    return selected
+
+
+# ── 单建筑多风速处理（可并行） ───────────────────────────
+
+def _process_geometry_group(
+    case_payloads: list[dict], cfg: dict, split: str,
+) -> tuple[dict[str, list[dict]], dict[str, list[dict]], dict[str, dict[str, int]]]:
+    first = case_payloads[0]
+    geometry_path = Path(first["geometry_path"])
+    with geometry_path.open(encoding="utf-8") as stream:
+        buildings = json.load(stream).get("buildings", [])
     if not buildings:
-        raise ValueError(f"几何元数据没有建筑：{jp}")
+        raise ValueError(f"几何元数据没有建筑：{geometry_path}")
 
-    parsed = _parse_wind_name(wp)
-    if parsed is None:
-        raise ValueError(f"无法解析风场工况名：{wp.name}")
-    geometry_id, family, _, wind_speed = parsed
-    case_id = wp.stem
-
-    map_ = build_map(buildings, wp)
-    case_seed = _stable_case_seed(cfg["seed"], case_id)
+    geometry_id = str(first["geometry_id"])
+    family = str(first["family"])
+    maps = {
+        str(payload["case_id"]): build_map(buildings, Path(payload["wind_path"]))
+        for payload in case_payloads
+    }
+    case_ids = [str(payload["case_id"]) for payload in case_payloads]
+    case_seed = _stable_case_seed(cfg["seed"], geometry_id)
     rng = np.random.RandomState(case_seed)
+    target = int(cfg["accepted_per_case"])
+    effective_quality_policy = (
+        "annotate"
+        if split != "train" and cfg["quality_stratify_train_only"]
+        else cfg["quality_policy"]
+    )
+    pool_target = (
+        target
+        if effective_quality_policy == "annotate"
+        else max(target, int(math.ceil(target * cfg["candidate_multiplier"])))
+    )
+    candidates: list[dict[str, dict]] = []
+    attempts = 0
+    reference_map = maps[case_ids[0]]
+    obstacle_maps = {
+        case_id: (map_.type_map.data != TYPES.FREE).astype(np.int8)
+        for case_id, map_ in maps.items()
+    }
 
-    scenarios, csv_rows = [], []
-    accepted = 0
-    goal_n = cfg["accepted_per_map"]
-    max_t = cfg["max_tries"]
-
-    # 将 wind 和 obstacle 数据保存一次（每 map）
-    wind_3d = map_._dense_wind_3d
-    obs_3d = (map_.type_map.data != TYPES.FREE).astype(np.int8)
-
-    for _ in range(max_t):
-        if accepted >= goal_n:
-            break
-        sg = generate_sg_pair(map_, rng)
+    while attempts < cfg["max_tries"] and len(candidates) < pool_target:
+        attempts += 1
+        sg = generate_sg_pair(reference_map, rng)
         if sg is None:
             continue
         label, start, goal = sg
-
-        teacher_path, teacher_e, t_ok = run_teacher(map_, start, goal)
-        if not t_ok:
+        distance_path, distance_length, distance_ok = run_distance_teacher(
+            reference_map, start, goal
+        )
+        if not distance_ok:
             continue
-        accepted += 1
-        scenarios.append({
-            "map_name": case_id,
-            "geometry_id": geometry_id,
-            "mesh_family": family,
-            "wind_speed_mps": wind_speed,
-            "case_seed": case_seed,
-            "label": label,
-            "start": list(start), "goal": list(goal),
-            "teacher_raw_path": np.asarray(teacher_path, dtype=float),
-            "wind_map": wind_3d, "obstacle_map": obs_3d,
-            "energy_teacher": float(teacher_e),
-            "teacher_energy": float(teacher_e),
-            "teacher_objective": "pure_uav_energy",
-            "teacher_search": "dijkstra_h0_26_neighbor_grid",
-            "teacher_global_optimum_scope": "finite_directed_26_neighbor_grid_graph",
-            "split": split,
-        })
-        csv_rows.append({
-            "map": case_id,
-            "geometry_id": geometry_id,
-            "mesh_family": family,
-            "wind_speed_mps": wind_speed,
-            "label": label,
-            "start": str(start), "goal": str(goal),
-            "teacher_energy": f"{teacher_e:.1f}",
-            "split": split,
-        })
+        paired: dict[str, dict] = {}
+        pair_id = f"{geometry_id}__pair{len(candidates):04d}"
+        complete = True
+        for payload in case_payloads:
+            case_id = str(payload["case_id"])
+            map_ = maps[case_id]
+            teacher_path, teacher_energy, teacher_ok = run_teacher(map_, start, goal)
+            if not teacher_ok:
+                complete = False
+                break
+            metrics = path_quality_metrics(
+                teacher_path,
+                distance_path,
+                map_,
+                teacher_energy,
+                cfg["neutral_max_saving"],
+                cfg["strong_min_saving"],
+            )
+            paired[case_id] = {
+                "map_name": case_id,
+                "geometry_id": geometry_id,
+                "mesh_family": family,
+                "wind_speed_mps": payload["wind_speed"],
+                "case_seed": case_seed,
+                "pair_id": pair_id,
+                "label": label,
+                "start": list(start),
+                "goal": list(goal),
+                "teacher_raw_path": np.asarray(teacher_path, dtype=np.float32),
+                "distance_raw_path": np.asarray(distance_path, dtype=np.float32),
+                "distance_path_length": float(distance_length),
+                "wind_map": map_._dense_wind_3d,
+                "obstacle_map": obstacle_maps[case_id],
+                "energy_teacher": float(teacher_energy),
+                "teacher_energy": float(teacher_energy),
+                **metrics,
+                "teacher_objective": "pure_uav_energy",
+                "teacher_search": "astar_admissible_energy_26_neighbor_grid",
+                "teacher_global_optimum_scope": (
+                    "finite_directed_26_neighbor_grid_graph"
+                ),
+                "distance_search": "astar_26_neighbor_grid",
+                "split": split,
+            }
+        if complete:
+            candidates.append(paired)
 
-    print(f"  [{case_id}] accepted={accepted}/{goal_n}, seed={case_seed}")
-    return scenarios, csv_rows
+    selected = select_paired_candidates(
+        candidates,
+        case_ids,
+        target,
+        tuple(cfg["quality_ratios"]),
+        effective_quality_policy,
+    )
+    scenarios_by_case = {
+        case_id: [candidate[case_id] for candidate in selected]
+        for case_id in case_ids
+    }
+    rows_by_case: dict[str, list[dict]] = {}
+    quality_counts: dict[str, dict[str, int]] = {}
+    for case_id, scenarios in scenarios_by_case.items():
+        counts = {quality: 0 for quality in QUALITY_CLASSES}
+        rows = []
+        for scenario in scenarios:
+            counts[str(scenario["quality_class"])] += 1
+            rows.append({
+                "map": case_id,
+                "geometry_id": geometry_id,
+                "mesh_family": family,
+                "wind_speed_mps": scenario["wind_speed_mps"],
+                "pair_id": scenario["pair_id"],
+                "label": scenario["label"],
+                "start": str(tuple(scenario["start"])),
+                "goal": str(tuple(scenario["goal"])),
+                "teacher_energy": f'{scenario["teacher_energy"]:.6f}',
+                "distance_path_energy": f'{scenario["distance_path_energy"]:.6f}',
+                "energy_saving_ratio": f'{scenario["energy_saving_ratio"]:.8f}',
+                "path_identical": scenario["path_identical"],
+                "path_jaccard": f'{scenario["path_jaccard"]:.8f}',
+                "path_max_deviation": f'{scenario["path_max_deviation"]:.6f}',
+                "quality_class": scenario["quality_class"],
+                "split": split,
+            })
+        rows_by_case[case_id] = rows
+        quality_counts[case_id] = counts
+        print(
+            f"  [{case_id}] selected={len(scenarios)}/{target}, quality={counts}, "
+            f"paired_pool={len(candidates)}, seed={case_seed}"
+        )
+    return scenarios_by_case, rows_by_case, quality_counts
 
 
 # ── 主流程 ─────────────────────────────────────────────────
@@ -530,7 +737,7 @@ def main() -> int:
         "-n",
         "--num-maps",
         type=int,
-        default=50,
+        default=0,
         help="几何模型数量；每个模型保留全部选定风速，0表示全部",
     )
     p.add_argument("--output", default=None)
@@ -539,11 +746,43 @@ def main() -> int:
         "--accepted-per-case",
         dest="accepted_per_map",
         type=int,
-        default=12,
+        default=8,
         help="每个几何-风速工况接受的场景数",
     )
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--max-tries-per-map", type=int, default=300)
+    p.add_argument(
+        "--max-tries-per-map",
+        type=int,
+        default=300,
+        help="每个建筑生成完整多风速候选组的最大尝试次数",
+    )
+    p.add_argument(
+        "--quality-policy",
+        choices=["annotate", "stratified"],
+        default="stratified",
+        help="仅标注质量，或从候选池按质量比例选择配对场景",
+    )
+    p.add_argument(
+        "--quality-ratios",
+        nargs=3,
+        type=float,
+        metavar=("NEUTRAL", "WEAK", "STRONG"),
+        default=[0.25, 0.30, 0.45],
+    )
+    p.add_argument(
+        "--quality-stratify-train-only",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="仅平衡训练集质量；验证集和测试集保留自然分布",
+    )
+    p.add_argument("--neutral-max-saving", type=float, default=0.005)
+    p.add_argument("--strong-min-saving", type=float, default=0.02)
+    p.add_argument(
+        "--candidate-multiplier",
+        type=float,
+        default=2.0,
+        help="分层选择前生成的配对候选数倍数；越大越接近目标比例但越耗时",
+    )
     p.add_argument("--validation-fraction", type=float, default=0.2)
     p.add_argument("--test-fraction", type=float, default=0.2)
     p.add_argument("--workers", type=int, default=1)
@@ -557,6 +796,14 @@ def main() -> int:
         raise ValueError("--num-maps不能为负数")
     if args.accepted_per_map <= 0 or args.max_tries_per_map <= 0:
         raise ValueError("场景数量和最大尝试次数必须大于0")
+    if args.candidate_multiplier < 1.0:
+        raise ValueError("--candidate-multiplier不能小于1")
+    if any(value < 0 for value in args.quality_ratios) or not math.isclose(
+        sum(args.quality_ratios), 1.0, abs_tol=1e-9
+    ):
+        raise ValueError("--quality-ratios必须非负且总和为1")
+    if not 0 <= args.neutral_max_saving < args.strong_min_saving:
+        raise ValueError("质量阈值必须满足0 <= neutral < strong")
     if args.workers <= 0:
         raise ValueError("--workers必须大于0")
     if not 0.0 <= args.validation_fraction < 1.0:
@@ -615,6 +862,36 @@ def main() -> int:
         f"CFD cases={len(cases)}, validation geometries={len(validation_ids)}, "
         f"test geometries={len(test_ids)}"
     )
+    train_pool_per_geometry = (
+        args.accepted_per_map
+        if args.quality_policy == "annotate"
+        else int(math.ceil(args.accepted_per_map * args.candidate_multiplier))
+    )
+    split_counts = {
+        split: len([case for case in cases if split_for(case) == split])
+        for split in ("train", "val", "test")
+    }
+    split_geometry_counts = {
+        split: len({
+            case.geometry_id for case in cases if split_for(case) == split
+        })
+        for split in ("train", "val", "test")
+    }
+    planned_energy_runs = split_counts["train"] * train_pool_per_geometry
+    planned_distance_runs = split_geometry_counts["train"] * train_pool_per_geometry
+    for split in ("val", "test"):
+        multiplier = (
+            args.accepted_per_map
+            if args.quality_stratify_train_only else train_pool_per_geometry
+        )
+        planned_energy_runs += split_counts[split] * multiplier
+        planned_distance_runs += split_geometry_counts[split] * multiplier
+    print(
+        f"planned selected scenarios={len(cases) * args.accepted_per_map}, "
+        f"train paired candidates/geometry={train_pool_per_geometry}, "
+        f"planned energy teacher runs={planned_energy_runs}, "
+        f"distance baseline runs={planned_distance_runs}"
+    )
     if not cases:
         print("[ERROR] 没有满足文件名、几何元数据和QC条件的风场")
         return 1
@@ -634,7 +911,7 @@ def main() -> int:
     scenario_dir.mkdir(exist_ok=True)
 
     config = {
-        "schema_version": 3,
+        "schema_version": 4,
         "stage": "scenario_generation",
         "dataset": "scenarios_3d",
         "grid_bounds": GRID_BOUNDS,
@@ -642,7 +919,7 @@ def main() -> int:
         "grid_resolution_m": GRID_RESOLUTION,
         "grid_max_bounds_exclusive": True,
         "teacher_objective": "pure_uav_energy",
-        "teacher_search": "dijkstra_h0_26_neighbor_grid",
+        "teacher_search": "astar_admissible_energy_26_neighbor_grid",
         "teacher_path_field": "teacher_raw_path",
         "seed": args.seed,
         "mesh_families": args.mesh_family,
@@ -658,6 +935,15 @@ def main() -> int:
         "test_fraction": args.test_fraction,
         "split_unit": "building_geometry",
         "accepted_per_case": args.accepted_per_map,
+        "paired_wind_endpoints": True,
+        "distance_baseline": "astar_26_neighbor_grid",
+        "quality_policy": args.quality_policy,
+        "quality_stratify_train_only": args.quality_stratify_train_only,
+        "quality_classes": list(QUALITY_CLASSES),
+        "quality_ratios": dict(zip(QUALITY_CLASSES, args.quality_ratios, strict=True)),
+        "neutral_max_energy_saving_ratio": args.neutral_max_saving,
+        "strong_min_energy_saving_ratio": args.strong_min_saving,
+        "candidate_multiplier": args.candidate_multiplier,
         "n_directions": len(DIR_CFG),
         "n_heights": len(HEIGHTS),
         "energy_model": vars(DEFAULT_UAV_ENERGY_MODEL_3D),
@@ -690,21 +976,38 @@ def main() -> int:
         )
 
     cfg = {
-        "accepted_per_map": args.accepted_per_map,
+        "accepted_per_case": args.accepted_per_map,
         "max_tries": args.max_tries_per_map,
         "seed": args.seed,
+        "quality_policy": args.quality_policy,
+        "quality_stratify_train_only": args.quality_stratify_train_only,
+        "quality_ratios": args.quality_ratios,
+        "neutral_max_saving": args.neutral_max_saving,
+        "strong_min_saving": args.strong_min_saving,
+        "candidate_multiplier": args.candidate_multiplier,
     }
-    pending: list[DatasetCase] = []
+    cases_by_geometry: dict[str, list[DatasetCase]] = {}
+    for case in cases:
+        cases_by_geometry.setdefault(case.geometry_id, []).append(case)
+    pending_case_ids: set[str] = set()
     skipped = 0
     for case in cases:
         scenario_path = scenario_dir / f"{case.case_id}.npz"
         if args.skip_existing and scenario_path.is_file():
             skipped += 1
         else:
-            pending.append(case)
+            pending_case_ids.add(case.case_id)
+    pending_groups = [
+        sorted(group, key=lambda case: case.wind_speed or -1.0)
+        for group in cases_by_geometry.values()
+        if any(case.case_id in pending_case_ids for case in group)
+    ]
 
     print(f"Output: {out_dir}")
-    print(f"Pending cases={len(pending)}, skipped_existing={skipped}")
+    print(
+        f"Pending geometries={len(pending_groups)}, "
+        f"pending cases={len(pending_case_ids)}, skipped_existing={skipped}"
+    )
     started = time.time()
     all_csv: list[dict] = []
     summary_path = out_dir / "summary.csv"
@@ -714,63 +1017,102 @@ def main() -> int:
     generated_files: list[Path] = []
     generated_counts: list[int] = []
     failed: list[tuple[str, str]] = []
+    generated_quality = {quality: 0 for quality in QUALITY_CLASSES}
 
-    def save_result(case: DatasetCase, scenarios: list, rows: list[dict]) -> None:
-        all_csv.extend(rows)
-        if not scenarios:
-            return
-        scenario_path = scenario_dir / f"{case.case_id}.npz"
-        np.savez_compressed(scenario_path, scenarios=np.asarray(scenarios, dtype=object))
-        generated_files.append(scenario_path)
-        generated_counts.append(len(scenarios))
-        print(f"  Saved {scenario_path.name} ({len(scenarios)} scenarios)")
+    def group_payload(group: list[DatasetCase]) -> list[dict]:
+        return [
+            {
+                "geometry_path": str(case.geometry_path),
+                "wind_path": str(case.wind_path),
+                "case_id": case.case_id,
+                "geometry_id": case.geometry_id,
+                "family": case.family,
+                "wind_speed": case.wind_speed,
+            }
+            for case in group
+        ]
+
+    def save_group(result) -> None:
+        scenarios_by_case, rows_by_case, quality_counts = result
+        for case_id, scenarios in scenarios_by_case.items():
+            if case_id not in pending_case_ids:
+                continue
+            all_csv[:] = [row for row in all_csv if row.get("map") != case_id]
+            all_csv.extend(rows_by_case[case_id])
+            if not scenarios:
+                continue
+            scenario_path = scenario_dir / f"{case_id}.npz"
+            np.savez_compressed(
+                scenario_path, scenarios=np.asarray(scenarios, dtype=object)
+            )
+            generated_files.append(scenario_path)
+            generated_counts.append(len(scenarios))
+            for quality, count in quality_counts[case_id].items():
+                generated_quality[quality] += count
+            print(f"  Saved {scenario_path.name} ({len(scenarios)} scenarios)")
 
     if args.workers == 1:
-        for position, case in enumerate(pending, 1):
-            print(f"\n[{position}/{len(pending)}] {case.case_id}")
+        for position, group in enumerate(pending_groups, 1):
+            geometry_id = group[0].geometry_id
+            print(f"\n[{position}/{len(pending_groups)}] {geometry_id}")
             try:
-                scenarios, rows = _process_one_map(
-                    str(case.geometry_path),
-                    str(case.wind_path),
-                    cfg,
-                    split_for(case),
+                save_group(
+                    _process_geometry_group(
+                        group_payload(group), cfg, split_for(group[0])
+                    )
                 )
-                save_result(case, scenarios, rows)
             except Exception as exc:
-                failed.append((case.case_id, str(exc)))
+                failed.append((geometry_id, str(exc)))
                 print(f"  [FAIL] {exc}")
     else:
         with ProcessPoolExecutor(max_workers=args.workers) as executor:
             futures = {
                 executor.submit(
-                    _process_one_map,
-                    str(case.geometry_path),
-                    str(case.wind_path),
+                    _process_geometry_group,
+                    group_payload(group),
                     cfg,
-                    split_for(case),
-                ): case
-                for case in pending
+                    split_for(group[0]),
+                ): group[0].geometry_id
+                for group in pending_groups
             }
             for future in as_completed(futures):
-                case = futures[future]
+                geometry_id = futures[future]
                 try:
-                    scenarios, rows = future.result()
-                    save_result(case, scenarios, rows)
+                    save_group(future.result())
                 except Exception as exc:
-                    failed.append((case.case_id, str(exc)))
-                    print(f"  [{case.case_id}] FAIL: {exc}")
+                    failed.append((geometry_id, str(exc)))
+                    print(f"  [{geometry_id}] FAIL: {exc}")
 
     if all_csv:
+        fieldnames = list(dict.fromkeys(
+            key for row in all_csv for key in row
+        ))
         with summary_path.open("w", newline="", encoding="utf-8-sig") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(all_csv[0]))
+            writer = csv.DictWriter(stream, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(all_csv)
+
+    quality_distribution: dict[str, dict[str, int]] = {}
+    for row in all_csv:
+        quality = row.get("quality_class")
+        if quality not in QUALITY_CLASSES:
+            continue
+        key = f'{row.get("split", "unknown")}:{row.get("mesh_family", "unknown")}:u{row.get("wind_speed_mps", "unknown")}'
+        bucket = quality_distribution.setdefault(
+            key, {name: 0 for name in QUALITY_CLASSES}
+        )
+        bucket[str(quality)] += 1
+    (out_dir / "quality_distribution.json").write_text(
+        json.dumps(quality_distribution, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
 
     scenario_count = sum(generated_counts)
     print(f"\n{'=' * 60}")
     print(
         f"Done! {time.time() - started:.0f}s  Generated cases: {len(generated_files)}  "
-        f"Scenarios: {scenario_count}  Failed: {len(failed)}"
+        f"Scenarios: {scenario_count}  Quality: {generated_quality}  "
+        f"Failed: {len(failed)}"
     )
     for case_id, error in failed:
         print(f"  [FAILED] {case_id}: {error}")

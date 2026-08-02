@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-从场景文件提取训练 shard — 无需重跑 A*。
+从场景文件提取训练 shard — 无需重跑能耗 Dijkstra 教师。
 
 在修改模型结构（通道数、patch 大小等）后只需重新运行此脚本。
 
@@ -22,11 +22,11 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
-from python_motion_planning.common import Grid, TYPES
-from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
+from python_motion_planning.common import Grid, TYPES  # noqa: E402
+from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
     PatchFeatureExtractor3D,
 )
-from astar_wind_teacher_3d import GRID_BOUNDS, GRID_RESOLUTION
+from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION  # noqa: E402
 
 
 def _reconstruct_map(scenario: dict) -> Grid:
@@ -47,7 +47,7 @@ def extract_samples_from_scenario(
     pos_neg_ratio: float = 3.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """从单个场景提取 (features, labels)。"""
-    path = scenario["teacher_path"]
+    path = scenario["teacher_raw_path"]
     start = tuple(scenario["start"])
     goal = tuple(scenario["goal"])
 
@@ -105,19 +105,7 @@ def main():
 
     # ── 1. 自动生成输出目录（若未指定） ──
     if args.output is None:
-        # 尝试从场景文件夹的父目录读取 config.json 获取阈值
-        scene_parent = Path(args.input).parent
-        meta_path = scene_parent / "config.json"
-        thr_str = "0.10"   # 默认值
-        if meta_path.exists():
-            try:
-                import json as _json
-                with meta_path.open() as f:
-                    meta = _json.load(f)
-                    thr_str = str(meta.get("cost_threshold", 0.10))
-            except Exception:
-                pass
-        out_dir = Path(f"datasets/shards_3d_thr{thr_str}_seed{args.seed}")
+        out_dir = Path(f"datasets/shards_3d_energy_teacher_seed{args.seed}")
     else:
         out_dir = Path(args.output)
 
@@ -148,29 +136,27 @@ def main():
     print(f"输出目录: {out_dir}")
 
     rng = np.random.RandomState(args.seed)
-    shard_idx_train, shard_idx_val = 0, 0
-    buf_f, buf_l = [], []
+    shard_indices = {False: 0, True: 0}
+    buffers: dict[bool, dict[str, list[np.ndarray]]] = {
+        False: {"features": [], "labels": []},
+        True: {"features": [], "labels": []},
+    }
 
     # ── 4. 内部刷写函数（与原逻辑完全一致） ──
     def _flush(is_val: bool):
-        nonlocal shard_idx_train, shard_idx_val, buf_f, buf_l
-        if not buf_f:
+        buffer = buffers[is_val]
+        if not buffer["features"]:
             return
-        f = np.concatenate(buf_f, 0)
-        l = np.concatenate(buf_l, 0)
+        f = np.concatenate(buffer["features"], 0)
+        labels = np.concatenate(buffer["labels"], 0)
         d = val_dir if is_val else train_dir
-        idx = shard_idx_val if is_val else shard_idx_train
-        np.savez_compressed(d / f"shard-{idx:04d}.npz", features=f, labels=l)
-        if is_val:
-            shard_idx_val += 1
-        else:
-            shard_idx_train += 1
-        buf_f, buf_l = [], []
+        idx = shard_indices[is_val]
+        np.savez_compressed(d / f"shard-{idx:04d}.npz", features=f, labels=labels)
+        shard_indices[is_val] += 1
+        buffer["features"].clear()
+        buffer["labels"].clear()
 
     # ── 5. 初始化提取器（使用传入参数） ──
-    from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
-        PatchFeatureExtractor3D,
-    )
     extractor = PatchFeatureExtractor3D(
         patch_size=args.patch_size,
         wind_scale=args.wind_scale,
@@ -178,7 +164,8 @@ def main():
     )
 
     t0 = time.time()
-    n_total = 0
+    n_scenarios = 0
+    n_samples = 0
 
     # ── 6. 主循环（与原逻辑完全一致，仅修改提取器初始化位置） ──
     for sf in scene_files:
@@ -196,17 +183,19 @@ def main():
                 continue
 
             n_sc_ok += 1
-            n_total += 1
-            buf_f.append(feats)
-            buf_l.append(labs)
+            n_scenarios += 1
+            n_samples += len(feats)
+            buffer = buffers[is_val]
+            buffer["features"].append(feats)
+            buffer["labels"].append(labs)
 
-            if sum(f.shape[0] for f in buf_f) >= args.shard_size:
+            if sum(f.shape[0] for f in buffer["features"]) >= args.shard_size:
                 _flush(is_val)
 
         print(f"  ok={n_sc_ok}")
 
-    if buf_f:
-        _flush(False)
+    _flush(False)
+    _flush(True)
 
     elapsed = time.time() - t0
 
@@ -221,19 +210,26 @@ def main():
             "input_scenario_dir": str(Path(args.input).resolve()),
             "output_dir": str(out_dir.resolve()),
         },
-        "scene_metadata": scene_meta,   # 包含 cost_threshold, grid_bounds, patch_size 等
+        "scene_metadata": scene_meta,
         "statistics": {
-            "total_samples": n_total,
-            "train_shards": shard_idx_train,
-            "val_shards": shard_idx_val,
+            "total_scenarios": n_scenarios,
+            "total_samples": n_samples,
+            "train_shards": shard_indices[False],
+            "val_shards": shard_indices[True],
         },
     }
     with (out_dir / "extract_config.json").open("w", encoding="utf-8") as f:
         json.dump(config_out, f, indent=2, ensure_ascii=False)
 
     print(f"\n{'=' * 60}")
-    print(f"Done! {elapsed:.0f}s  Total scenarios: {n_total}")
-    print(f"Train shards: {shard_idx_train}, Val shards: {shard_idx_val}")
+    print(
+        f"Done! {elapsed:.0f}s  Total scenarios: {n_scenarios}  "
+        f"Total samples: {n_samples}"
+    )
+    print(
+        f"Train shards: {shard_indices[False]}, "
+        f"Val shards: {shard_indices[True]}"
+    )
     print(f"元数据已保存: {out_dir / 'extract_config.json'}")
 
 if __name__ == "__main__":

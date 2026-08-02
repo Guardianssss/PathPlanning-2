@@ -86,6 +86,17 @@ class RRTStar(RRT):
     def __str__(self) -> str:
         return "RRT*"
 
+    def _edge_cost(self, p1, p2) -> float:
+        """Optimization cost; subclasses may replace it without changing geometry."""
+        return self.get_cost(p1, p2)
+
+    def _spatial_distance(self, p1, p2) -> float:
+        """Geometric distance used for radii and goal reachability."""
+        return self.get_cost(p1, p2)
+
+    def _path_edge_cost(self, p1, p2) -> float:
+        return self._edge_cost(p1, p2)
+
     def plan(self) -> PlanResult:
         """
         RRT* path planning algorithm implementation.
@@ -140,7 +151,7 @@ class RRTStar(RRT):
 
             # Choose parent with minimum cost
             min_parent = node_nearest
-            min_cost = node_nearest.g + self.get_cost(node_nearest.current, node_new.current)
+            min_cost = node_nearest.g + self._edge_cost(node_nearest.current, node_new.current)
 
             for node in near_nodes:
                 if self.map_.in_collision(
@@ -148,7 +159,7 @@ class RRTStar(RRT):
                     self.map_.point_float_to_int(node_new.current)
                     ):
                     continue
-                cost = node.g + self.get_cost(node.current, node_new.current)
+                cost = node.g + self._edge_cost(node.current, node_new.current)
                 if cost < min_cost:
                     min_parent = node
                     min_cost = cost
@@ -174,7 +185,7 @@ class RRTStar(RRT):
                     ):
                     continue
 
-                new_cost = node_new.g + self.get_cost(node_new.current, node.current)
+                new_cost = node_new.g + self._edge_cost(node_new.current, node.current)
                 if new_cost < node.g:
                     if self.propagate_cost_to_children:
                         self._child.remove(node.parent, node.current)
@@ -188,13 +199,13 @@ class RRTStar(RRT):
                         self._propagate_cost_to_children(node)
 
             # Check goal connection
-            dist_to_goal = self.get_cost(node_new.current, self.goal)
+            dist_to_goal = self._spatial_distance(node_new.current, self.goal)
             if dist_to_goal <= self.max_dist:
                 if not self.map_.in_collision(
                     self.map_.point_float_to_int(node_new.current), 
                     self.map_.point_float_to_int(self.goal)
                     ):
-                    goal_cost = node_new.g + dist_to_goal
+                    goal_cost = node_new.g + self._edge_cost(node_new.current, self.goal)
                     if self.goal not in self._tree or goal_cost < self._tree[self.goal].g:
                         if node_new.current == self.goal:
                             self._tree[self.goal] = node_new
@@ -261,7 +272,7 @@ class RRTStar(RRT):
         else:
             # brute force radius search
             for node in self._tree.values():
-                if self.get_cost(node.current, node_new.current) <= radius:
+                if self._spatial_distance(node.current, node_new.current) <= radius:
                     near_nodes.append(node)
 
         return near_nodes
@@ -282,7 +293,7 @@ class RRTStar(RRT):
 
             if node_child is not None:
                 old_g = node_child.g
-                node_child.g = node.g + self.get_cost(
+                node_child.g = node.g + self._edge_cost(
                     node.current, node_child.current
                 )
                 if not math.isclose(node_child.g, old_g):

@@ -1,9 +1,9 @@
 """
-测试 PatchCNN3D 模型效果：CNN 评分 vs A* 教师路径对比
+测试 PatchCNN3D 模型效果：CNN 评分 vs 能耗 Dijkstra 教师路径
 
 验证方式：
   1. 加载 Fluent 地图 + 风场
-  2. 用 A* 教师找出最优路径
+  2. 用能耗 Dijkstra 教师找出离散全局最优路径
   3. 用训练好的 CNN 给大量随机点评分
   4. 对比：CNN 高分区是否与教师路径重合
 
@@ -41,13 +41,8 @@ from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d impo
     PatchFeatureExtractor3D,
 )
 
-from astar_wind_teacher_3d import (
-    WindAStarTeacher3D,
-    GRID_BOUNDS,
-    GRID_RESOLUTION,
-    simplify_path_3d,
-    compute_energy_3d,
-)
+from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
+from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d
 
 try:
     import matplotlib
@@ -90,15 +85,16 @@ def build_map(json_path: Path, wind_npy_path: Path) -> Grid:
 
 
 def run_teacher(map_, start, goal):
-    """运行风场 A* 教师。"""
-    planner = WindAStarTeacher3D(map_=map_, start=start, goal=goal, diagonal=True)
+    """运行能耗 Dijkstra 教师。"""
+    planner = EnergyDijkstraTeacher3D(
+        map_=map_, start=start, goal=goal, diagonal=True,
+    )
     raw_path, info = planner.plan()
     info = dict(info)
     if not info.get("success"):
         return None, None, float("inf"), None
-    path = simplify_path_3d(raw_path, map_=map_)
-    energy = compute_energy_3d(path, map_)
-    return raw_path, path, energy, info.get("expand")
+    energy = compute_energy_3d(raw_path, map_)
+    return raw_path, raw_path, energy, info.get("expand")
 
 
 def main():
@@ -147,7 +143,7 @@ def main():
     print(f"  Grid: {W}x{H}x{D}, 障碍物: {n_obs}")
 
     # 2. 确定起终点
-    print("\n[2/4] 运行 A* 教师...")
+    print("\n[2/4] 运行能耗 Dijkstra 教师...")
     if args.start and args.goal:
         start = tuple(args.start)
         goal = tuple(args.goal)

@@ -127,9 +127,16 @@ class BasePathPlanner(ABC):
         while node.current != start:
             node_parent = closed_list.get(node.parent)
             length += self.map_.get_distance(node.current, node_parent.current)
-            cost += self.get_cost(node.current, node_parent.current)
+            # Edge costs may be directed (wind, climb versus descent).  Path
+            # reconstruction walks goal -> start, but cost must be evaluated
+            # in the flown parent -> child direction.
+            cost += self._path_edge_cost(node_parent.current, node.current)
             node = node_parent
             path.append(node.current)
         path = path[::-1]   # make the order: start -> goal
         
         return path, length, cost
+
+    def _path_edge_cost(self, p1: PointType, p2: PointType) -> float:
+        """Cost used when reporting a reconstructed path."""
+        return self.get_cost(p1, p2)

@@ -1,0 +1,237 @@
+(py312) PS D:\UAV\PathPlanning-2> python 3D/batch_run_fluent.py --mesh-family dense --start-index 0 --end-index 1 --wind-speeds 5 --iterations 20
+mesh inventory: {'legacy': 55, 'sparse': 0, 'normal': 50, 'dense': 40, 'ignored': 0}
+selected 2 dense mesh(es), planned 2 case(s)
+manifest: 3D\fluent_batch\results\case_manifest_dense.json
+[1/2] building_dense_0000__u5
+Reading "D:\UAV\PathPlanning-2\3D\fluent_batch\meshed\building_dense_0000.msh"...
+Buffering for file scan...
+
+  335316 nodes, binary.
+   71355 nodes, binary.
+ 4396767 triangular interior faces, zone  1, binary.
+   65824 triangular wall faces, zone  5, binary.
+    8204 triangular velocity-inlet faces, zone  6, binary.
+   36444 triangular symmetry faces, zone  7, binary.
+    8294 triangular pressure-outlet faces, zone  8, binary.
+   23940 triangular wall faces, zone  9, binary.
+ 2234060 tetrahedral cells, zone  2, binary.
+
+Building...
+     mesh
+        auto partitioning mesh by Metis (fast),
+        distributing mesh
+                parts......,
+                faces......,
+                nodes......,
+                cells......,
+        bandwidth reduction using Reverse Cuthill-McKee: 372291/6569 = 56.6739
+     materials,
+     interface,
+     domains,
+     zones,
+        wall
+        outlet
+        symmetry
+        inlet
+        wall_buildings
+        enclosurecomp_enclosurebody
+        interior-enclosurecomp_enclosurebody
+     parallel,
+Done.
+D:\UAV\PathPlanning-2\3D\batch_run_fluent.py:224: DeprecationWarning: Call to deprecated function (or staticmethod) field_info. (Use relevant ``field_data`` methods..) -- Deprecated since version 0.34.0.
+  getattr(getattr(solver, "fields", None), "field_info", None),
+
+Adjusting the following setting:
+Changing Discretization Scheme for Turbulent Kinetic Energy:   from: Second Order Upwind   to: First Order Upwind
+
+Initialize using the hybrid initialization method.
+
+Checking case topology... 
+-This case has both inlets & outlets 
+-Pressure information is not available at the boundaries.
+ Case will be initialized with constant pressure
+
+        iter            scalar-0
+
+        1               1.000000e+00
+        2               7.734230e-04
+        3               1.225392e-04
+        4               2.906462e-05
+        5               1.430915e-05
+        6               1.621914e-05
+        7               6.208468e-06
+        8               7.227054e-06
+        9               2.785455e-06
+        10              3.292081e-06
+
+Hybrid initialization is done.
+during Hybrid Initialization.
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
+     1  1.0000e+00  3.5537e-04  4.6984e-04  4.4359e-04  9.8090e-01  9.6140e-01  0:04:08   19
+     2  5.3137e-01  1.7223e-04  2.5353e-04  2.6145e-04  9.7478e-01  9.4940e-01  0:03:43   18
+     3  3.5953e-01  1.0052e-04  1.5447e-04  2.0187e-04  9.4940e-01  9.0175e-01  0:03:17   17
+     4  3.2807e-01  6.4336e-05  1.0123e-04  1.7333e-04  8.4836e-01  7.2929e-01  0:02:56   16
+     5  3.3758e-01  4.5943e-05  7.1150e-05  1.5516e-04  5.2710e-01  3.2331e-01  0:02:37   15
+     6  3.3550e-01  3.5748e-05  5.3197e-05  1.3932e-04  1.3310e-01  1.3430e-01  0:02:22   14
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 6 cells 
+     7  3.2119e-01  3.0365e-05  4.2697e-05  1.2511e-04  2.7124e-02  5.2214e-02  0:02:08   13
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 512 cells 
+     8  3.0204e-01  2.7484e-05  3.6544e-05  1.1216e-04  3.0105e-02  8.6938e-03  0:01:57   12
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 4457 cells 
+     9  2.8264e-01  2.5927e-05  3.3010e-05  1.0084e-04  1.9302e-02  1.6978e-02  0:01:45   11
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 29614 cells 
+    10  2.6580e-01  2.5361e-05  3.1348e-05  9.1641e-05  3.5638e-02  7.6564e-03  0:01:35   10
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 164575 cells 
+    11  2.5319e-01  2.6682e-05  3.1707e-05  8.5616e-05  7.3701e-02  3.5156e-03  0:01:25    9
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 446181 cells 
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
+    12  2.4185e-01  3.3327e-05  3.6659e-05  8.7277e-05  6.3346e-02  7.4930e-03  0:01:16    8
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 427132 cells 
+    13  2.1798e-01  4.4199e-05  4.6407e-05  9.5883e-05  3.9836e-02  8.8546e-03  0:01:07    7
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 175915 cells 
+    14  1.7414e-01  3.5469e-05  3.7491e-05  8.1040e-05  2.1494e-02  5.3229e-03  0:00:58    6
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 47886 cells 
+    15  1.4819e-01  2.4599e-05  2.6299e-05  6.1884e-05  1.2961e-02  3.2949e-03  0:00:48    5
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 18029 cells 
+    16  1.3781e-01  1.9443e-05  2.0539e-05  5.0531e-05  1.1789e-02  2.0547e-03  0:00:38    4
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 12103 cells 
+    17  1.3249e-01  1.6871e-05  1.7508e-05  4.4197e-05  1.1861e-02  1.3218e-03  0:00:29    3
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 9515 cells 
+    18  1.2707e-01  1.5400e-05  1.5623e-05  4.0326e-05  1.1848e-02  9.7869e-04  0:00:20    2
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 8041 cells 
+    19  1.2054e-01  1.4399e-05  1.4215e-05  3.7509e-05  1.1447e-02  7.5139e-04  0:00:10    1
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 7150 cells 
+    20  1.1304e-01  1.3520e-05  1.3051e-05  3.4949e-05  1.0738e-02  6.3932e-04  0:00:00    0
+[2/2] building_dense_0001__u5
+Reading "D:\UAV\PathPlanning-2\3D\fluent_batch\meshed\building_dense_0001.msh"...
+Buffering for file scan...
+
+  308704 nodes, binary.
+   66346 nodes, binary.
+ 4052136 triangular interior faces, zone  1, binary.
+   24018 triangular wall faces, zone  5, binary.
+    8214 triangular velocity-inlet faces, zone  6, binary.
+    8300 triangular pressure-outlet faces, zone  7, binary.
+   36460 triangular symmetry faces, zone  8, binary.
+   55696 triangular wall faces, zone  9, binary.
+ 2059240 tetrahedral cells, zone  2, binary.
+
+Building...
+     mesh
+        auto partitioning mesh by Metis (fast),
+        distributing mesh
+                parts......,
+                faces......,
+                nodes......,
+                cells......,
+        bandwidth reduction using Reverse Cuthill-McKee: 344084/6261 = 54.9567
+     materials,
+     interface,
+     domains,
+     zones,
+        wall_buildings
+        symmetry
+        outlet
+        inlet
+        wall
+        enclosurecomp_enclosurebody
+        interior-enclosurecomp_enclosurebody
+     parallel,
+Done.
+D:\UAV\PathPlanning-2\3D\batch_run_fluent.py:224: DeprecationWarning: Call to deprecated function (or staticmethod) field_info. (Use relevant ``field_data`` methods..) -- Deprecated since version 0.34.0.
+  getattr(getattr(solver, "fields", None), "field_info", None),
+
+Adjusting the following setting:
+Changing Discretization Scheme for Turbulent Kinetic Energy:   from: Second Order Upwind   to: First Order Upwind
+
+Initialize using the hybrid initialization method.
+
+Checking case topology... 
+-This case has both inlets & outlets 
+-Pressure information is not available at the boundaries.
+ Case will be initialized with constant pressure
+
+        iter            scalar-0
+
+        1               1.000000e+00
+        2               7.892040e-04
+        3               1.249151e-04
+        4               3.015890e-05
+        5               1.518071e-05
+        6               1.756154e-05
+        7               6.840459e-06
+        8               8.165538e-06
+        9               3.208776e-06
+        10              5.093304e-06
+
+Hybrid initialization is done.
+during Hybrid Initialization.
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
+     1  1.0000e+00  3.5184e-04  4.8303e-04  4.5111e-04  9.8101e-01  9.6162e-01  0:02:54   19
+     2  5.1429e-01  1.7685e-04  2.6160e-04  2.6517e-04  9.7491e-01  9.4966e-01  0:02:41   18
+     3  3.1950e-01  1.0345e-04  1.5745e-04  2.0065e-04  9.4961e-01  9.0216e-01  0:02:28   17
+     4  2.6926e-01  6.5411e-05  1.0239e-04  1.7136e-04  8.4882e-01  7.3002e-01  0:02:18   16
+     5  2.7126e-01  4.5527e-05  7.1326e-05  1.5296e-04  5.2765e-01  3.2421e-01  0:02:08   15
+     6  2.6912e-01  3.4457e-05  5.2766e-05  1.3713e-04  1.3322e-01  1.3447e-01  0:01:58   14
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 9 cells 
+     7  2.5655e-01  2.8171e-05  4.1592e-05  1.2251e-04  2.7095e-02  5.2237e-02  0:01:48   13
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 329 cells 
+     8  2.3915e-01  2.4444e-05  3.4739e-05  1.0903e-04  2.9819e-02  8.7163e-03  0:01:39   12
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 3479 cells 
+     9  2.2236e-01  2.2103e-05  3.0691e-05  9.7052e-05  1.7197e-02  1.6932e-02  0:01:31   11
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 24524 cells 
+    10  2.0739e-01  2.0828e-05  2.8386e-05  8.7032e-05  3.1547e-02  7.6288e-03  0:01:23   10
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 100984 cells 
+    11  1.9498e-01  2.1191e-05  2.7841e-05  7.9853e-05  6.8330e-02  2.9516e-03  0:01:15    9
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 249231 cells 
+
+  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
+    12  1.8310e-01  2.5003e-05  3.0255e-05  7.8027e-05  7.1120e-02  6.3443e-03  0:01:08    8
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 265391 cells 
+    13  1.6405e-01  3.1437e-05  3.5367e-05  8.1701e-05  4.5732e-02  6.1218e-03  0:01:00    7
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 157766 cells 
+    14  1.3047e-01  2.6049e-05  2.9275e-05  6.9677e-05  2.3105e-02  3.9056e-03  0:00:52    6
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 54734 cells 
+    15  1.0903e-01  1.9066e-05  2.1807e-05  5.5326e-05  1.3217e-02  2.6484e-03  0:00:43    5
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 20708 cells 
+    16  9.8986e-02  1.4739e-05  1.7030e-05  4.4894e-05  1.0301e-02  1.5852e-03  0:00:35    4
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 11776 cells 
+    17  9.3132e-02  1.2507e-05  1.4322e-05  3.8502e-05  1.0536e-02  1.0821e-03  0:00:27    3
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 6728 cells 
+    18  8.7901e-02  1.1228e-05  1.2592e-05  3.4571e-05  1.0874e-02  8.3974e-04  0:00:18    2
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 3828 cells 
+    19  8.2990e-02  1.0422e-05  1.1366e-05  3.1941e-05  1.0594e-02  6.2744e-04  0:00:09    1
+
+ turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 2751 cells 
+    20  7.8670e-02  9.8212e-06  1.0410e-05  2.9774e-05  9.9176e-03  5.1449e-04  0:00:00    0
+finished: 0 accepted, 2 failed/QC-failed

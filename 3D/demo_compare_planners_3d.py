@@ -30,13 +30,8 @@ from python_motion_planning.common import Grid, TYPES, Visualizer3D
 from python_motion_planning.path_planner.graph_search.a_star import AStar
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
 from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
-from astar_wind_teacher_3d import (
-    WindAStarTeacher3D,
-    GRID_BOUNDS,
-    GRID_RESOLUTION,
-    simplify_path_3d,
-    compute_energy_3d,
-)
+from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
+from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -83,32 +78,28 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path = simplify_path_3d(raw, map_=map_)
-        energy = compute_energy_3d(path, map_)
+        path, energy = raw, compute_energy_3d(raw, map_)
 
     elif name == "WindAStar":
-        planner = WindAStarTeacher3D(map_=map_, start=start, goal=goal, diagonal=True)
+        planner = EnergyDijkstraTeacher3D(
+            map_=map_, start=start, goal=goal, diagonal=True,
+        )
         raw, info = planner.plan()
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path = simplify_path_3d(raw, map_=map_)
-        energy = compute_energy_3d(path, map_)
-        if opts.get("refine"):
-            from astar_wind_teacher_3d import refine_path_3d
-            ref_path, ref_info = refine_path_3d(path, map_)
-            if ref_info["success"] and compute_energy_3d(ref_path, map_) <= energy * 1.02:
-                path, energy = ref_path, compute_energy_3d(ref_path, map_)
+        path, energy = raw, compute_energy_3d(raw, map_)
 
     elif name == "RRTStar":
         max_step = opts.get("rrt_max_steps", 5000)
-        planner = RRTStar(map_=map_, start=start, goal=goal, max_sample_step=max_step)
+        planner = RRTStar(
+            map_=map_, start=start, goal=goal, max_sample_step=max_step,
+        )
         raw, info = planner.plan()
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path = simplify_path_3d(raw, map_=map_)
-        energy = compute_energy_3d(path, map_)
+        path, energy = raw, compute_energy_3d(raw, map_)
 
     elif name == "CNN_RRTStar":
         max_step = opts.get("rrt_max_steps", 3000)
@@ -119,7 +110,6 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
         planner = CNNRRTStar3D(
             model_path=model_path,
             n_candidates=50,
-            wind_weight=0.3,
             cnn_rate=0.8,
             map_=map_, start=start, goal=goal,
             max_sample_step=max_step,
@@ -128,8 +118,7 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path = simplify_path_3d(raw, map_=map_)
-        energy = compute_energy_3d(path, map_)
+        path, energy = raw, compute_energy_3d(raw, map_)
 
     else:
         raise ValueError(f"Unknown planner: {name}")
@@ -228,7 +217,6 @@ def main():
     parser.add_argument("--map-index", type=int, default=0, help="使用第几个 json+npy 对")
     parser.add_argument("--start", nargs=3, type=int, default=None, help="起点(世界坐标)")
     parser.add_argument("--goal", nargs=3, type=int, default=None, help="终点(世界坐标)")
-    parser.add_argument("--refine", action="store_true", help="教师路径精调")
     parser.add_argument("--rrt-steps", type=int, default=5000, help="RRT* 最大迭代")
     parser.add_argument("--cnn-rrt-steps", type=int, default=3000, help="CNN-RRT* 最大迭代")
     parser.add_argument("--no-wind", action="store_true", help="隐藏风场箭头")
@@ -271,7 +259,6 @@ def main():
     # 运行规划器
     results: dict[str, tuple] = {}
     opts = {
-        "refine": args.refine,
         "rrt_max_steps": args.rrt_steps,
         "model_path": args.model if not args.no_cnn else "",
     }

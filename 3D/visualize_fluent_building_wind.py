@@ -1,5 +1,4 @@
-"""从 batch_generate_geometry.py 生成的 .dsco 模型地图导出 Grid 地图，
-并加载对应 Fluent 风场，使用 Visualizer3D 可视化。
+"""加载 batch_map_to_grid_fast.py 生成的风场并可视化建筑绕流。
 
 坐标系映射（关键）：
   - 模型坐标系：X（水平）、Y（朝上/天空）、Z（水平）
@@ -11,39 +10,43 @@
   - 建筑物区域：XZ 平面 X∈[160,250], Z∈[160,250]（Y=0 为地面）
   - 建筑物沿 +Y 生长
 
-Grid：100 × 100 × 100，1 cell = 1m
-  - Grid bounds: X[155,255], Y[155,255]（模型 Z）, Z[0,100]（模型 Y）
+Grid：100 × 100 × 100，1 cell = 1m，最大边界不作为格点采样
+  - Grid bounds: X[155,255), Y[155,255)（模型 Z）, Z[0,100)（模型 Y）
   - Grid 索引 (i,j,k) 对应模型坐标 (155+i, k, 155+j)
 
-风场 .npy：由 batch_map_to_grid_fast.py / batch_map_to_grid.py 生成
+风场 .npy/.npz：由 batch_map_to_grid_fast.py 生成
   - 默认 shape=(100,100,100,3)，索引 (i,j,k) 对应模型坐标 (155+i, j, 155+k)
   - 导入 Grid 时需同时做：
       1) 空间轴转置：model(X,Y,Z) → grid(X,Z,Y)
       2) 矢量分量旋转：model(vx,vy,vz) → grid(vx,vz,vy)
 
 用法：
+  # 新版：按工况名自动查找风场和元数据
+  python 3D/visualize_fluent_building_wind.py --case building_sparse_0011__u8 --slice-z 20
+
+  # 旧版兼容：直接指定文件
   python 3D/visualize_fluent_building_wind.py \\
       --dsco 3D/fluent_batch/geometry/building_0000.dsco \\
       --wind-npy 3D/fluent_batch/wind_fields/building_0000.npy
 
 注意：
-  - 优先读取同目录下的 .json 元数据（building_0000.json）获取真实建筑参数。
-  - 如果没有 .json，脚本通过相同的随机种子重新生成建筑物参数来建 Grid。
-    .dsco 是 ZIP 包二进制格式，直接解析需要 Discovery/SpaceClaim。
-  - 如果你的 batch_generate_geometry.py 使用了不同的参数，请用同样
-    的参数调用本脚本。
+  - 自动从 geometry、geometry_sparse、geometry_normal 或 geometry_dense 查找元数据。
+  - 新版风场中的建筑 NaN 会在挂载到 Grid 前安全转换为 0。
+  - --dsco 仅保留用于兼容没有 JSON 元数据的旧版 legacy 模型。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
 import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
 import numpy as np
 import pyvista as pv
 
@@ -56,6 +59,12 @@ from python_motion_planning.common import TYPES, Grid, Visualizer3D  # noqa: E40
 # 对应 410×240×490 底线壳体，建筑区外扩 5m 形成 100m 立方体
 GRID_BOUNDS = [[155.0, 255.0], [155.0, 255.0], [0.0, 100.0]]  # X, model-Z, model-Y
 GRID_RESOLUTION = 1.0
+BATCH_ROOT = PROJECT_ROOT / "3D" / "fluent_batch"
+DEFAULT_WIND_DIR = BATCH_ROOT / "wind_fields"
+CASE_RE = re.compile(
+    r"^building_(?:(?P<family>sparse|normal|dense)_)?(?P<index>\d+)"
+    r"(?:__u(?P<speed>[-+]?\d+(?:\.\d+)?))?(?:__.*)?$"
+)
 
 
 @dataclass(frozen=True)
@@ -79,6 +88,112 @@ class Building:
     width: float
     depth: float
     height: float
+
+
+@dataclass(frozen=True)
+class WindCase:
+    """由风场文件名解析得到的工况信息。"""
+
+    path: Path
+    case_id: str
+    geometry_id: str
+    family: str
+    index: int
+    wind_speed: float | None
+
+
+def parse_wind_case(path: Path) -> WindCase:
+    """解析legacy或带密度、风速标签的风场文件名。"""
+    match = CASE_RE.match(path.stem)
+    if match is None:
+        raise ValueError(
+            f"无法解析风场文件名 {path.name}；应类似 building_sparse_0011__u8.npy"
+        )
+    family = match.group("family") or "legacy"
+    speed_text = match.group("speed")
+    return WindCase(
+        path=path,
+        case_id=path.stem,
+        geometry_id=path.stem.split("__", 1)[0],
+        family=family,
+        index=int(match.group("index")),
+        wind_speed=float(speed_text) if speed_text is not None else None,
+    )
+
+
+def resolve_wind_path(
+    wind: str | None,
+    case_id: str | None,
+    family: str | None,
+    index: int | None,
+    wind_speed: float | None,
+) -> Path:
+    """从显式文件、工况名或类别参数确定唯一风场文件。"""
+    source = Path(wind) if wind is not None else DEFAULT_WIND_DIR
+    if source.is_file():
+        return source
+    if source.suffix.lower() in {".npy", ".npz"} and not source.exists():
+        raise FileNotFoundError(f"风场文件不存在：{source}")
+    if not source.is_dir():
+        raise FileNotFoundError(f"风场目录不存在：{source}")
+
+    requested = case_id
+    if requested is None and family is not None and index is not None:
+        if family == "legacy":
+            requested = f"building_{index:04d}"
+        else:
+            if wind_speed is None:
+                raise ValueError("选择sparse/normal/dense时必须同时指定--wind-speed")
+            speed_tag = f"{wind_speed:g}"
+            requested = f"building_{family}_{index:04d}__u{speed_tag}"
+    if requested is None:
+        raise ValueError(
+            "风场参数是目录时，请指定--case，或同时指定--mesh-family、--index和--wind-speed"
+        )
+    requested = Path(requested).stem
+    candidates = [source / f"{requested}.npy", source / f"{requested}.npz"]
+    matches = [path for path in candidates if path.is_file()]
+    if not matches:
+        raise FileNotFoundError(
+            f"在 {source} 中没有找到 {requested}.npy 或 {requested}.npz"
+        )
+    return matches[0]
+
+
+def resolve_metadata_path(
+    case: WindCase,
+    metadata: str | None,
+    batch_root: Path,
+    dsco_path: Path | None,
+) -> Path | None:
+    """按工况类别自动查找精确匹配的建筑元数据。"""
+    candidates: list[Path] = []
+    if metadata is not None:
+        explicit = Path(metadata)
+        if not explicit.is_file():
+            raise FileNotFoundError(f"指定的元数据不存在：{explicit}")
+        return explicit
+    if dsco_path is not None:
+        candidates.append(dsco_path.with_suffix(".json"))
+    if case.family == "legacy":
+        candidates.append(batch_root / "geometry" / f"{case.geometry_id}.json")
+    else:
+        candidates.append(
+            batch_root / f"geometry_{case.family}" / f"{case.geometry_id}.json"
+        )
+    candidates.append(batch_root / "geometry" / f"{case.geometry_id}.json")
+    return next((path for path in dict.fromkeys(candidates) if path.is_file()), None)
+
+
+def load_buildings_from_metadata(json_path: Path) -> list[Building]:
+    """从几何生成元数据读取建筑参数。"""
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    raw_buildings = data.get("buildings")
+    if not isinstance(raw_buildings, list) or not raw_buildings:
+        raise ValueError(f"元数据没有有效buildings列表：{json_path}")
+    buildings = [Building(**item) for item in raw_buildings]
+    print(f"[metadata] {json_path}: {len(buildings)}栋建筑")
+    return buildings
 
 
 def generate_buildings(
@@ -132,11 +247,7 @@ def load_buildings_from_json(dsco_path: Path) -> list[Building] | None:
     json_path = dsco_path.with_suffix(".json")
     if not json_path.exists():
         return None
-    with json_path.open("r", encoding="utf-8") as f:
-        data = json.load(f)
-    raw_buildings = data.get("buildings", [])
-    print(f"[{dsco_path.stem}] 从 {json_path.name} 读取了 {len(raw_buildings)} 个建筑")
-    return [Building(**b) for b in raw_buildings]
+    return load_buildings_from_metadata(json_path)
 
 
 def load_buildings_for_dsco(dsco_path: Path, params: GenerationParams) -> list[Building]:
@@ -182,36 +293,30 @@ def build_grid_from_buildings(buildings: list[Building]) -> Grid:
     """将建筑物列表体素化为 100×100×100 的 Grid 地图。
 
     坐标映射：模型 (X,Y_up,Z) → Grid (X,Z,Y_up)。
+    体素判定与新版 ``batch_map_to_grid_fast.py`` 使用相同的整数模型坐标，
+    保证风场中的 NaN 建筑掩码与可视化障碍物一致。
     """
     map_ = Grid(bounds=GRID_BOUNDS, resolution=GRID_RESOLUTION)
-    width, height, depth = map_.shape
     print(f"Grid shape: {map_.shape}")
     print(f"Grid bounds (X=模型X, Y=模型Z, Z=模型Y): {GRID_BOUNDS}")
 
-    for _, b in enumerate(buildings):
-        cx, cz = b.x, b.z
-        b_width = int(b.width)
-        b_depth = int(b.depth)
-        b_height = int(b.height)
-
-        x0_model = cx - b_width / 2.0
-        z0_model = cz - b_depth / 2.0
-        y0_model = 0.0
-
-        gx0, gzy0, gyz0 = model_to_grid_indices(map_, x0_model, y0_model, z0_model)
-        gx1, gzy1, gyz1 = model_to_grid_indices(
-            map_, x0_model + b_width, y0_model + b_height, z0_model + b_depth
+    nx, nz, ny = map_.shape
+    model_x = GRID_BOUNDS[0][0] + np.arange(nx) * GRID_RESOLUTION
+    model_z = GRID_BOUNDS[1][0] + np.arange(nz) * GRID_RESOLUTION
+    model_y = GRID_BOUNDS[2][0] + np.arange(ny) * GRID_RESOLUTION
+    x_col = model_x[:, None, None]
+    z_col = model_z[None, :, None]
+    y_col = model_y[None, None, :]
+    obstacle_mask = np.zeros(map_.shape, dtype=bool)
+    for building in buildings:
+        obstacle_mask |= (
+            (np.abs(x_col - building.x) <= building.width / 2.0)
+            & (np.abs(z_col - building.z) <= building.depth / 2.0)
+            & (y_col >= 0.0)
+            & (y_col <= building.height)
         )
-
-        gx0 = max(0, min(width - 1, gx0))
-        gzy0 = max(0, min(height - 1, gzy0))
-        gyz0 = max(0, min(depth - 1, gyz0))
-        gx1 = max(0, min(width, gx1))
-        gzy1 = max(0, min(height, gzy1))
-        gyz1 = max(0, min(depth, gyz1))
-
-        if gx0 < gx1 and gzy0 < gzy1 and gyz0 < gyz1:
-            map_.type_map[gx0:gx1, gzy0:gzy1, gyz0:gyz1] = TYPES.OBSTACLE
+    map_.type_map.data[obstacle_mask] = TYPES.OBSTACLE
+    print(f"Obstacle cells: {int(obstacle_mask.sum())}")
 
     return map_
 
@@ -229,11 +334,11 @@ def transform_wind_to_grid(wind_model: np.ndarray) -> np.ndarray:
 
 
 def load_wind_npy(npy_path: Path, grid_shape: tuple[int, int, int] | None = None) -> np.ndarray:
-    """加载 batch_map_to_grid_fast.py 生成的风场，并做坐标转换。
+    """加载新版 ``.npy`` 或 ``.npz`` 风场，并做坐标转换。
 
     Args:
-        npy_path: 风场 .npy 文件路径。
-        grid_shape: 目标 Grid 形状 (W,H,D)。默认按旧版 100×100×100 兼容。
+        npy_path: 风场 ``.npy`` 或 ``.npz`` 文件路径。
+        grid_shape: 目标 Grid 形状 (W,H,D)。
 
     Returns:
         Grid 坐标系下的风场数组，形状 ``(*grid_shape, 3)``。
@@ -245,7 +350,29 @@ def load_wind_npy(npy_path: Path, grid_shape: tuple[int, int, int] | None = None
     if not npy_path.exists():
         raise FileNotFoundError(f"风场文件不存在: {npy_path}")
 
-    wind_model = np.load(npy_path).astype(np.float32)
+    loaded = np.load(npy_path)
+    if isinstance(loaded, np.lib.npyio.NpzFile):
+        try:
+            if "wind" not in loaded.files:
+                raise ValueError(f"NPZ缺少wind数组：{npy_path}")
+            wind_model = np.asarray(loaded["wind"], dtype=np.float32)
+            if all(name in loaded.files for name in ("xi", "yi", "zi")):
+                expected_axes = (
+                    GRID_BOUNDS[0][0] + np.arange(100) * GRID_RESOLUTION,
+                    GRID_BOUNDS[2][0] + np.arange(100) * GRID_RESOLUTION,
+                    GRID_BOUNDS[1][0] + np.arange(100) * GRID_RESOLUTION,
+                )
+                for name, expected_axis in zip(
+                    ("xi", "yi", "zi"), expected_axes, strict=True
+                ):
+                    if not np.allclose(loaded[name], expected_axis):
+                        raise ValueError(
+                            f"{npy_path.name} 的{name}不是新版严格1米半开坐标，请重新映射"
+                        )
+        finally:
+            loaded.close()
+    else:
+        wind_model = np.asarray(loaded, dtype=np.float32)
     expected = grid_shape + (3,) if grid_shape is not None else (100, 100, 100, 3)
     if wind_model.shape != expected:
         raise ValueError(f"风场 shape 不匹配: 期望 {expected}, 实际 {wind_model.shape}")
@@ -253,8 +380,14 @@ def load_wind_npy(npy_path: Path, grid_shape: tuple[int, int, int] | None = None
     wind_grid = transform_wind_to_grid(wind_model)
 
     speeds = np.linalg.norm(wind_grid, axis=-1)
+    finite = np.isfinite(speeds)
+    if not np.any(finite):
+        raise ValueError(f"风场没有任何有限速度值：{npy_path}")
     print(f"风场: original_shape={wind_model.shape}, grid_shape={wind_grid.shape}")
-    print(f"      speed mean={speeds.mean():.2f}, max={speeds.max():.2f}")
+    print(
+        f"      dtype={wind_model.dtype}, finite_cells={int(finite.sum())}/{finite.size}, "
+        f"speed mean={speeds[finite].mean():.2f}, max={speeds[finite].max():.2f}"
+    )
     return wind_grid
 
 
@@ -342,11 +475,9 @@ def plot_2d_slice(  # pragma: no cover
     """
     nx, ny, nz = grid_map.shape
 
-    _, _, k = grid_map.world_to_map(
-        (grid_map.bounds[0][0], grid_map.bounds[1][0], z), discrete=True
-    )
-    k = max(0, min(nz - 1, int(k)))
-    z_actual = grid_map.map_to_world((0, 0, k))[2]
+    k = int(np.floor((z - grid_map.bounds[2][0]) / GRID_RESOLUTION))
+    k = max(0, min(nz - 1, k))
+    z_actual = grid_map.bounds[2][0] + k * GRID_RESOLUTION
 
     obstacle_mask = grid_map.type_map.data[:, :, k] == TYPES.OBSTACLE
     vx = wind_grid[:, :, k, 0].copy()
@@ -362,8 +493,8 @@ def plot_2d_slice(  # pragma: no cover
     ux = np.where(h_speed > 1e-6, vx / h_speed_safe, 0.0)
     uy = np.where(h_speed > 1e-6, vy / h_speed_safe, 0.0)
 
-    xs = np.linspace(grid_map.bounds[0][0], grid_map.bounds[0][1], nx)
-    ys = np.linspace(grid_map.bounds[1][0], grid_map.bounds[1][1], ny)
+    xs = grid_map.bounds[0][0] + np.arange(nx) * GRID_RESOLUTION
+    ys = grid_map.bounds[1][0] + np.arange(ny) * GRID_RESOLUTION
     xs_grid, ys_grid = np.meshgrid(xs, ys, indexing="ij")
 
     extent = (
@@ -380,20 +511,22 @@ def plot_2d_slice(  # pragma: no cover
         origin="lower",
         extent=extent,
         cmap=cmap,
-        alpha=0.6,
+        alpha=1.0,
     )
     plt.colorbar(im, ax=ax, label="Wind Speed (m/s)")
 
+    obstacle_overlay = np.ma.masked_where(~obstacle_mask, obstacle_mask)
     ax.imshow(
-        obstacle_mask.T,
+        obstacle_overlay.T,
         origin="lower",
         extent=extent,
-        cmap="gray",
-        alpha=0.5,
+        cmap=ListedColormap(["#555555"]),
+        interpolation="nearest",
+        alpha=0.9,
     )
 
     stride = max(1, stride)
-    valid = ~np.isnan(speed)
+    valid = np.isfinite(speed) & np.isfinite(ux) & np.isfinite(uy)
     xs_sub = xs_grid[::stride, ::stride]
     ys_sub = ys_grid[::stride, ::stride]
     ux_s = ux[::stride, ::stride]
@@ -429,6 +562,7 @@ def plot_2d_slice(  # pragma: no cover
     ax.set_aspect("equal")
 
     if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         plt.savefig(output_path, dpi=150, bbox_inches="tight")
         print(f"2D 切片已保存: {output_path}")
 
@@ -440,19 +574,39 @@ def plot_2d_slice(  # pragma: no cover
 
 def _parse_args() -> argparse.Namespace:
     """解析命令行参数。"""
-    p = argparse.ArgumentParser(description="从 .dsco 模型地图导出 Grid 并可视化 Fluent 风场")
+    p = argparse.ArgumentParser(description="可视化新版100x100x100 Fluent风场")
     p.add_argument(
-        "--dsco", type=str, required=True, help="batch_generate_geometry.py 生成的 .dsco 文件路径"
+        "--wind",
+        "--wind-npy",
+        dest="wind",
+        help="风场.npy/.npz文件或wind_fields目录；默认使用项目wind_fields目录",
     )
-    p.add_argument("--wind-npy", type=str, required=True, help="对应风场 .npy 文件路径")
+    p.add_argument("--case", help="工况名，例如building_sparse_0011__u8")
+    p.add_argument(
+        "--mesh-family", choices=["legacy", "sparse", "normal", "dense"]
+    )
+    p.add_argument("--index", type=int, help="模型编号")
+    p.add_argument("--wind-speed", type=float, help="参考风速，用于组合工况名")
+    p.add_argument("--batch-root", default=str(BATCH_ROOT), help="fluent_batch目录")
+    p.add_argument("--metadata", help="显式指定建筑元数据JSON")
+    p.add_argument(
+        "--dsco",
+        help="旧版兼容：没有JSON时用于按旧随机生成规则复现建筑",
+    )
     p.add_argument("--seed", type=int, default=42, help="batch_generate_geometry.py 使用的随机种子")
     p.add_argument("--buildings", nargs=2, type=int, default=[20, 50], help="建筑数量范围")
     p.add_argument("--area-size", type=float, default=90.0, help="建筑分布区域边长")
     p.add_argument("--domain-x", type=float, default=410.0, help="壳体 X 方向尺寸 (m)")
     p.add_argument("--upstream", type=float, default=160.0, help="建筑区前缘距入口距离 (m)")
     p.add_argument("--min-gap", type=float, default=6.0, help="建筑最小间距")
-    p.add_argument("--stride", nargs=3, type=int, default=[2, 2, 2], help="风场箭头采样步长")
-    p.add_argument("--arrow-scale", type=float, default=0.5, help="箭头统一长度")
+    p.add_argument("--stride", nargs=3, type=int, default=[5, 5, 5], help="3D风场箭头采样步长")
+    p.add_argument("--arrow-scale", type=float, default=2.5, help="箭头统一长度")
+    p.add_argument(
+        "--min-wind-speed",
+        type=float,
+        default=0.05,
+        help="3D视图忽略低于该值的风速(m/s)",
+    )
     p.add_argument("--cmap", type=str, default="YlOrRd", help="风速颜色映射")
     p.add_argument("--off-screen", action="store_true", help="离屏渲染，不显示窗口")
     p.add_argument("--screenshot", type=str, default=None, help="保存 3D 截图路径")
@@ -463,6 +617,9 @@ def _parse_args() -> argparse.Namespace:
         help="垂直于 Grid Z 轴的 2D 切片高度（模型 Y / 世界坐标 Z），范围 [0,100]",
     )
     p.add_argument("--slice-stride", type=int, default=4, help="2D 切片箭头采样步长")
+    p.add_argument(
+        "--slice-arrow-scale", type=float, default=0.5, help="2D切片箭头长度系数"
+    )
     p.add_argument("--slice-output", type=str, default=None, help="2D 切片保存路径")
     return p.parse_args()
 
@@ -482,21 +639,49 @@ def _build_generation_params(args: argparse.Namespace) -> GenerationParams:
 def main() -> None:  # pragma: no cover
     """命令行入口。"""
     args = _parse_args()
-    dsco_path = Path(args.dsco)
-    wind_npy_path = Path(args.wind_npy)
+    if any(step <= 0 for step in args.stride) or args.slice_stride <= 0:
+        raise ValueError("箭头采样步长必须大于0")
+    if args.arrow_scale <= 0 or args.slice_arrow_scale <= 0:
+        raise ValueError("箭头长度系数必须大于0")
+    if args.min_wind_speed < 0:
+        raise ValueError("--min-wind-speed不能为负数")
+    if args.slice_z is not None and not 0.0 <= args.slice_z < 100.0:
+        raise ValueError("--slice-z必须位于半开区间[0,100)")
+    wind_path = resolve_wind_path(
+        args.wind, args.case, args.mesh_family, args.index, args.wind_speed
+    )
+    case = parse_wind_case(wind_path)
+    dsco_path = Path(args.dsco) if args.dsco else None
+    metadata_path = resolve_metadata_path(
+        case, args.metadata, Path(args.batch_root), dsco_path
+    )
 
-    buildings = load_buildings_from_json(dsco_path)
-    if buildings is None:
+    if metadata_path is not None:
+        buildings = load_buildings_from_metadata(metadata_path)
+    elif dsco_path is not None and case.family == "legacy":
         params = _build_generation_params(args)
         buildings = load_buildings_for_dsco(dsco_path, params)
+    else:
+        raise FileNotFoundError(
+            f"没有找到 {case.geometry_id} 的建筑元数据；可使用--metadata显式指定JSON"
+        )
 
     map_ = build_grid_from_buildings(buildings)
-    wind_grid = load_wind_npy(wind_npy_path, grid_shape=map_.shape)
+    wind_grid = load_wind_npy(wind_path, grid_shape=map_.shape)
 
-    obstacle_mask_3d = map_.type_map.data[..., None] == TYPES.OBSTACLE
-    wind_grid = np.where(obstacle_mask_3d, 0.0, wind_grid)
-    n_masked = int(np.count_nonzero(obstacle_mask_3d))
-    print(f"[wind mask] 已将 {n_masked} 个障碍物格子的风场置零")
+    obstacle_mask = map_.type_map.data == TYPES.OBSTACLE
+    nonfinite_mask = ~np.isfinite(wind_grid).all(axis=-1)
+    unexpected_nonfinite = nonfinite_mask & ~obstacle_mask
+    if np.any(unexpected_nonfinite):
+        print(
+            f"[WARN] 建筑掩码外发现 {int(unexpected_nonfinite.sum())} 个非有限风场格，已置零"
+        )
+    wind_grid = np.where(np.isfinite(wind_grid), wind_grid, 0.0)
+    wind_grid[obstacle_mask] = 0.0
+    print(
+        f"[wind mask] input_nan_cells={int(nonfinite_mask.sum())}, "
+        f"obstacle_cells={int(obstacle_mask.sum())}"
+    )
 
     map_.set_dense_wind_3d(wind_grid)
 
@@ -507,9 +692,9 @@ def main() -> None:  # pragma: no cover
             wind_grid,
             z=args.slice_z,
             stride=args.slice_stride,
-            arrow_scale=args.arrow_scale,
+            arrow_scale=args.slice_arrow_scale,
             cmap=args.cmap,
-            title=f"Fluent Wind 2D Slice | {dsco_path.stem}",
+            title=f"Fluent Wind 2D Slice | {case.case_id}",
             output_path=slice_output,
             show=not args.off_screen,
         )
@@ -546,14 +731,15 @@ def main() -> None:  # pragma: no cover
             stride=tuple(args.stride),
             arrow_scale=args.arrow_scale,
             cmap=args.cmap,
+            min_magnitude=args.min_wind_speed,
         )
 
         vis.set_title(
-            f"Fluent Wind Field | {dsco_path.stem} | "
-            f"Grid(X,Y,Z)=model(X,Z,Y) | stride={tuple(args.stride)}"
+            f"Fluent Wind | {case.case_id} | stride={tuple(args.stride)}"
         )
 
         if args.screenshot:
+            Path(args.screenshot).parent.mkdir(parents=True, exist_ok=True)
             vis.savefig(args.screenshot)
             print(f"截图已保存: {args.screenshot}")
 

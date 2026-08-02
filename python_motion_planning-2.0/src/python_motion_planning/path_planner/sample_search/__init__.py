@@ -1,5 +1,6 @@
 from .rrt import *
 from .rrt_star import *
+from .rrt_star_energy_3d import *
 from .rrt_star_tangent import *
 from .rrt_star_tangent3D import *
 from .rrt_connect import *

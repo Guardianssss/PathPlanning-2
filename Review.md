@@ -23,7 +23,7 @@
 
 - Axis：technical soundness
 - Claim pointer：论文声称A*教师启发式“可采纳且一致”。
-- Evidence pointer：[paper-zh.tex:88](/D:/UAV/PathPlanning-2/paper/paper-zh.tex:88)，教师实现见 [astar_wind_teacher_3d.py:47](/D:/UAV/PathPlanning-2/3D/astar_wind_teacher_3d.py:47)。
+- Evidence pointer：[paper-zh.tex:88](/D:/UAV/PathPlanning-2/paper/paper-zh.tex:88)，教师实现见 [energy_dijkstra_teacher_3d.py](/D:/UAV/PathPlanning-2/3D/energy_dijkstra_teacher_3d.py)。
 - Concern：当前启发式为 \(h=\kappa V_c^2d\)。对于水平顺风且侧风为零的边，真实单位距离气动代价为
   \[
   \frac{\kappa V_c^3}{V_c+w_\parallel}<\kappa V_c^2

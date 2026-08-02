@@ -34,7 +34,7 @@
 ### 步骤 1: 打开几何文件
 
 ```
-Fluent → File → Open → 选择 3D/fluent_batch/geometry/building_0000.scdoc
+Fluent → File → Open → 选择 3D/fluent_batch/geometry/building_sparse_0000.dsco
 ```
 
 ### 步骤 2: 设置边界条件
@@ -67,7 +67,7 @@ Meshing → Generate Mesh
 File → Write → Mesh...
 ```
 
-- **文件名**: `building_0000.msh.h5`
+- **文件名**: 与几何同名，例如 `building_sparse_0000.msh.h5`
 - **保存位置**: `3D/fluent_batch/meshed/`
 - **格式**: Fluent Mesh (.msh.h5)
 
@@ -78,7 +78,7 @@ File → Write → Mesh...
 ## 阶段 3：自动仿真
 
 ```bash
-python 3D/batch_run_fluent.py --mesh-dir 3D/fluent_batch/meshed/
+python 3D/batch_run_fluent.py --mesh-dir 3D/fluent_batch/meshed/ --mesh-family normal
 ```
 
 程序会自动:
@@ -95,7 +95,12 @@ python 3D/batch_run_fluent.py --mesh-dir 3D/fluent_batch/meshed/
 ## 阶段 4：映射到 Grid
 
 ```bash
-python 3D/batch_map_to_grid.py --csv-dir 3D/fluent_batch/results/
+python 3D/batch_map_to_grid_fast.py \
+  --csv-dir 3D/fluent_batch/results \
+  --mesh-family sparse normal dense \
+  --wind-speeds 2 5 8 \
+  --qc-policy velocity-usable \
+  --method linear --workers 1
 ```
 
 程序会自动:
@@ -105,6 +110,69 @@ python 3D/batch_map_to_grid.py --csv-dir 3D/fluent_batch/results/
 
 输出: `3D/fluent_batch/wind_fields/building_*.npy`
 
+默认 Grid 使用半开区域 `X=[155,255)`、`Y=[0,100)`、`Z=[155,255)`，
+坐标分别为 `155..254`、`0..99`、`155..254`，因此严格对应 1 m/格。
+
+- `--method linear`：正式线性插值；同一建筑的不同风速复用空间权重。
+- `--method idw --neighbors 4`：快速反距离加权，需先与 linear 做精度对比。
+- `--qc-policy velocity-usable`：仅映射导出、质量守恒和三项速度残差通过的工况。
+- `--skip-existing`：断点续跑，不重复生成已有 `.npy`。
+- 默认保存 `float32 .npy`；需要 mask 和坐标时额外指定 `--save-npz`。
+- 16 GB 内存运行 linear 时建议 `--workers 1`，不要同时构建多个 3D Delaunay。
+
+### 可视化新版风场
+
+程序会根据工况名自动从 `wind_fields` 选择风场，并从对应的
+`geometry_sparse/normal/dense` 目录读取建筑元数据：
+
+```bash
+# 20 m 高度二维切片
+python 3D/visualize_fluent_building_wind.py \
+  --case building_sparse_0011__u8 --slice-z 20
+
+# 三维箭头和建筑视图
+python 3D/visualize_fluent_building_wind.py \
+  --mesh-family sparse --index 11 --wind-speed 8
+```
+
+离屏保存二维切片时增加 `--off-screen --slice-output output/slice.png`；
+直接指定文件仍可使用 `--wind-npy <path>`。
+
+### 制作三维训练数据集
+
+`--num-maps`表示几何模型数量，每个模型会保留全部指定风速；设置为0表示使用
+所有完整模型。同一建筑的2/5/8 m/s工况始终划入相同的train或val集合。
+
+```bash
+# 当前只有稀疏风场时
+python 3D/generate_dataset_3d.py \
+  --mesh-family sparse --wind-speeds 2 5 8 \
+  --qc-policy velocity-usable --require-complete-winds \
+  --num-maps 0 --accepted-per-case 12 --max-tries-per-map 300 \
+  --workers 2 --seed 42 \
+  --output datasets/scenarios_3d_sparse_u258_seed42
+
+# 三类风场全部映射完成后
+python 3D/generate_dataset_3d.py \
+  --mesh-family sparse normal dense --wind-speeds 2 5 8 \
+  --qc-policy velocity-usable --require-complete-winds \
+  --num-maps 0 --accepted-per-case 12 --max-tries-per-map 300 \
+  --workers 2 --seed 42 \
+  --output datasets/scenarios_3d_all_u258_seed42
+```
+
+中断后使用相同命令并增加 `--skip-existing`。16 GB内存建议最多使用2个教师进程；
+如果出现换页或内存不足，改为 `--workers 1`。
+
+场景生成后提取PatchCNN shard：
+
+```bash
+python 3D/extract_shards.py \
+  --input datasets/scenarios_3d_all_u258_seed42/scenarios \
+  --output datasets/shards_3d_all_u258_seed42 \
+  --shard-size 3000 --patch-size 9 --seed 42
+```
+
 ---
 
 ## 文件结构
@@ -112,20 +180,20 @@ python 3D/batch_map_to_grid.py --csv-dir 3D/fluent_batch/results/
 ```
 3D/fluent_batch/
 ├── geometry/          # 阶段 1: 自动生成的 .scdoc 文件
-│   ├── building_0000.scdoc
-│   ├── building_0001.scdoc
+│   ├── building_sparse_0000.dsco
+│   ├── building_normal_0001.dsco
 │   └── ...
 ├── meshed/            # 阶段 2: 手动保存的 .msh.h5 文件
-│   ├── building_0000.msh.h5
-│   ├── building_0001.msh.h5
+│   ├── building_sparse_0000.msh.h5
+│   ├── building_normal_0001.msh.h5
 │   └── ...
 ├── results/           # 阶段 3: 自动导出的 CSV 文件
-│   ├── building_0000.csv
-│   ├── building_0001.csv
+│   ├── building_sparse_0000__u5__dz.csv
+│   ├── building_normal_0001__u5__dz.csv
 │   └── ...
 └── wind_fields/       # 阶段 4: 映射后的 .npy 文件
-    ├── building_0000.npy
-    ├── building_0001.npy
+    ├── building_sparse_0000__u5__dz.npy
+    ├── building_normal_0001__u5__dz.npy
     ── ...
 ```
 
@@ -141,10 +209,10 @@ python 3D/batch_generate_geometry.py --count 30
 #    打开每个 .scdoc → 设置边界 → 网格 → 保存为 .msh.h5
 
 # 3. 批量仿真
-python 3D/batch_run_fluent.py --mesh-dir 3D/fluent_batch/meshed/
+python 3D/batch_run_fluent.py --mesh-dir 3D/fluent_batch/meshed/ --mesh-family all
 
 # 4. 映射到 Grid
-python 3D/batch_map_to_grid.py --csv-dir 3D/fluent_batch/results/
+python 3D/batch_map_to_grid_fast.py --csv-dir 3D/fluent_batch/results/ --mesh-family sparse normal dense --wind-speeds 2 5 8 --qc-policy velocity-usable --method linear --workers 1
 ```
 
 ---
@@ -153,6 +221,6 @@ python 3D/batch_map_to_grid.py --csv-dir 3D/fluent_batch/results/
 
 1. **保存格式**: 必须保存为 `.msh.h5` (Fluent Mesh HDF5 格式)
 2. **保存位置**: `3D/fluent_batch/meshed/` 文件夹
-3. **文件命名**: 保持与 .scdoc 相同的编号 (building_0000, building_0001, ...)
+3. **文件命名**: 网格保持与 `.dsco` 相同的完整文件干，包括密度标签。
 4. **入口风速**: 5 m/s (在边界条件中设置)
 5. **出口压力**: 0 Pa (表压)

@@ -10,6 +10,10 @@ from typing import Any
 import numpy as np
 
 from python_motion_planning.common import Node
+from python_motion_planning.common.wind.uav_energy_3d import (
+    DEFAULT_UAV_ENERGY_MODEL_3D,
+    UAV3DEnergyModel,
+)
 from python_motion_planning.common.utils.child_tree import ChildTree
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
     PatchCNN3D,
@@ -25,20 +29,17 @@ except ImportError:  # pragma: no cover - reported when the planner is construct
 
 # Keep these defaults aligned with the 3D A* teacher's energy model without
 # importing an application-level script into the reusable planning library.
-DEFAULT_DRAG_FACTOR = 0.5 * 1.225 * 0.3 * 0.04 / 0.6
-DEFAULT_CRUISE_SPEED = 10.0
-DEFAULT_MIN_GROUND_SPEED = 2.5
-DEFAULT_CLIMB_FACTOR = 0.35
-DEFAULT_DESCENT_FACTOR = 0.10
+DEFAULT_DRAG_FACTOR = DEFAULT_UAV_ENERGY_MODEL_3D.drag_factor
+DEFAULT_CRUISE_SPEED = DEFAULT_UAV_ENERGY_MODEL_3D.cruise_speed
+DEFAULT_MIN_GROUND_SPEED = DEFAULT_UAV_ENERGY_MODEL_3D.min_ground_speed
 
 
 class CNNRRTStar3D(RRTStar):
-    """RRT* using CNN-biased sampling and a wind-aware hybrid edge cost.
+    """RRT* using CNN-biased sampling and the shared pure-energy edge cost.
 
     Parameters specific to this planner:
         model_path: PatchCNN3D checkpoint path.
         n_candidates: Candidate patches scored in each guided sampling step.
-        wind_weight: Weight of wind energy in ``distance + weight * energy``.
         cnn_rate: Probability of using queued CNN-ranked samples.
         frontier_rate: Probability of unscored goal-directed frontier sampling.
         global_rate: Normal probability of uniform global exploration.
@@ -51,7 +52,6 @@ class CNNRRTStar3D(RRTStar):
         self,
         model_path: str | Path,
         n_candidates: int = 30,
-        wind_weight: float = 0.3,
         cnn_rate: float = 0.60,
         frontier_rate: float = 0.20,
         global_rate: float = 0.15,
@@ -68,8 +68,7 @@ class CNNRRTStar3D(RRTStar):
         cruise_speed: float = DEFAULT_CRUISE_SPEED,
         min_ground_speed: float = DEFAULT_MIN_GROUND_SPEED,
         drag_factor: float = DEFAULT_DRAG_FACTOR,
-        climb_factor: float = DEFAULT_CLIMB_FACTOR,
-        descent_factor: float = DEFAULT_DESCENT_FACTOR,
+        energy_model: UAV3DEnergyModel | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -77,8 +76,6 @@ class CNNRRTStar3D(RRTStar):
             raise ValueError("CNNRRTStar3D requires a 3D Grid map.")
         if n_candidates < 1:
             raise ValueError("n_candidates must be at least 1.")
-        if wind_weight < 0:
-            raise ValueError("wind_weight must be non-negative.")
         sampling_rate = self.goal_sample_rate + cnn_rate + frontier_rate + global_rate
         if min(cnn_rate, frontier_rate, global_rate) < 0 or sampling_rate > 1.0 + 1e-12:
             raise ValueError("goal, CNN, frontier, and global sampling rates must be non-negative and sum to at most 1.")
@@ -93,7 +90,6 @@ class CNNRRTStar3D(RRTStar):
 
         self.model_path = str(model_path)
         self.n_candidates = int(n_candidates)
-        self.wind_weight = float(wind_weight)
         self.cnn_rate = float(cnn_rate)
         self.frontier_rate = float(frontier_rate)
         self.global_rate = float(global_rate)
@@ -108,8 +104,11 @@ class CNNRRTStar3D(RRTStar):
         self.cruise_speed = float(cruise_speed)
         self.min_ground_speed = float(min_ground_speed)
         self.drag_factor = float(drag_factor)
-        self.climb_factor = float(climb_factor)
-        self.descent_factor = float(descent_factor)
+        self.energy_model = energy_model or UAV3DEnergyModel(
+            drag_factor=self.drag_factor,
+            cruise_speed=self.cruise_speed,
+            min_ground_speed=self.min_ground_speed,
+        )
 
         checkpoint = torch.load(self.model_path, map_location=device, weights_only=False)
         state = checkpoint.get("state_dict", checkpoint)
@@ -146,27 +145,14 @@ class CNNRRTStar3D(RRTStar):
         return float(np.linalg.norm(np.asarray(p1, dtype=float) - np.asarray(p2, dtype=float)))
 
     def _wind_cost(self, p1, p2) -> float:
-        start = np.asarray(p1, dtype=float)
-        end = np.asarray(p2, dtype=float)
-        direction = end - start
-        length = float(np.linalg.norm(direction))
-        if length < 1e-9:
-            return 0.0
+        return self.energy_model.edge_energy(p1, p2, self.map_)
 
-        unit_direction = direction / length
-        dz = float(end[2] - start[2])
-        midpoint = tuple(((start + end) / 2.0).tolist())
-        wind = np.asarray(self.map_.wind_at_point(midpoint), dtype=float)
-        along = float(np.dot(wind, unit_direction))
-        cross = float(np.linalg.norm(wind - along * unit_direction))
-        ground_speed = max(self.min_ground_speed, self.cruise_speed + along)
-        air_speed = math.sqrt(self.cruise_speed**2 + cross**2)
-        energy = self.drag_factor * air_speed**3 * length / ground_speed
-        vertical = self.climb_factor * dz if dz > 0 else self.descent_factor * abs(dz)
-        return float(energy + vertical)
+    def _energy_cost(self, p1, p2) -> float:
+        return self._wind_cost(p1, p2)
 
-    def _hybrid_cost(self, p1, p2) -> float:
-        return self._euclidean(p1, p2) + self.wind_weight * self._wind_cost(p1, p2)
+    def _edge_cost(self, p1, p2) -> float:
+        """Keep inherited child-cost propagation on the same energy objective."""
+        return self._wind_cost(p1, p2)
 
     def _clip_point(self, point: np.ndarray) -> tuple[float, ...]:
         upper = np.asarray(self.map_.shape, dtype=float) - 0.01
@@ -318,14 +304,14 @@ class CNNRRTStar3D(RRTStar):
 
             near_nodes = self._get_near_nodes(new_node, faiss_index, faiss_nodes)
             best_parent = nearest
-            best_cost = nearest.g + self._hybrid_cost(nearest.current, new_node.current)
+            best_cost = nearest.g + self._energy_cost(nearest.current, new_node.current)
             for node in near_nodes:
                 if self.map_.in_collision(
                     self.map_.point_float_to_int(node.current),
                     self.map_.point_float_to_int(new_node.current),
                 ):
                     continue
-                candidate_cost = node.g + self._hybrid_cost(node.current, new_node.current)
+                candidate_cost = node.g + self._energy_cost(node.current, new_node.current)
                 if candidate_cost < best_cost:
                     best_parent, best_cost = node, candidate_cost
 
@@ -348,7 +334,7 @@ class CNNRRTStar3D(RRTStar):
                     self.map_.point_float_to_int(new_node.current),
                 ):
                     continue
-                rewired_cost = new_node.g + self._hybrid_cost(new_node.current, node.current)
+                rewired_cost = new_node.g + self._energy_cost(new_node.current, node.current)
                 if rewired_cost < node.g:
                     if self.propagate_cost_to_children:
                         self._child.remove(node.parent, node.current)
@@ -363,7 +349,7 @@ class CNNRRTStar3D(RRTStar):
                 self.map_.point_float_to_int(new_node.current),
                 self.map_.point_float_to_int(self.goal),
             ):
-                goal_cost = new_node.g + self._hybrid_cost(new_node.current, self.goal)
+                goal_cost = new_node.g + self._energy_cost(new_node.current, self.goal)
                 if self.goal not in self._tree or goal_cost < self._tree[self.goal].g:
                     self._tree[self.goal] = (
                         new_node

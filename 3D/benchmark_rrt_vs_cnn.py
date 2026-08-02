@@ -31,19 +31,12 @@ from scipy.stats import rankdata, wilcoxon
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
-from astar_wind_teacher_3d import (
-    CLIMB_FACTOR,
-    CRUISE_SPEED,
-    DESCENT_FACTOR,
-    DRAG_FACTOR,
-    GRID_BOUNDS,
-    GRID_RESOLUTION,
-    MIN_GROUND_SPEED,
-    WindAStarTeacher3D,
-    compute_energy_3d,
-    simplify_path_3d,
+from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
+from planning_common_3d import (
+    GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d, simplify_path_3d,
 )
 from python_motion_planning.common import TYPES, Grid
+from python_motion_planning.common.wind.uav_energy_3d import DEFAULT_UAV_ENERGY_MODEL_3D
 from python_motion_planning.path_planner.graph_search.a_star import AStar
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
 from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
@@ -112,10 +105,13 @@ def generate_sg_pair(map_: Grid, rng: np.random.RandomState,
 # 运行
 # ═══════════════════════════════════════════════════════════════
 
-PLANNER_LABELS = {"rrt": "RRT*", "cnn": "CNN-RRT*", "astar": "A*", "teacher": "A*教师"}
+PLANNER_LABELS = {
+    "rrt": "RRT*（欧氏）", "cnn": "CNN-RRT*（能耗）",
+    "astar": "A*（欧氏）", "teacher": "Dijkstra能耗教师",
+}
 
 PATH_METRICS = (
-    "energy", "length", "search_time", "first_solution_time", "expanded_nodes",
+    "energy", "length", "objective_cost", "search_time", "first_solution_time", "expanded_nodes",
     "min_clearance", "mean_clearance", "total_turn_deg", "max_turn_deg",
     "turn_count", "cumulative_climb", "cumulative_descent", "max_climb_angle_deg",
     "flight_time", "aerodynamic_energy", "climb_energy", "descent_energy",
@@ -143,8 +139,13 @@ def _sample_path(path, spacing: float = 0.5) -> np.ndarray:
     return np.asarray(samples if samples else path, dtype=float)
 
 
-def _path_metrics(raw_path, map_, clearance_field: np.ndarray) -> dict:
-    path = simplify_path_3d(raw_path, map_=map_)
+def _path_metrics(
+    raw_path, map_, clearance_field: np.ndarray,
+) -> dict:
+    # Evaluate exactly the path optimized by the planner.  Collision-only
+    # shortcutting can change directed wind energy and is not an optimizer.
+    path = list(raw_path)
+    simplified_waypoints = len(simplify_path_3d(raw_path, map_=map_))
     vectors = np.diff(np.asarray(path, dtype=float), axis=0)
     lengths = np.linalg.norm(vectors, axis=1)
     valid = lengths > 1e-9
@@ -175,27 +176,26 @@ def _path_metrics(raw_path, map_, clearance_field: np.ndarray) -> dict:
         dz = float(end[2] - start[2])
         horizontal = float(np.linalg.norm((end - start)[:2]))
         max_climb_angle = max(max_climb_angle, math.degrees(math.atan2(abs(dz), horizontal)))
-        midpoint = tuple(((start + end) / 2.0).tolist())
-        wind = np.asarray(map_.wind_at_point(midpoint), dtype=float)
-        along = float(np.dot(wind, direction))
-        crosswind = float(np.linalg.norm(wind - along * direction))
-        ground_speed = max(MIN_GROUND_SPEED, CRUISE_SPEED + along)
-        segment_time = float(length / ground_speed)
-        airspeed = math.sqrt(CRUISE_SPEED**2 + crosswind**2)
-        aerodynamic += DRAG_FACTOR * airspeed**3 * segment_time
+        components = DEFAULT_UAV_ENERGY_MODEL_3D.edge_components(start, end, map_)
+        along = components["along_wind"]
+        crosswind = components["crosswind"]
+        segment_time = components["flight_time"]
+        aerodynamic += components["aerodynamic_energy"]
         flight_time += segment_time
         headwind_exposure += max(0.0, -along) * segment_time
         crosswind_exposure += crosswind * segment_time
         if dz > 0:
             cumulative_climb += dz
-            climb_energy += CLIMB_FACTOR * dz
+            climb_energy += components["vertical_energy"]
         else:
             cumulative_descent += abs(dz)
-            descent_energy += DESCENT_FACTOR * abs(dz)
+            descent_energy += components["vertical_energy"]
 
+    energy = compute_energy_3d(path, map_)
     return {
-        "energy": compute_energy_3d(path, map_), "length": total_length,
-        "raw_waypoints": len(raw_path), "simplified_waypoints": len(path),
+        "energy": energy, "length": total_length,
+        "objective_cost": energy,
+        "raw_waypoints": len(raw_path), "simplified_waypoints": simplified_waypoints,
         "min_clearance": float(np.min(clearances)), "mean_clearance": float(np.mean(clearances)),
         "total_turn_deg": float(sum(turns)), "max_turn_deg": float(max(turns, default=0.0)),
         "turn_count": int(sum(turn > 5.0 for turn in turns)),
@@ -259,18 +259,22 @@ def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, clearance_field
             runs=3, run_astar=False, run_teacher=False,
             scenario_seed: int = 0) -> tuple[dict, list[dict]]:
     factories = {
-        "rrt": lambda: RRTStar(map_=map_, start=start, goal=goal, max_sample_step=rrt_steps),
+        "rrt": lambda: RRTStar(
+            map_=map_, start=start, goal=goal, max_sample_step=rrt_steps,
+        ),
         "cnn": lambda: CNNRRTStar3D(
-            model_path=model_path, n_candidates=30, candidate_queue_size=6, wind_weight=0.3,
+            model_path=model_path, n_candidates=30, candidate_queue_size=6,
             cnn_rate=0.60, frontier_rate=0.20, global_rate=0.15, stagnation_steps=100,
             stagnation_global_rate=0.30, map_=map_, start=start, goal=goal,
             max_sample_step=cnn_steps,
         ),
     }
     if run_astar:
-        factories["astar"] = lambda: AStar(map_=map_, start=start, goal=goal, diagonal=True)
+        factories["astar"] = lambda: AStar(
+            map_=map_, start=start, goal=goal, diagonal=True,
+        )
     if run_teacher:
-        factories["teacher"] = lambda: WindAStarTeacher3D(
+        factories["teacher"] = lambda: EnergyDijkstraTeacher3D(
             map_=map_, start=start, goal=goal, diagonal=True,
         )
 
@@ -455,7 +459,7 @@ def print_main_table(rows: list[dict], planners: list[str], summary: list[dict])
             f" {stats['min_clearance_mean']:>11.2f}"
         )
     print(
-        "注：能耗差距以 A*教师为参考；未启用教师时以 RRT* 为参考。"
+        "注：能耗差距以 Dijkstra 能耗教师为参考；未启用教师时以 RRT* 为参考。"
         "95% CI、IQR、P95 和检验结果见 summary/tests CSV。"
     )
 
@@ -480,10 +484,11 @@ def main():
     parser.add_argument("--astar", action=argparse.BooleanOptionalAction, default=False,
                         help="启用普通 3D A* 对比（可用 --no-astar 关闭）")
     parser.add_argument("--teacher", action=argparse.BooleanOptionalAction, default=False,
-                        help="启用风场 A* 教师对比（可用 --no-teacher 关闭）")
+                        help="启用能耗 Dijkstra 教师对比（可用 --no-teacher 关闭）")
     parser.add_argument("--all-planners", action="store_true",
-                        help="同时启用普通 A* 和风场 A* 教师")
+                        help="同时启用普通 A* 和能耗 Dijkstra 教师")
     args = parser.parse_args()
+
 
     if args.all_planners:
         args.astar = True
@@ -504,6 +509,8 @@ def main():
     print(f"每地图: {args.pairs_per_map} 组起终点")
     print(f"RRT* steps: {args.rrt_steps}, CNN steps: {args.cnn_steps}")
     print(f"模型: {args.model}")
+    print("搜索目标: A*/RRT*=欧氏距离；CNN-RRT*/教师=UAV能耗")
+    print("统一评价: 最终路径能耗 + 路径长度")
     print("对比算法: " + ", ".join(PLANNER_LABELS[name] for name in planners))
 
     rng = np.random.RandomState(args.seed)
@@ -573,7 +580,7 @@ def main():
             if args.teacher:
                 teacher_e = row.get("teacher_energy") if row.get("teacher_ok") else None
                 optional_results.append(
-                    f"A*教师={fmt(teacher_e)} ({row.get('teacher_search_time', 0):.2f}s)"
+                    f"Dijkstra能耗教师={fmt(teacher_e)} ({row.get('teacher_search_time', 0):.2f}s)"
                 )
             if optional_results:
                 print("      " + "  ".join(optional_results))

@@ -1,236 +1,207 @@
 #!/usr/bin/env python3
-"""
-从场景文件提取训练 shard — 无需重跑能耗 Dijkstra 教师。
-
-在修改模型结构（通道数、patch 大小等）后只需重新运行此脚本。
-
-Usage:
-  # 从场景文件生成 shard
-  python 3D/extract_shards.py -i datasets/sampling_patch_3d_v2/scenarios \\
-      -o datasets/sampling_patch_3d_v2 --shard-size 3000
-"""
+"""Extract 12-channel patches with stratified hard negatives."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
-import json
+
 import numpy as np
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
-from python_motion_planning.common import Grid, TYPES  # noqa: E402
-from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
-    PatchFeatureExtractor3D,
+from python_motion_planning.common import Grid, TYPES
+from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
+    CHANNEL_NAMES, FEATURE_VERSION, PatchFeatureExtractor3D,
 )
-from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION  # noqa: E402
+from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION
 
 
-def _reconstruct_map(scenario: dict) -> Grid:
-    """从场景数据重建 Grid + 风场。"""
+def reconstruct_map(scenario):
     map_ = Grid(bounds=GRID_BOUNDS, resolution=GRID_RESOLUTION)
-    obs = scenario["obstacle_map"]
-    map_.type_map.data[:, :, :] = np.where(obs > 0, TYPES.OBSTACLE, TYPES.FREE)
-    map_.inflate_obstacles(radius=1)
-
-    wind = scenario["wind_map"]
-    map_.set_dense_wind_3d(wind)
+    blocked = np.asarray(scenario["obstacle_map"], dtype=bool)
+    map_.type_map.data[...] = np.where(blocked, TYPES.OBSTACLE, TYPES.FREE)
+    map_.update_esdf()
+    map_.set_dense_wind_3d(np.asarray(scenario["wind_map"], dtype=float))
     return map_
 
 
-def extract_samples_from_scenario(
-    scenario: dict, extractor: PatchFeatureExtractor3D,
-    map_: Grid, rng: np.random.RandomState,
-    pos_neg_ratio: float = 3.0,
-) -> tuple[np.ndarray, np.ndarray]:
-    """从单个场景提取 (features, labels)。"""
-    path = scenario["teacher_raw_path"]
-    start = tuple(scenario["start"])
-    goal = tuple(scenario["goal"])
+def _unique_path_points(path, map_):
+    result = []
+    seen = set()
+    for point in path:
+        voxel = tuple(int(round(value)) for value in point[:3])
+        if voxel not in seen and map_.is_expandable(voxel):
+            seen.add(voxel); result.append(voxel)
+    return result, seen
 
-    # 正样本
-    pos_pts = {}
-    for pt in path:
-        x, y, z = int(round(pt[0])), int(round(pt[1])), int(round(pt[2]))
-        if map_.is_expandable((x, y, z)):
-            pos_pts[(x, y, z)] = True
-    pos_list = list(pos_pts.keys())
-    if not pos_list:
-        return np.empty((0, 8, 0, 0, 0), dtype=np.float32), np.empty(0, dtype=np.float32)
 
-    # 特征
-    extractor.build_full_features(map_, start, goal)
+def _candidate_pool(map_):
+    free = (
+        (map_.type_map.data != TYPES.OBSTACLE)
+        & (map_.type_map.data != TYPES.INFLATION)
+    )
+    return [tuple(int(value) for value in point) for point in np.argwhere(free)[::2]]
 
-    patches, labels = [], []
-    for x, y, z in pos_list:
-        patches.append(extractor.extract_patch(float(x), float(y), float(z)))
-        labels.append(1.0)
 
-    # 负样本
-    n_neg = int(len(pos_list) * pos_neg_ratio)
-    free = [
-        (x, y, z) for x in range(0, 100, 2) for y in range(0, 100, 2)
-        for z in range(1, 100, 2)
-        if map_.is_expandable((x, y, z)) and (x, y, z) not in pos_pts
+def select_hard_negatives(path_points, positives, candidates, features, goal, count, rng):
+    selected = []
+    selected_set = set()
+    candidate_set = set(candidates)
+
+    def add(points, quota):
+        points = list(points); rng.shuffle(points)
+        for point in points:
+            if point not in candidate_set or point in positives or point in selected_set:
+                continue
+            selected.append(point); selected_set.add(point)
+            if len(selected) >= quota:
+                break
+
+    # 35%: near-path alternatives, including parallel corridors and local detours.
+    near = []
+    offsets = [
+        (dx, dy, dz) for dx in range(-4, 5) for dy in range(-4, 5)
+        for dz in range(-3, 4) if 2 <= abs(dx) + abs(dy) + abs(dz) <= 6
     ]
-    rng.shuffle(free)
-    for x, y, z in free[:n_neg]:
-        patches.append(extractor.extract_patch(float(x), float(y), float(z)))
-        labels.append(0.0)
+    for point in path_points:
+        for offset in offsets[::3]:
+            candidate = tuple(point[d] + offset[d] for d in range(3))
+            if all(0 <= candidate[d] < features.shape[d + 1] for d in range(3)):
+                near.append(candidate)
+    add(near, round(count * 0.35))
 
-    return np.stack(patches, 0).astype(np.float32), np.array(labels, dtype=np.float32)
+    # 30%: goal-distance matched negatives remove the easy proximity shortcut.
+    diagonal = max(1.0, np.linalg.norm(np.asarray(features.shape[1:]) - 1))
+    positive_distances = np.asarray([np.linalg.norm(np.asarray(p) - goal) / diagonal for p in path_points])
+    bins = np.clip((positive_distances * 20).astype(int), 0, 19)
+    target_bins = set(int(value) for value in bins)
+    matched = [
+        point for point in candidates
+        if int(min(19, np.linalg.norm(np.asarray(point) - goal) / diagonal * 20)) in target_bins
+    ]
+    add(matched, round(count * 0.65))
+
+    # 20%: high local headwind / climb burden among matched candidates.
+    hard_energy = sorted(
+        matched,
+        key=lambda point: (
+            features[5, point[0], point[1], point[2]]
+            - max(0.0, features[8, point[0], point[1], point[2]])
+        ),
+    )
+    add(hard_energy[:max(count, 1) * 3], round(count * 0.85))
+
+    # 15%: obstacle-near and then unrestricted random negatives.
+    obstacle_near = [
+        point for point in candidates
+        if features[1, point[0], point[1], point[2]] <= 0.30
+    ]
+    add(obstacle_near, count)
+    if len(selected) < count:
+        add(candidates, count)
+    return selected[:count]
+
+
+def extract_scenario(scenario, extractor, map_, candidates, rng, negatives_per_positive=3.0):
+    if "teacher_raw_path" not in scenario:
+        raise KeyError("Scenario lacks teacher_raw_path; legacy datasets must be regenerated.")
+    start, goal = tuple(scenario["start"]), tuple(scenario["goal"])
+    path_points, positive_set = _unique_path_points(scenario["teacher_raw_path"], map_)
+    if not path_points:
+        return None
+    features = extractor.build_full_features(map_, start, goal)
+    negative_count = int(round(len(path_points) * negatives_per_positive))
+    negatives = select_hard_negatives(
+        path_points, positive_set, candidates, features, np.asarray(goal), negative_count, rng
+    )
+    points = path_points + negatives
+    patches = np.stack([extractor.extract_patch(*point) for point in points]).astype(np.float32)
+    labels = np.concatenate((
+        np.ones(len(path_points), dtype=np.float32),
+        np.zeros(len(negatives), dtype=np.float32),
+    ))
+    order = rng.permutation(len(labels))
+    return patches[order], labels[order]
 
 
 def main():
-    p = argparse.ArgumentParser(description="从场景文件提取训练 shard")
-    p.add_argument("-i", "--input", type=str, required=True,
-                   help="场景文件夹 (含 building_*.npz)")
-    p.add_argument("-o", "--output", type=str, default=None,
-                   help="shard 输出文件夹（若不指定，自动生成带参数的目录）")
-    p.add_argument("--shard-size", type=int, default=3000)
-    p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--patch-size", type=int, default=9, choices=[9, 12, 15],
-                   help="提取 patch 的窗口大小（默认 9）")
-
-    # 新增特征提取参数，方便记录到元数据
-    p.add_argument("--wind-scale", type=float, default=1.5,
-                   help="风场缩放系数")
-    p.add_argument("--no-wind-gradient", dest="use_wind_gradient",
-                   action="store_false", default=True,
-                   help="禁用风场梯度（默认启用）")
-    args = p.parse_args()
-
-    # ── 1. 自动生成输出目录（若未指定） ──
-    if args.output is None:
-        out_dir = Path(f"datasets/shards_3d_energy_teacher_seed{args.seed}")
-    else:
-        out_dir = Path(args.output)
-
-    train_dir = out_dir / "train"
-    val_dir = out_dir / "val"
-    train_dir.mkdir(parents=True, exist_ok=True)
-    val_dir.mkdir(exist_ok=True)
-
-    # ── 2. 读取场景元数据（用于记录） ──
-    scene_parent = Path(args.input).parent
-    scene_meta = {}
-    meta_path = scene_parent / "config.json"
-    if meta_path.exists():
-        try:
-            with meta_path.open() as f:
-                scene_meta = json.load(f)
-        except Exception:
-            pass
-
-    # ── 3. 获取场景文件列表 ──
-    in_dir = Path(args.input)
-    scene_files = sorted(in_dir.glob("*.npz"))
-    if not scene_files:
-        print(f"[ERROR] 未找到场景文件在 {in_dir}")
-        return
-
-    print(f"场景文件: {len(scene_files)}")
-    print(f"输出目录: {out_dir}")
-
-    rng = np.random.RandomState(args.seed)
-    shard_indices = {False: 0, True: 0}
-    buffers: dict[bool, dict[str, list[np.ndarray]]] = {
-        False: {"features": [], "labels": []},
-        True: {"features": [], "labels": []},
-    }
-
-    # ── 4. 内部刷写函数（与原逻辑完全一致） ──
-    def _flush(is_val: bool):
-        buffer = buffers[is_val]
-        if not buffer["features"]:
-            return
-        f = np.concatenate(buffer["features"], 0)
-        labels = np.concatenate(buffer["labels"], 0)
-        d = val_dir if is_val else train_dir
-        idx = shard_indices[is_val]
-        np.savez_compressed(d / f"shard-{idx:04d}.npz", features=f, labels=labels)
-        shard_indices[is_val] += 1
-        buffer["features"].clear()
-        buffer["labels"].clear()
-
-    # ── 5. 初始化提取器（使用传入参数） ──
+    parser = argparse.ArgumentParser(description="Extract 12-channel 3D CNN patches.")
+    parser.add_argument("-i", "--input", required=True)
+    parser.add_argument("-o", "--output", default=None)
+    parser.add_argument("--shard-size", type=int, default=3000)
+    parser.add_argument("--patch-size", type=int, choices=(9, 12, 15), default=12)
+    parser.add_argument("--wind-reference-speed", type=float, default=15.0)
+    parser.add_argument("--negatives-per-positive", type=float, default=3.0)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+    if args.negatives_per_positive <= 0:
+        parser.error("--negatives-per-positive must be positive")
+    output = Path(args.output or f"datasets/shards_3d_12ch_p{args.patch_size}_seed{args.seed}")
+    for split in ("train", "val", "test"):
+        (output / split).mkdir(parents=True, exist_ok=True)
     extractor = PatchFeatureExtractor3D(
         patch_size=args.patch_size,
-        wind_scale=args.wind_scale,
-        use_wind_gradient=args.use_wind_gradient,
+        wind_reference_speed=args.wind_reference_speed,
     )
+    rng = np.random.RandomState(args.seed)
+    buffers = {split: [[], []] for split in ("train", "val", "test")}
+    shard_indices = {split: 0 for split in buffers}
 
-    t0 = time.time()
-    n_scenarios = 0
-    n_samples = 0
+    def flush(split, force=False):
+        features, labels = buffers[split]
+        total = sum(len(array) for array in labels)
+        if not features or (not force and total < args.shard_size):
+            return
+        x, y = np.concatenate(features), np.concatenate(labels)
+        while len(y) >= args.shard_size or (force and len(y)):
+            take = min(args.shard_size, len(y))
+            path = output / split / f"shard-{shard_indices[split]:04d}.npz"
+            np.savez_compressed(path, features=x[:take], labels=y[:take])
+            shard_indices[split] += 1; x, y = x[take:], y[take:]
+        buffers[split] = ([x] if len(y) else [], [y] if len(y) else [])
 
-    # ── 6. 主循环（与原逻辑完全一致，仅修改提取器初始化位置） ──
-    for sf in scene_files:
-        data = np.load(sf, allow_pickle=True)
-        scenarios = data["scenarios"].tolist()
-        print(f"\n[{sf.stem}] {len(scenarios)} scenarios", end="")
-
-        map_ = _reconstruct_map(scenarios[0])
-        n_sc_ok = 0
-        for sc in scenarios:
-            is_val = bool(sc["is_val"]) if isinstance(sc["is_val"], (bool, np.bool_)) else False
-
-            feats, labs = extract_samples_from_scenario(sc, extractor, map_, rng)
-            if len(feats) == 0:
+    scenario_count = sample_count = 0
+    started = time.time()
+    for scenario_file in sorted(Path(args.input).glob("*.npz")):
+        scenarios = np.load(scenario_file, allow_pickle=True)["scenarios"].tolist()
+        if not scenarios:
+            continue
+        map_ = reconstruct_map(scenarios[0])
+        candidates = _candidate_pool(map_)
+        for scenario in scenarios:
+            split = str(scenario.get("split", ""))
+            if split not in buffers:
+                raise ValueError(f"Invalid or missing scenario split: {split!r}")
+            extracted = extract_scenario(
+                scenario, extractor, map_, candidates, rng, args.negatives_per_positive
+            )
+            if extracted is None:
                 continue
-
-            n_sc_ok += 1
-            n_scenarios += 1
-            n_samples += len(feats)
-            buffer = buffers[is_val]
-            buffer["features"].append(feats)
-            buffer["labels"].append(labs)
-
-            if sum(f.shape[0] for f in buffer["features"]) >= args.shard_size:
-                _flush(is_val)
-
-        print(f"  ok={n_sc_ok}")
-
-    _flush(False)
-    _flush(True)
-
-    elapsed = time.time() - t0
-
-    # ── 7. 保存提取元数据（新增） ──
-    config_out = {
-        "extraction": {
-            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "seed": args.seed,
-            "shard_size": args.shard_size,
-            "wind_scale": args.wind_scale,
-            "use_wind_gradient": args.use_wind_gradient,
-            "input_scenario_dir": str(Path(args.input).resolve()),
-            "output_dir": str(out_dir.resolve()),
-        },
-        "scene_metadata": scene_meta,
-        "statistics": {
-            "total_scenarios": n_scenarios,
-            "total_samples": n_samples,
-            "train_shards": shard_indices[False],
-            "val_shards": shard_indices[True],
-        },
+            x, y = extracted
+            buffers[split][0].append(x); buffers[split][1].append(y)
+            scenario_count += 1; sample_count += len(y); flush(split)
+    for split in buffers:
+        flush(split, force=True)
+    config = {
+        **extractor.feature_config,
+        "negatives_per_positive": args.negatives_per_positive,
+        "negative_strategy": "near_path+goal_matched+energy_hard+obstacle_near",
+        "input": str(Path(args.input).resolve()), "seed": args.seed,
+        "scenario_count": scenario_count, "sample_count": sample_count,
+        "train_shards": shard_indices["train"], "val_shards": shard_indices["val"],
+        "test_shards": shard_indices["test"],
+        "elapsed_seconds": time.time() - started,
     }
-    with (out_dir / "extract_config.json").open("w", encoding="utf-8") as f:
-        json.dump(config_out, f, indent=2, ensure_ascii=False)
+    (output / "extract_config.json").write_text(
+        json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(f"Saved {sample_count} samples from {scenario_count} scenarios to {output}")
 
-    print(f"\n{'=' * 60}")
-    print(
-        f"Done! {elapsed:.0f}s  Total scenarios: {n_scenarios}  "
-        f"Total samples: {n_samples}"
-    )
-    print(
-        f"Train shards: {shard_indices[False]}, "
-        f"Val shards: {shard_indices[True]}"
-    )
-    print(f"元数据已保存: {out_dir / 'extract_config.json'}")
 
 if __name__ == "__main__":
     main()

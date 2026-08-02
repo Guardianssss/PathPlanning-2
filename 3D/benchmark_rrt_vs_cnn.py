@@ -32,9 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
-from planning_common_3d import (
-    GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d, simplify_path_3d,
-)
+from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d
 from python_motion_planning.common import TYPES, Grid
 from python_motion_planning.common.wind.uav_energy_3d import DEFAULT_UAV_ENERGY_MODEL_3D
 from python_motion_planning.path_planner.graph_search.a_star import AStar
@@ -105,13 +103,10 @@ def generate_sg_pair(map_: Grid, rng: np.random.RandomState,
 # 运行
 # ═══════════════════════════════════════════════════════════════
 
-PLANNER_LABELS = {
-    "rrt": "RRT*（欧氏）", "cnn": "CNN-RRT*（能耗）",
-    "astar": "A*（欧氏）", "teacher": "Dijkstra能耗教师",
-}
+PLANNER_LABELS = {"rrt": "RRT*", "cnn": "CNN-RRT*", "astar": "A*", "teacher": "能耗 Dijkstra 教师"}
 
 PATH_METRICS = (
-    "energy", "length", "objective_cost", "search_time", "first_solution_time", "expanded_nodes",
+    "energy", "length", "search_time", "first_solution_time", "expanded_nodes",
     "min_clearance", "mean_clearance", "total_turn_deg", "max_turn_deg",
     "turn_count", "cumulative_climb", "cumulative_descent", "max_climb_angle_deg",
     "flight_time", "aerodynamic_energy", "climb_energy", "descent_energy",
@@ -139,13 +134,8 @@ def _sample_path(path, spacing: float = 0.5) -> np.ndarray:
     return np.asarray(samples if samples else path, dtype=float)
 
 
-def _path_metrics(
-    raw_path, map_, clearance_field: np.ndarray,
-) -> dict:
-    # Evaluate exactly the path optimized by the planner.  Collision-only
-    # shortcutting can change directed wind energy and is not an optimizer.
+def _path_metrics(raw_path, map_, clearance_field: np.ndarray) -> dict:
     path = list(raw_path)
-    simplified_waypoints = len(simplify_path_3d(raw_path, map_=map_))
     vectors = np.diff(np.asarray(path, dtype=float), axis=0)
     lengths = np.linalg.norm(vectors, axis=1)
     valid = lengths > 1e-9
@@ -177,25 +167,22 @@ def _path_metrics(
         horizontal = float(np.linalg.norm((end - start)[:2]))
         max_climb_angle = max(max_climb_angle, math.degrees(math.atan2(abs(dz), horizontal)))
         components = DEFAULT_UAV_ENERGY_MODEL_3D.edge_components(start, end, map_)
+        segment_time = components["flight_time"]
         along = components["along_wind"]
         crosswind = components["crosswind"]
-        segment_time = components["flight_time"]
         aerodynamic += components["aerodynamic_energy"]
+        climb_energy += components["climb_energy"]
         flight_time += segment_time
         headwind_exposure += max(0.0, -along) * segment_time
         crosswind_exposure += crosswind * segment_time
         if dz > 0:
             cumulative_climb += dz
-            climb_energy += components["vertical_energy"]
         else:
             cumulative_descent += abs(dz)
-            descent_energy += components["vertical_energy"]
 
-    energy = compute_energy_3d(path, map_)
     return {
-        "energy": energy, "length": total_length,
-        "objective_cost": energy,
-        "raw_waypoints": len(raw_path), "simplified_waypoints": simplified_waypoints,
+        "energy": compute_energy_3d(path, map_), "length": total_length,
+        "raw_waypoints": len(raw_path), "simplified_waypoints": len(path),
         "min_clearance": float(np.min(clearances)), "mean_clearance": float(np.mean(clearances)),
         "total_turn_deg": float(sum(turns)), "max_turn_deg": float(max(turns, default=0.0)),
         "turn_count": int(sum(turn > 5.0 for turn in turns)),
@@ -259,9 +246,7 @@ def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, clearance_field
             runs=3, run_astar=False, run_teacher=False,
             scenario_seed: int = 0) -> tuple[dict, list[dict]]:
     factories = {
-        "rrt": lambda: RRTStar(
-            map_=map_, start=start, goal=goal, max_sample_step=rrt_steps,
-        ),
+        "rrt": lambda: RRTStar(map_=map_, start=start, goal=goal, max_sample_step=rrt_steps),
         "cnn": lambda: CNNRRTStar3D(
             model_path=model_path, n_candidates=30, candidate_queue_size=6,
             cnn_rate=0.60, frontier_rate=0.20, global_rate=0.15, stagnation_steps=100,
@@ -270,12 +255,10 @@ def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, clearance_field
         ),
     }
     if run_astar:
-        factories["astar"] = lambda: AStar(
-            map_=map_, start=start, goal=goal, diagonal=True,
-        )
+        factories["astar"] = lambda: AStar(map_=map_, start=start, goal=goal, diagonal=True)
     if run_teacher:
         factories["teacher"] = lambda: EnergyDijkstraTeacher3D(
-            map_=map_, start=start, goal=goal, diagonal=True,
+            map_=map_, start=start, goal=goal,
         )
 
     run_records = []
@@ -459,7 +442,7 @@ def print_main_table(rows: list[dict], planners: list[str], summary: list[dict])
             f" {stats['min_clearance_mean']:>11.2f}"
         )
     print(
-        "注：能耗差距以 Dijkstra 能耗教师为参考；未启用教师时以 RRT* 为参考。"
+        "注：能耗差距以能耗 Dijkstra 教师为参考；未启用教师时以 RRT* 为参考。"
         "95% CI、IQR、P95 和检验结果见 summary/tests CSV。"
     )
 
@@ -472,7 +455,9 @@ def main():
     parser = argparse.ArgumentParser(description="RRT* vs CNN-RRT* 批量实验")
     parser.add_argument("--geometry", type=str, default="3D/fluent_batch/geometry")
     parser.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields")
-    parser.add_argument("--model", type=str, default="models/patch_cnn_3d_v2.pt")
+    parser.add_argument("--model", type=str, default="models/patch_cnn_3d_12ch.pt")
+    parser.add_argument("--map-list", type=str, required=True,
+                        help="独立测试建筑清单，例如数据集目录中的 test_maps.txt")
     parser.add_argument("--num-maps", type=int, default=10)
     parser.add_argument("--pairs-per-map", type=int, default=5)
     parser.add_argument("--rrt-steps", type=int, default=5000)
@@ -484,11 +469,10 @@ def main():
     parser.add_argument("--astar", action=argparse.BooleanOptionalAction, default=False,
                         help="启用普通 3D A* 对比（可用 --no-astar 关闭）")
     parser.add_argument("--teacher", action=argparse.BooleanOptionalAction, default=False,
-                        help="启用能耗 Dijkstra 教师对比（可用 --no-teacher 关闭）")
+                        help="启用全局能耗最优 Dijkstra 教师对比（可用 --no-teacher 关闭）")
     parser.add_argument("--all-planners", action="store_true",
                         help="同时启用普通 A* 和能耗 Dijkstra 教师")
     args = parser.parse_args()
-
 
     if args.all_planners:
         args.astar = True
@@ -498,19 +482,30 @@ def main():
     if not Path(args.model).exists():
         raise FileNotFoundError(f"模型文件不存在: {args.model}")
 
-    # 加载地图对
+    allowed_maps = {
+        line.strip() for line in Path(args.map_list).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    if not allowed_maps:
+        raise ValueError("--map-list is empty; final benchmark requires an explicit test split.")
+
+    # 只加载显式测试清单中的建筑；同一建筑的全部风场工况保持在测试分区。
     pairs: list[tuple[Path, Path]] = []
-    for jf in sorted(Path(args.geometry).glob("building_*json"))[:args.num_maps]:
-        wf = Path(args.wind) / f"{jf.stem}.npy"
-        if wf.exists():
-            pairs.append((jf, wf))
+    geometries = [
+        path for path in sorted(Path(args.geometry).glob("building_*json"))
+        if path.stem in allowed_maps
+    ][:args.num_maps]
+    for jf in geometries:
+        exact = Path(args.wind) / f"{jf.stem}.npy"
+        winds = ([exact] if exact.exists() else []) + sorted(
+            Path(args.wind).glob(f"{jf.stem}__*.npy")
+        )
+        pairs.extend((jf, wind) for wind in winds)
 
     print(f"\n地图: {len(pairs)} 个")
     print(f"每地图: {args.pairs_per_map} 组起终点")
     print(f"RRT* steps: {args.rrt_steps}, CNN steps: {args.cnn_steps}")
     print(f"模型: {args.model}")
-    print("搜索目标: A*/RRT*=欧氏距离；CNN-RRT*/教师=UAV能耗")
-    print("统一评价: 最终路径能耗 + 路径长度")
     print("对比算法: " + ", ".join(PLANNER_LABELS[name] for name in planners))
 
     rng = np.random.RandomState(args.seed)
@@ -521,20 +516,20 @@ def main():
         with json_path.open() as f:
             buildings = json.load(f).get("buildings", [])
         map_ = build_map(buildings, wind_path)
-        free_mask = map_.type_map.data != TYPES.OBSTACLE
+        free_mask = map_.type_map.data == TYPES.FREE
         clearance_field = distance_transform_edt(free_mask)
         n_obs = int(np.count_nonzero(map_.type_map.data == TYPES.OBSTACLE))
         obstacle_density = n_obs / map_.type_map.data.size
-        print(f"\n[{map_i + 1}/{len(pairs)}] {json_path.stem}  obs={n_obs}")
+        print(f"\n[{map_i + 1}/{len(pairs)}] {json_path.stem}/{wind_path.stem}  obs={n_obs}")
 
         for pair_i in range(args.pairs_per_map):
             sg = generate_sg_pair(map_, rng)
             if sg is None:
                 continue
             start, goal = sg
-            scenario_id = f"{json_path.stem}_pair_{pair_i:03d}"
+            scenario_id = f"{json_path.stem}__{wind_path.stem}_pair_{pair_i:03d}"
             straight_distance = math.dist(start, goal)
-            row = {"map": json_path.stem, "scenario": scenario_id,
+            row = {"map": json_path.stem, "wind": wind_path.stem, "scenario": scenario_id,
                    "obstacle_density": obstacle_density,
                    "straight_distance": straight_distance}
             result, run_records = run_one(
@@ -580,7 +575,7 @@ def main():
             if args.teacher:
                 teacher_e = row.get("teacher_energy") if row.get("teacher_ok") else None
                 optional_results.append(
-                    f"Dijkstra能耗教师={fmt(teacher_e)} ({row.get('teacher_search_time', 0):.2f}s)"
+                    f"能耗Dijkstra教师={fmt(teacher_e)} ({row.get('teacher_search_time', 0):.2f}s)"
                 )
             if optional_results:
                 print("      " + "  ".join(optional_results))

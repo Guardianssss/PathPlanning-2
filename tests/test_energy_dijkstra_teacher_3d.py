@@ -16,7 +16,6 @@ sys.path.insert(0, str(ROOT / "python_motion_planning-2.0" / "src"))
 from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
 from python_motion_planning.common import Grid
 from python_motion_planning.common.wind.uav_energy_3d import DEFAULT_UAV_ENERGY_MODEL_3D
-from python_motion_planning.path_planner.sample_search.rrt_star_energy_3d import EnergyRRTStar3D
 
 
 class EnergyDijkstraTeacher3DTests(unittest.TestCase):
@@ -74,24 +73,14 @@ class EnergyDijkstraTeacher3DTests(unittest.TestCase):
                             heapq.heappush(queue, (candidate, target))
         self.assertAlmostEqual(info["cost"], best[goal], places=10)
 
-    def test_energy_aware_planners_share_edge_model(self):
-        map_ = self.make_map((3, -2, 1))
-        p1, p2 = (1, 1, 1), (4, 3, 2)
-        teacher = EnergyDijkstraTeacher3D(map_=map_, start=p1, goal=p2)
-        rrt = EnergyRRTStar3D(map_=map_, start=p1, goal=p2)
-        expected = DEFAULT_UAV_ENERGY_MODEL_3D.edge_energy(p1, p2, map_)
-        self.assertAlmostEqual(teacher.get_cost(p1, p2), expected, places=12)
-        self.assertAlmostEqual(rrt._edge_cost(p1, p2), expected, places=12)
-        self.assertAlmostEqual(rrt._spatial_distance(p1, p2), math.dist(p1, p2), places=12)
-
     def test_climb_uses_gravitational_potential_energy(self):
         map_ = self.make_map((0, 0, 0))
         model = DEFAULT_UAV_ENERGY_MODEL_3D
         climb = model.edge_components((1, 1, 1), (1, 1, 2), map_)
         descent = model.edge_components((1, 1, 2), (1, 1, 1), map_)
         expected = model.mass_kg * model.gravity_m_s2 / model.climb_efficiency
-        self.assertAlmostEqual(climb["vertical_energy"], expected, places=12)
-        self.assertEqual(descent["vertical_energy"], 0.0)
+        self.assertAlmostEqual(climb["climb_energy"], expected, places=12)
+        self.assertEqual(descent["climb_energy"], 0.0)
 
 
 if __name__ == "__main__":

@@ -78,28 +78,27 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path, energy = raw, compute_energy_3d(raw, map_)
+        path = raw
+        energy = compute_energy_3d(path, map_)
 
-    elif name == "WindAStar":
-        planner = EnergyDijkstraTeacher3D(
-            map_=map_, start=start, goal=goal, diagonal=True,
-        )
+    elif name == "EnergyDijkstra":
+        planner = EnergyDijkstraTeacher3D(map_=map_, start=start, goal=goal)
         raw, info = planner.plan()
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path, energy = raw, compute_energy_3d(raw, map_)
+        path = raw
+        energy = compute_energy_3d(path, map_)
 
     elif name == "RRTStar":
         max_step = opts.get("rrt_max_steps", 5000)
-        planner = RRTStar(
-            map_=map_, start=start, goal=goal, max_sample_step=max_step,
-        )
+        planner = RRTStar(map_=map_, start=start, goal=goal, max_sample_step=max_step)
         raw, info = planner.plan()
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path, energy = raw, compute_energy_3d(raw, map_)
+        path = raw
+        energy = compute_energy_3d(path, map_)
 
     elif name == "CNN_RRTStar":
         max_step = opts.get("rrt_max_steps", 3000)
@@ -118,7 +117,8 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
         info = dict(info)
         if not info.get("success"):
             return None, float("inf"), time.time() - t0, False
-        path, energy = raw, compute_energy_3d(raw, map_)
+        path = raw
+        energy = compute_energy_3d(path, map_)
 
     else:
         raise ValueError(f"Unknown planner: {name}")
@@ -156,7 +156,7 @@ def visualize_all(map_: Grid, results: dict, start_w, goal_w,
     # 路径颜色
     colors = {
         "AStar": "#888888",
-        "WindAStar": "#13ae00",
+        "EnergyDijkstra": "#13ae00",
         "RRTStar": "#1f77b4",
         "CNN_RRTStar": "#ff6600",
     }
@@ -267,8 +267,8 @@ def main():
         print("\n[1/4] AStar (无风基线)...")
         results["AStar"] = run_planner("AStar", map_, start, goal, opts)
 
-    print("\n[2/4] WindAStar (风场教师)...")
-    results["WindAStar"] = run_planner("WindAStar", map_, start, goal, opts)
+    print("\n[2/4] Energy Dijkstra (全局能耗最优教师)...")
+    results["EnergyDijkstra"] = run_planner("EnergyDijkstra", map_, start, goal, opts)
 
     print("\n[3/4] RRTStar (随机采样)...")
     results["RRTStar"] = run_planner("RRTStar", map_, start, goal, opts)
@@ -283,7 +283,7 @@ def main():
     for name, (path, energy, t, ok) in results.items():
         if ok:
             improvement = ""
-            if name == "WindAStar" and results.get("AStar") and results["AStar"][3]:
+            if name == "EnergyDijkstra" and results.get("AStar") and results["AStar"][3]:
                 e_base = results["AStar"][1]
                 imp = (e_base - energy) / max(1e-9, e_base)
                 improvement = f"  vs AStar: {imp:+.1%}"

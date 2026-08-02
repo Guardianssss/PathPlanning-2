@@ -11,13 +11,11 @@ import numpy as np
 
 from python_motion_planning.common import Node
 from python_motion_planning.common.wind.uav_energy_3d import (
-    DEFAULT_UAV_ENERGY_MODEL_3D,
-    UAV3DEnergyModel,
+    DEFAULT_UAV_ENERGY_MODEL_3D, UAV3DEnergyModel,
 )
 from python_motion_planning.common.utils.child_tree import ChildTree
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
-    PatchCNN3D,
-    PatchFeatureExtractor3D,
+    PatchCNN3D, load_patch_cnn_checkpoint,
 )
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
 
@@ -25,13 +23,6 @@ try:
     import torch
 except ImportError:  # pragma: no cover - reported when the planner is constructed
     torch = None
-
-
-# Keep these defaults aligned with the 3D A* teacher's energy model without
-# importing an application-level script into the reusable planning library.
-DEFAULT_DRAG_FACTOR = DEFAULT_UAV_ENERGY_MODEL_3D.drag_factor
-DEFAULT_CRUISE_SPEED = DEFAULT_UAV_ENERGY_MODEL_3D.cruise_speed
-DEFAULT_MIN_GROUND_SPEED = DEFAULT_UAV_ENERGY_MODEL_3D.min_ground_speed
 
 
 class CNNRRTStar3D(RRTStar):
@@ -63,11 +54,6 @@ class CNNRRTStar3D(RRTStar):
         lateral_sigma: float = 6.0,
         vertical_sigma: float = 4.0,
         device: str = "cpu",
-        wind_scale: float = 1.5,
-        use_wind_gradient: bool = True,
-        cruise_speed: float = DEFAULT_CRUISE_SPEED,
-        min_ground_speed: float = DEFAULT_MIN_GROUND_SPEED,
-        drag_factor: float = DEFAULT_DRAG_FACTOR,
         energy_model: UAV3DEnergyModel | None = None,
         **kwargs: Any,
     ) -> None:
@@ -101,28 +87,9 @@ class CNNRRTStar3D(RRTStar):
         self.lateral_sigma = float(lateral_sigma)
         self.vertical_sigma = float(vertical_sigma)
         self.device = device
-        self.cruise_speed = float(cruise_speed)
-        self.min_ground_speed = float(min_ground_speed)
-        self.drag_factor = float(drag_factor)
-        self.energy_model = energy_model or UAV3DEnergyModel(
-            drag_factor=self.drag_factor,
-            cruise_speed=self.cruise_speed,
-            min_ground_speed=self.min_ground_speed,
-        )
-
-        checkpoint = torch.load(self.model_path, map_location=device, weights_only=False)
-        state = checkpoint.get("state_dict", checkpoint)
-        first_weight = state.get("features.0.weight")
-        if first_weight is None:
-            raise ValueError("Invalid PatchCNN3D checkpoint: missing features.0.weight.")
-
-        self._model = PatchCNN3D(in_channels=int(first_weight.shape[1]))
-        self._model.load_state_dict(state)
-        self._model.to(device)
-        self._model.eval()
-        self._extractor = PatchFeatureExtractor3D(
-            wind_scale=wind_scale,
-            use_wind_gradient=use_wind_gradient,
+        self.energy_model = energy_model or DEFAULT_UAV_ENERGY_MODEL_3D
+        self._model, self._extractor, self.model_config = load_patch_cnn_checkpoint(
+            self.model_path, device,
         )
         self._feature_start = None
         self._feature_goal = None
@@ -147,12 +114,16 @@ class CNNRRTStar3D(RRTStar):
     def _wind_cost(self, p1, p2) -> float:
         return self.energy_model.edge_energy(p1, p2, self.map_)
 
-    def _energy_cost(self, p1, p2) -> float:
-        return self._wind_cost(p1, p2)
-
-    def _edge_cost(self, p1, p2) -> float:
-        """Keep inherited child-cost propagation on the same energy objective."""
-        return self._wind_cost(p1, p2)
+    def _propagate_energy_costs(self, node: Node) -> None:
+        children = self._child[node.current]
+        if children is None:
+            return
+        for child_point in tuple(children):
+            child = self._tree.get(child_point)
+            if child is None:
+                continue
+            child.g = node.g + self._wind_cost(node.current, child.current)
+            self._propagate_energy_costs(child)
 
     def _clip_point(self, point: np.ndarray) -> tuple[float, ...]:
         upper = np.asarray(self.map_.shape, dtype=float) - 0.01
@@ -304,14 +275,14 @@ class CNNRRTStar3D(RRTStar):
 
             near_nodes = self._get_near_nodes(new_node, faiss_index, faiss_nodes)
             best_parent = nearest
-            best_cost = nearest.g + self._energy_cost(nearest.current, new_node.current)
+            best_cost = nearest.g + self._wind_cost(nearest.current, new_node.current)
             for node in near_nodes:
                 if self.map_.in_collision(
                     self.map_.point_float_to_int(node.current),
                     self.map_.point_float_to_int(new_node.current),
                 ):
                     continue
-                candidate_cost = node.g + self._energy_cost(node.current, new_node.current)
+                candidate_cost = node.g + self._wind_cost(node.current, new_node.current)
                 if candidate_cost < best_cost:
                     best_parent, best_cost = node, candidate_cost
 
@@ -334,7 +305,7 @@ class CNNRRTStar3D(RRTStar):
                     self.map_.point_float_to_int(new_node.current),
                 ):
                     continue
-                rewired_cost = new_node.g + self._energy_cost(new_node.current, node.current)
+                rewired_cost = new_node.g + self._wind_cost(new_node.current, node.current)
                 if rewired_cost < node.g:
                     if self.propagate_cost_to_children:
                         self._child.remove(node.parent, node.current)
@@ -343,20 +314,21 @@ class CNNRRTStar3D(RRTStar):
                     node.g = rewired_cost
                     self._tree[node.current] = node
                     if self.propagate_cost_to_children:
-                        self._propagate_cost_to_children(node)
+                        self._propagate_energy_costs(node)
 
             if self._euclidean(new_node.current, self.goal) <= self.max_dist and not self.map_.in_collision(
                 self.map_.point_float_to_int(new_node.current),
                 self.map_.point_float_to_int(self.goal),
             ):
-                goal_cost = new_node.g + self._energy_cost(new_node.current, self.goal)
+                goal_cost = new_node.g + self._wind_cost(new_node.current, self.goal)
                 if self.goal not in self._tree or goal_cost < self._tree[self.goal].g:
                     self._tree[self.goal] = (
                         new_node
                         if new_node.current == self.goal
                         else Node(self.goal, new_node.current, goal_cost, 0)
                     )
-                    path, length, cost = self.extract_path(self._tree)
+                    path, length, _ = self.extract_path(self._tree)
+                    cost = float(self._tree[self.goal].g)
                     if first_success_step is None:
                         first_success_step = step
                     self.best_results = path, {

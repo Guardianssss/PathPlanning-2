@@ -29,6 +29,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.common import Grid, TYPES  # noqa: E402
+from python_motion_planning.common.wind.uav_energy_3d import (  # noqa: E402
+    DEFAULT_UAV_ENERGY_MODEL_3D,
+)
 from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D  # noqa: E402
 from planning_common_3d import (  # noqa: E402
     GRID_BOUNDS,
@@ -257,25 +260,53 @@ def filter_complete_wind_groups(
     return [case for case in cases if case.geometry_id not in incomplete], incomplete
 
 
-def validation_geometry_ids(
-    cases: list[DatasetCase], fraction: float, seed: int
-) -> set[str]:
-    """按密度类别划分几何级验证集，防止同一建筑跨训练/验证集。"""
-    if fraction <= 0:
-        return set()
+def split_geometry_ids(
+    cases: list[DatasetCase], validation_fraction: float,
+    test_fraction: float, seed: int,
+) -> tuple[set[str], set[str]]:
+    """按几何族划分验证/测试集，同一建筑的全部风场保持在同一分区。"""
     by_family: dict[str, list[str]] = {}
     for case in cases:
         by_family.setdefault(case.family, []).append(case.geometry_id)
-    selected: set[str] = set()
+    validation: set[str] = set()
+    test: set[str] = set()
     for family, raw_ids in sorted(by_family.items()):
         ids = sorted(set(raw_ids))
         if len(ids) <= 1:
             continue
-        rng = np.random.default_rng(_stable_case_seed(seed, f"validation:{family}"))
+        rng = np.random.default_rng(_stable_case_seed(seed, f"split:{family}"))
         rng.shuffle(ids)
-        count = max(1, min(len(ids) - 1, round(len(ids) * fraction)))
-        selected.update(ids[:count])
-    return selected
+        n_test = max(1, round(len(ids) * test_fraction)) if test_fraction > 0 else 0
+        n_validation = (
+            max(1, round(len(ids) * validation_fraction))
+            if validation_fraction > 0 else 0
+        )
+        while n_test + n_validation >= len(ids):
+            if n_validation >= n_test and n_validation > 0:
+                n_validation -= 1
+            elif n_test > 0:
+                n_test -= 1
+            else:
+                break
+        test.update(ids[:n_test])
+        validation.update(ids[n_test:n_test + n_validation])
+    return validation, test
+
+
+def validation_geometry_ids(
+    cases: list[DatasetCase], fraction: float, seed: int,
+) -> set[str]:
+    """Compatibility helper returning the geometry-level validation subset."""
+    validation, _ = split_geometry_ids(cases, fraction, 0.0, seed)
+    return validation
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 # ── 方向 & 高度配置 (10 × 5 = 50 种组合) ──────────────
 
@@ -396,7 +427,7 @@ def run_teacher(map_, start, goal):
 
 # ── 单地图处理（可并行） ─────────────────────────────────
 
-def _process_one_map(json_path_str: str, wind_path_str: str, cfg: dict, is_val: bool):
+def _process_one_map(json_path_str: str, wind_path_str: str, cfg: dict, split: str):
     """返回 (scenario_list, csv_rows)。scenario_list 为可保存的路径数据。"""
     import json as _j
     jp, wp = Path(json_path_str), Path(wind_path_str)
@@ -422,7 +453,7 @@ def _process_one_map(json_path_str: str, wind_path_str: str, cfg: dict, is_val: 
 
     # 将 wind 和 obstacle 数据保存一次（每 map）
     wind_3d = map_._dense_wind_3d
-    obs_3d = (map_.type_map.data == TYPES.OBSTACLE).astype(np.int8)
+    obs_3d = (map_.type_map.data != TYPES.FREE).astype(np.int8)
 
     for _ in range(max_t):
         if accepted >= goal_n:
@@ -447,10 +478,11 @@ def _process_one_map(json_path_str: str, wind_path_str: str, cfg: dict, is_val: 
             "teacher_raw_path": np.asarray(teacher_path, dtype=float),
             "wind_map": wind_3d, "obstacle_map": obs_3d,
             "energy_teacher": float(teacher_e),
+            "teacher_energy": float(teacher_e),
             "teacher_objective": "pure_uav_energy",
             "teacher_search": "dijkstra_h0_26_neighbor_grid",
             "teacher_global_optimum_scope": "finite_directed_26_neighbor_grid_graph",
-            "is_val": is_val,
+            "split": split,
         })
         csv_rows.append({
             "map": case_id,
@@ -460,7 +492,7 @@ def _process_one_map(json_path_str: str, wind_path_str: str, cfg: dict, is_val: 
             "label": label,
             "start": str(start), "goal": str(goal),
             "teacher_energy": f"{teacher_e:.1f}",
-            "train_val": "val" if is_val else "train",
+            "split": split,
         })
 
     print(f"  [{case_id}] accepted={accepted}/{goal_n}, seed={case_seed}")
@@ -513,6 +545,7 @@ def main() -> int:
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-tries-per-map", type=int, default=300)
     p.add_argument("--validation-fraction", type=float, default=0.2)
+    p.add_argument("--test-fraction", type=float, default=0.2)
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--skip-existing", action="store_true")
     p.add_argument("--plan-only", action="store_true")
@@ -528,6 +561,10 @@ def main() -> int:
         raise ValueError("--workers必须大于0")
     if not 0.0 <= args.validation_fraction < 1.0:
         raise ValueError("--validation-fraction必须位于[0,1)")
+    if not 0.0 <= args.test_fraction < 1.0:
+        raise ValueError("--test-fraction必须位于[0,1)")
+    if args.validation_fraction + args.test_fraction >= 1.0:
+        raise ValueError("验证集与测试集比例之和必须小于1")
     if args.start_index is not None and args.end_index is not None:
         if args.start_index > args.end_index:
             raise ValueError("--start-index不能大于--end-index")
@@ -555,9 +592,13 @@ def main() -> int:
         discovered, None if args.num_maps == 0 else args.num_maps
     )
     geometry_ids = sorted({case.geometry_id for case in cases})
-    validation_ids = validation_geometry_ids(
-        cases, args.validation_fraction, args.seed
+    validation_ids, test_ids = split_geometry_ids(
+        cases, args.validation_fraction, args.test_fraction, args.seed
     )
+    def split_for(case: DatasetCase) -> str:
+        if case.geometry_id in test_ids:
+            return "test"
+        return "val" if case.geometry_id in validation_ids else "train"
     family_counts = {
         family: len({case.geometry_id for case in cases if case.family == family})
         for family in FAMILIES
@@ -571,14 +612,15 @@ def main() -> int:
         )
     print(
         f"selected geometries={len(geometry_ids)} {family_counts}, "
-        f"CFD cases={len(cases)}, validation geometries={len(validation_ids)}"
+        f"CFD cases={len(cases)}, validation geometries={len(validation_ids)}, "
+        f"test geometries={len(test_ids)}"
     )
     if not cases:
         print("[ERROR] 没有满足文件名、几何元数据和QC条件的风场")
         return 1
     if args.plan_only:
         for case in cases:
-            split = "val" if case.geometry_id in validation_ids else "train"
+            split = split_for(case)
             print(f"  {case.case_id}: {split} <- {case.geometry_path}")
         return 0
 
@@ -612,11 +654,13 @@ def main() -> int:
         "cfd_case_count": len(cases),
         "validation_geometry_count": len(validation_ids),
         "validation_fraction": args.validation_fraction,
+        "test_geometry_count": len(test_ids),
+        "test_fraction": args.test_fraction,
+        "split_unit": "building_geometry",
         "accepted_per_case": args.accepted_per_map,
         "n_directions": len(DIR_CFG),
         "n_heights": len(HEIGHTS),
-        "patch_size": 9,
-        "n_channels": 8,
+        "energy_model": vars(DEFAULT_UAV_ENERGY_MODEL_3D),
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     (out_dir / "config.json").write_text(
@@ -630,13 +674,20 @@ def main() -> int:
             "wind_speed_mps": case.wind_speed,
             "geometry_path": str(case.geometry_path),
             "wind_path": str(case.wind_path),
-            "split": "val" if case.geometry_id in validation_ids else "train",
+            "geometry_sha256": _file_sha256(case.geometry_path),
+            "wind_sha256": _file_sha256(case.wind_path),
+            "split": split_for(case),
         }
         for case in cases
     ]
     (out_dir / "case_manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    for split_name in ("train", "val", "test"):
+        ids = sorted({case.geometry_id for case in cases if split_for(case) == split_name})
+        (out_dir / f"{split_name}_maps.txt").write_text(
+            "\n".join(ids), encoding="utf-8"
+        )
 
     cfg = {
         "accepted_per_map": args.accepted_per_map,
@@ -682,7 +733,7 @@ def main() -> int:
                     str(case.geometry_path),
                     str(case.wind_path),
                     cfg,
-                    case.geometry_id in validation_ids,
+                    split_for(case),
                 )
                 save_result(case, scenarios, rows)
             except Exception as exc:
@@ -696,7 +747,7 @@ def main() -> int:
                     str(case.geometry_path),
                     str(case.wind_path),
                     cfg,
-                    case.geometry_id in validation_ids,
+                    split_for(case),
                 ): case
                 for case in pending
             }

@@ -1,9 +1,9 @@
 """
-测试 PatchCNN3D 模型效果：CNN 评分 vs A* 教师路径对比
+测试 PatchCNN3D 模型效果：CNN 评分 vs 能耗 Dijkstra 教师路径对比
 
 验证方式：
   1. 加载 Fluent 地图 + 风场
-  2. 用 A* 教师找出最优路径
+  2. 用 Dijkstra 教师找出离散图上的全局能耗最优路径
   3. 用训练好的 CNN 给大量随机点评分
   4. 对比：CNN 高分区是否与教师路径重合
 
@@ -36,18 +36,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.common import Grid, TYPES
-from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
-    PatchCNN3D,
-    PatchFeatureExtractor3D,
-)
-
-from astar_wind_teacher_3d import (
-    WindAStarTeacher3D,
-    GRID_BOUNDS,
-    GRID_RESOLUTION,
-    simplify_path_3d,
-    compute_energy_3d,
-)
+from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import load_patch_cnn_checkpoint
+from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
+from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d
 
 try:
     import matplotlib
@@ -90,13 +81,13 @@ def build_map(json_path: Path, wind_npy_path: Path) -> Grid:
 
 
 def run_teacher(map_, start, goal):
-    """运行风场 A* 教师。"""
-    planner = WindAStarTeacher3D(map_=map_, start=start, goal=goal, diagonal=True)
+    """运行全局能耗最优 Dijkstra 教师。"""
+    planner = EnergyDijkstraTeacher3D(map_=map_, start=start, goal=goal)
     raw_path, info = planner.plan()
     info = dict(info)
     if not info.get("success"):
         return None, None, float("inf"), None
-    path = simplify_path_3d(raw_path, map_=map_)
+    path = raw_path
     energy = compute_energy_3d(path, map_)
     return raw_path, path, energy, info.get("expand")
 
@@ -147,7 +138,7 @@ def main():
     print(f"  Grid: {W}x{H}x{D}, 障碍物: {n_obs}")
 
     # 2. 确定起终点
-    print("\n[2/4] 运行 A* 教师...")
+    print("\n[2/4] 运行能耗 Dijkstra 教师...")
     if args.start and args.goal:
         start = tuple(args.start)
         goal = tuple(args.goal)
@@ -175,24 +166,15 @@ def main():
 
     import torch
 
-    # 直接加载模型，不经过 PatchCNNSampler3D（避免 softmax 归一化）
-    ckpt = torch.load(str(model_path), map_location="cpu", weights_only=False)
-    state = ckpt.get("state_dict", ckpt)
-    in_ch = state.get("features.0.weight", state).shape[1]
-    model = PatchCNN3D(in_channels=in_ch)
-    model.load_state_dict(state)
-    model.eval()
-
-    # 构建特征
-    extractor = PatchFeatureExtractor3D(wind_scale=1.5, use_wind_gradient=True)
+    model, extractor, _ = load_patch_cnn_checkpoint(model_path, device="cpu")
     extractor.build_full_features(map_, start, goal)
 
     def _cnn_score(pt, ext, m):
         """提取单个点的 patch 并返回 sigmoid 概率。"""
         patch = ext.extract_patch(pt[0], pt[1], pt[2])
         with torch.no_grad():
-            logit = m(torch.from_numpy(patch[None]).float()).squeeze().item()
-        return 1.0 / (1.0 + math.exp(-logit))
+            logit = m(torch.from_numpy(patch[None]).float()).squeeze()
+        return float(torch.sigmoid(logit).item())
 
     # 在路径点附近和远处各采样一半
     path_set = set(
@@ -209,7 +191,7 @@ def main():
     rng = np.random.RandomState(42)
     free_cells = [(x, y, z)
                   for x in range(W) for y in range(H) for z in range(1, D)
-                  if map_.is_expandable((x, y, z))]
+                  if map_.is_expandable((x, y, z)) and (x, y, z) not in path_set]
     rng.shuffle(free_cells)
     for x, y, z in free_cells[:args.num_samples]:
         pts_free.append((float(x), float(y), float(z)))

@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.27 (TeX Live 2025) (preloaded format=pdflatex 2025.6.11)  4 AUG 2026 15:39
+This is pdfTeX, Version 3.141592653-2.6-1.40.27 (TeX Live 2025) (preloaded format=pdflatex 2025.6.11)  4 AUG 2026 16:15
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -1564,13 +1564,13 @@ Package microtype Info: Loading generic protrusion settings for font family
 
 [8]
 LaTeX Font Info:    Font shape `U/msa/m/n' will be
-(Font)              scaled to size 9.37807pt on input line 299.
+(Font)              scaled to size 9.37807pt on input line 306.
 LaTeX Font Info:    Font shape `U/msa/m/n' will be
-(Font)              scaled to size 7.29405pt on input line 299.
+(Font)              scaled to size 7.29405pt on input line 306.
 LaTeX Font Info:    Font shape `U/msb/m/n' will be
-(Font)              scaled to size 9.37807pt on input line 299.
+(Font)              scaled to size 9.37807pt on input line 306.
 LaTeX Font Info:    Font shape `U/msb/m/n' will be
-(Font)              scaled to size 7.29405pt on input line 299.
+(Font)              scaled to size 7.29405pt on input line 306.
 
 
 [9]
@@ -1600,7 +1600,7 @@ Here is how much of TeX's memory you used:
  57394 multiletter control sequences out of 15000+600000
  641178 words of font info for 450 fonts, out of 8000000 for 9000
  36 hyphenation exceptions out of 8191
- 123i,20n,126p,1968b,870s stack positions out of 10000i,1000n,20000p,200000b,200000s
+ 123i,20n,126p,1968b,866s stack positions out of 10000i,1000n,20000p,200000b,200000s
 <d:/App/texlive/2025/texmf-dist/fonts/type1/public/amsfonts/cm/cmex10.pfb><d:
 /App/texlive/2025/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi10.pfb><d:/App/
 texlive/2025/texmf-dist/fonts/type1/public/amsfonts/cm/cmr10.pfb><d:/App/texliv
@@ -1612,10 +1612,10 @@ s/type1/public/cm-super/sfss0800.pfb><d:/App/texlive/2025/texmf-dist/fonts/type
 1/public/cm-super/sftt1000.pfb><d:/App/texlive/2025/texmf-dist/fonts/type1/urw/
 palatino/uplb8a.pfb><d:/App/texlive/2025/texmf-dist/fonts/type1/urw/palatino/up
 lr8a.pfb><d:/App/texlive/2025/texmf-dist/fonts/type1/urw/palatino/uplri8a.pfb>
-Output written on main.pdf (14 pages, 250033 bytes).
+Output written on main.pdf (14 pages, 258684 bytes).
 PDF statistics:
- 414 PDF objects out of 1000 (max. 8388607)
- 365 compressed objects within 4 object streams
+ 415 PDF objects out of 1000 (max. 8388607)
+ 366 compressed objects within 4 object streams
  100 named destinations out of 1000 (max. 500000)
  114447 words of extra memory for PDF output out of 128383 (max. 10000000)
 

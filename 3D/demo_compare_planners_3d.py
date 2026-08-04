@@ -213,7 +213,11 @@ def main():
     parser = argparse.ArgumentParser(description="3D 规划器对比 Demo")
     parser.add_argument("--geometry", type=str, default="3D/fluent_batch/geometry")
     parser.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields")
-    parser.add_argument("--model", type=str, default="models/patch_cnn_3d_v2.pt")
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+    )
     parser.add_argument("--map-index", type=int, default=0, help="使用第几个 json+npy 对")
     parser.add_argument("--start", nargs=3, type=int, default=None, help="起点(世界坐标)")
     parser.add_argument("--goal", nargs=3, type=int, default=None, help="终点(世界坐标)")

@@ -70,7 +70,12 @@ class RRTConnect(RRT):
         self.tree_a = {self.start: Node(self.start, None, 0, 0)}
         self.tree_b = {self.goal: Node(self.goal, None, 0, 0)}
 
-        # Initialize FAISS index
+        # Initialize FAISS index.  Explicit None values keep the brute-force
+        # branch usable when FAISS acceleration is disabled.
+        self.index_a = None
+        self.index_b = None
+        self.nodes_a = []
+        self.nodes_b = []
         if self.use_faiss:
             self.index_a = faiss.IndexFlatL2(self.dim)
             self.index_b = faiss.IndexFlatL2(self.dim)

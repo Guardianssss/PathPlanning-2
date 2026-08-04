@@ -511,7 +511,11 @@ def main():
     parser = argparse.ArgumentParser(description="RRT* vs CNN-RRT* 批量实验")
     parser.add_argument("--geometry", type=str, default="3D/fluent_batch/geometry")
     parser.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields")
-    parser.add_argument("--model", type=str, default="models/patch_cnn_3d_12ch.pt")
+    parser.add_argument(
+        "--model", type=str,
+        default="models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+        help="Current 12-channel PatchCNN checkpoint.",
+    )
     parser.add_argument("--map-list", type=str, required=True,
                         help="独立测试建筑清单，例如数据集目录中的 test_maps.txt")
     parser.add_argument("--num-maps", type=int, default=10)

@@ -11,14 +11,14 @@ Usage:
   python 3D/eval_patch_cnn_3d.py \\
       --geometry 3D/fluent_batch/geometry \\
       --wind 3D/fluent_batch/wind_fields/building_0000.npy \\
-      --model models/patch_cnn_3d_v1.pt \\
+      --model models/patch_cnn_3d_u258_quality_p9_seed42.pt \\
       --start 157 157 5 --goal 252 252 60
 
   # 自动起终点
   python 3D/eval_patch_cnn_3d.py \\
       --geometry 3D/fluent_batch/geometry \\
       --wind 3D/fluent_batch/wind_fields/building_0000.npy \\
-      --model models/patch_cnn_3d_v1.pt
+      --model models/patch_cnn_3d_u258_quality_p9_seed42.pt
 """
 
 from __future__ import annotations
@@ -96,7 +96,11 @@ def main():
     parser = argparse.ArgumentParser(description="Evaluate PatchCNN3D model")
     parser.add_argument("--geometry", type=str, default="3D/fluent_batch/geometry")
     parser.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields/building_0000.npy")
-    parser.add_argument("--model", type=str, default="models/patch_cnn_3d_v1.pt")
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+    )
     parser.add_argument("--start", nargs=3, type=int, default=None,
                         help="世界坐标起点")
     parser.add_argument("--goal", nargs=3, type=int, default=None,

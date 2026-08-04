@@ -77,7 +77,10 @@ class RRT(BasePathPlanner):
         start_node = Node(self.start, None, 0, 0)
         tree[self.start] = start_node
 
-        # Initialize FAISS index
+        # Initialize FAISS index.  Keep explicit None values for the brute-force
+        # nearest-neighbour path so the same call signature works without FAISS.
+        faiss_index = None
+        faiss_nodes = None
         if self.use_faiss:
             faiss_index = faiss.IndexFlatL2(self.dim)
             faiss_nodes = []

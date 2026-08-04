@@ -260,15 +260,22 @@ The reported end-to-end comparison uses standard RRT* as the geometric baseline.
 \toprule
 \textbf{Method} & \textbf{Search space} & \textbf{Edge objective} & \textbf{Sampling or guidance} & \textbf{Status} \\
 \midrule
-Distance A* & 26-neighbour grid & Euclidean length & Deterministic heuristic & Planned \\
-Energy A* teacher & 26-neighbour grid & Equation~\eqref{eq:energy} & Admissible energy heuristic & Planned reference \\
+Distance A* & 26-neighbour grid & Euclidean length & Deterministic heuristic & Implemented; pending full run \\
+Theta* & Any-angle grid & Euclidean length & Line-of-sight relaxation & Implemented; pending full run \\
+Lazy Theta* & Any-angle grid & Euclidean length & Lazy line-of-sight & Implemented; pending full run \\
+RRT & Continuous 3D & Euclidean length & Uniform + goal bias & Implemented; pending full run \\
+RRT-Connect & Continuous 3D & Euclidean length & Bidirectional sampling & Implemented; pending full run \\
 Standard RRT* & Continuous 3D & Euclidean length & Uniform + goal bias & Reported \\
-Informed RRT* & Continuous 3D & Euclidean length & Post-solution ellipsoid & Planned \\
-Energy-RRT* & Continuous 3D & Equation~\eqref{eq:energy} & Uniform + goal bias & Planned critical baseline \\
+Tangent-RRT* 3D & Continuous 3D & Euclidean length & RRT* + tangent pruning & Implemented; pending full run \\
+Energy-RRT* & Continuous 3D & Equation~\eqref{eq:energy} & Uniform + goal bias & Implemented critical control \\
+Energy-Frontier-RRT* & Continuous 3D & Equation~\eqref{eq:energy} & Goal + frontier + global & Implemented guidance control \\
 CNN-RRT* (ours) & Continuous 3D & Equation~\eqref{eq:energy} & CNN + goal + frontier + global & Reported \\
+Energy A* teacher & 26-neighbour grid & Equation~\eqref{eq:energy} & Admissible energy heuristic & Implemented grid reference \\
 \bottomrule
 \end{tabular}}
 \end{table}
+
+The unified runner \texttt{benchmark\_planner\_suite\_3d.py} executes these methods with shared cases and writes run-level records, algorithm summaries, pairwise comparisons against a selected reference, map-level Wilcoxon tests with Holm correction, and a machine-readable configuration file. Grid teachers are deterministic and run once per scenario; stochastic planners use the same three-seed schedule.
 
 \subsubsection{Metrics and Statistical Analysis}
 
@@ -378,7 +385,8 @@ Table~\ref{tab:ablation_plan} defines the ablations required to answer RQ4. Ever
 \midrule
 Full CNN-RRT* & None & No & 242.1 & 100.0\% & 4.41\,s & Reference configuration \\
 Energy-RRT* & Remove CNN/frontier mixture & No & Pending & Pending & Pending & Isolate energy objective \\
-No CNN ranking & Replace CNN samples by global samples & No & Pending & Pending & Pending & Test learned guidance \\
+Energy-Frontier-RRT* & Remove CNN but retain frontier mixture & No & Pending & Pending & Pending & Control hand-crafted guidance \\
+Random candidate ranking & Randomize scores, retain proposals/queue & No & Pending & Pending & Pending & Test learned ranking \\
 No frontier sampling & Reallocate frontier probability globally & No & Pending & Pending & Pending & Test tree-state guidance \\
 No stagnation adaptation & Keep fixed sampling rates & No & Pending & Pending & Pending & Test recovery mechanism \\
 No candidate queue & Select one candidate per inference & No & Pending & Pending & Pending & Test amortization \\

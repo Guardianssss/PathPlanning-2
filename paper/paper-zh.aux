@@ -1,12 +1,8 @@
 \relax 
-\citation{ref3}
 \citation{ref4}
-\citation{ref_beta}
-\citation{ref_errt}
-\citation{ref_ocr}
-\citation{ref_neur}
 \providecommand \oddpage@label [2]{}
 \@writefile{toc}{\contentsline {section}{\numberline {1}引言}{1}{}\protected@file@percent }
+\newlabel{sec:intro_cn}{{1}{1}{}{section.1}{}}
 \citation{ref4}
 \citation{ref5}
 \citation{ref_fcrrt}
@@ -20,9 +16,6 @@
 \citation{ref_dubinsrrt}
 \citation{ref_rrtdwa}
 \citation{ref_bdiprrt}
-\@writefile{toc}{\contentsline {section}{\numberline {2}国内外研究现状}{2}{}\protected@file@percent }
-\newlabel{sec:related}{{2}{2}{}{section.2}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}经典与基于采样的路径规划}{2}{}\protected@file@percent }
 \citation{ref_mscpso}
 \citation{ref_pade}
 \citation{ref_ccrrt}
@@ -32,52 +25,88 @@
 \citation{ref_ocr}
 \citation{ref_bacs}
 \citation{ref_crossscale}
+\@writefile{toc}{\contentsline {section}{\numberline {2}相关工作}{2}{}\protected@file@percent }
+\newlabel{sec:related_cn}{{2}{2}{}{section.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}采样式与飞行可行性规划}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}群智能与元启发式规划}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}风场感知与能耗感知规划}{2}{}\protected@file@percent }
 \citation{ref_neur}
 \citation{ref_narrt}
 \citation{ref_mpnrrt}
 \citation{ref_pqn}
 \citation{ref_mamba}
 \citation{ref_grpomdp}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}群智能与元启发式路径规划}{3}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}风场感知与能量感知路径规划}{3}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}学习增强的路径规划}{3}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {3}方法}{4}{}\protected@file@percent }
-\newlabel{sec:method}{{3}{4}{}{section.3}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}风场感知能量代价模型}{4}{}\protected@file@percent }
-\newlabel{eq:wind_decomp_cn}{{1}{4}{}{equation.1}{}}
-\newlabel{eq:energy_cn}{{2}{4}{}{equation.2}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}3D PatchCNN 采样引导}{4}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.2.1}特征提取}{4}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.2.2}网络架构与训练}{4}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.2.3}与 RRT* 的集成}{5}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}B 样条连续精调}{5}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}总体算法}{5}{}\protected@file@percent }
-\@writefile{loa}{\contentsline {algocf}{\numberline {1}{\ignorespaces CNNRRTStar（关键修改）}}{5}{}\protected@file@percent }
-\newlabel{alg:cnnrrt_cn}{{1}{5}{}{algocf.1}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {4}实验}{6}{}\protected@file@percent }
-\newlabel{sec:experiments}{{4}{6}{}{section.4}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}实验设置}{6}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.1}环境配置}{6}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.2}训练数据}{6}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.3}评估协议}{6}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}CNN 判别性能}{6}{}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces PatchCNN 评估：路径 vs.\ 随机评分，基准能耗降低}}{6}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}学习增强路径规划}{3}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}方法}{3}{}\protected@file@percent }
+\newlabel{sec:method}{{3}{3}{}{section.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}问题定义与方法概述}{3}{}\protected@file@percent }
+\newlabel{sec:formulation_cn}{{3.1}{3}{}{subsection.3.1}{}}
+\newlabel{eq:path_objective_cn}{{1}{3}{}{equation.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}风场感知能量代价模型}{3}{}\protected@file@percent }
+\newlabel{eq:wind_decomp_cn}{{2}{4}{}{equation.2}{}}
+\newlabel{eq:energy_cn}{{3}{4}{}{equation.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}3D PatchCNN 采样引导}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.1}特征提取}{4}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces 目标条件化三维特征体的 12 个通道。}}{4}{}\protected@file@percent }
 \providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
-\newlabel{tab:cnn_compare_cn}{{1}{6}{}{table.1}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}CNN 引导 RRT* 基准}{6}{}\protected@file@percent }
+\newlabel{tab:features_cn}{{1}{4}{}{table.1}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.2}网络架构}{4}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces 3D PatchCNN 网络结构。}}{5}{}\protected@file@percent }
+\newlabel{tab:network_cn}{{2}{5}{}{table.2}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.3}能量教师与数据集构建}{5}{}\protected@file@percent }
+\newlabel{eq:teacher_heuristic_cn}{{4}{5}{}{equation.4}{}}
+\newlabel{eq:training_loss_cn}{{5}{5}{}{equation.5}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.4}与 RRT* 的集成}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}总体算法}{6}{}\protected@file@percent }
+\@writefile{loa}{\contentsline {algocf}{\numberline {1}{\ignorespaces 保留探索能力的 CNNRRTStar3D}}{6}{}\protected@file@percent }
+\newlabel{alg:cnnrrt_cn}{{1}{6}{}{algocf.1}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}实现范围与假设}{6}{}\protected@file@percent }
+\newlabel{sec:method_scope_cn}{{3.5}{6}{}{subsection.3.5}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {4}实验}{7}{}\protected@file@percent }
+\newlabel{sec:experiments}{{4}{7}{}{section.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}评估问题与实验设计}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.1}CFD 环境与几何隔离划分}{7}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.2}对比算法与公平性控制}{7}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces 完整评估所需的对比算法矩阵。“待实验”行仅定义缺失实验，不包含推断结果。}}{7}{}\protected@file@percent }
+\newlabel{tab:baseline_plan_cn}{{3}{7}{}{table.3}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.3}指标与统计分析}{8}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}PatchCNN 排序验证}{8}{}\protected@file@percent }
+\newlabel{sec:patch_validation_cn}{{4.2}{8}{}{subsection.4.2}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces PatchCNN 在自然验证分布上的模型选择结果。}}{8}{}\protected@file@percent }
+\newlabel{tab:patch_validation_cn}{{4}{8}{}{table.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}端到端规划性能}{8}{}\protected@file@percent }
+\newlabel{sec:main_results_cn}{{4.3}{8}{}{subsection.4.3}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces 合并保留基准。路径指标为 268 个共同成功场景的均值 $\pm $ 标准差；成功率基于每种规划器 810 次运行。箭头表示较优方向。}}{8}{}\protected@file@percent }
+\newlabel{tab:benchmark_cn}{{5}{8}{}{table.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}建筑密度与风速泛化}{8}{}\protected@file@percent }
+\newlabel{sec:stratified_results_cn}{{4.4}{8}{}{subsection.4.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces 按建筑密度分层的结果。数值为共同成功场景均值；$\Delta $ 为 CNN-RRT* 相对 RRT* 的场景配对均值。}}{9}{}\protected@file@percent }
+\newlabel{tab:density_results_cn}{{6}{9}{}{table.6}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces 按入口参考风速分层的结果。R/C 表示标准 RRT*/CNN-RRT*；路径指标使用共同成功场景。}}{9}{}\protected@file@percent }
+\newlabel{tab:wind_results_cn}{{7}{9}{}{table.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}路径特征与能耗分解}{9}{}\protected@file@percent }
+\newlabel{sec:energy_decomposition_cn}{{4.5}{9}{}{subsection.4.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces 268 个共同成功场景中的配对路径特征均值。风暴露为沿航迹逆风或侧风幅值对飞行时间的积分。}}{9}{}\protected@file@percent }
+\newlabel{tab:energy_decomposition_cn}{{8}{9}{}{table.8}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}计划开展的组件消融}{9}{}\protected@file@percent }
+\newlabel{sec:ablation_plan_cn}{{4.6}{9}{}{subsection.4.6}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces 消融实验框架。尚未运行的结果单元明确标记为“待实验”。}}{10}{}\protected@file@percent }
+\newlabel{tab:ablation_plan_cn}{{9}{10}{}{table.9}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.7}计划开展的敏感性与压力测试}{10}{}\protected@file@percent }
+\newlabel{sec:stress_plan_cn}{{4.7}{10}{}{subsection.4.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.8}本章小结}{10}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}讨论}{10}{}\protected@file@percent }
+\newlabel{sec:discussion_cn}{{5}{10}{}{section.5}{}}
 \bibcite{ref3}{1}
 \bibcite{ref4}{2}
 \bibcite{ref5}{3}
 \bibcite{ref_beta}{4}
 \bibcite{ref_errt}{5}
 \bibcite{ref_ocr}{6}
-\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces 基准结果：CNN-RRT* vs.\ 标准 RRT*（15 对 × 3 次运行均值，取最优能量）}}{7}{}\protected@file@percent }
-\newlabel{tab:benchmark_cn}{{2}{7}{}{table.2}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {5}讨论}{7}{}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {6}结论}{7}{}\protected@file@percent }
-\newlabel{sec:conclusion}{{6}{7}{}{section.6}{}}
 \bibcite{ref_neur}{7}
 \bibcite{ref_fcrrt}{8}
+\@writefile{toc}{\contentsline {section}{\numberline {6}结论}{11}{}\protected@file@percent }
+\newlabel{sec:conclusion}{{6}{11}{}{section.6}{}}
 \bibcite{ref_biapf}{9}
 \bibcite{ref_abq}{10}
 \bibcite{ref_mscpso}{11}
@@ -99,4 +128,4 @@
 \bibcite{ref_bdiprrt}{27}
 \bibcite{ref_mpnrrt}{28}
 \bibcite{ref_grpomdp}{29}
-\gdef \@abspage@last{9}
+\gdef \@abspage@last{13}

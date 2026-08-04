@@ -4,37 +4,31 @@
 \providecommand\HyField@AuxAddToFields[1]{}
 \providecommand\HyField@AuxAddToCoFields[2]{}
 \bibstyle{Definitions/mdpi}
-\citation{ref3}
 \citation{ref4}
 \providecommand \oddpage@label [2]{}
 \newmarginnote{note.1.1}{{1}{10945661sp}}
 \@writefile{toc}{\contentsline {section}{\numberline {1}Introduction}{1}{section.1}\protected@file@percent }
 \newlabel{sec:intro}{{1}{1}{Introduction}{section.1}{}}
 \newlabel{sec:intro@cref}{{[section][1][]1}{[1][1][]1}{}{}{}}
-\citation{ref_beta}
-\citation{ref_errt}
-\citation{ref_ocr}
-\citation{ref_neur}
 \citation{ref4}
 \citation{ref5}
 \citation{ref_fcrrt}
 \citation{ref_biapf}
 \citation{ref_abq}
-\@writefile{toc}{\contentsline {section}{\numberline {2}Related Work}{2}{section.2}\protected@file@percent }
-\newlabel{sec:related}{{2}{2}{Related Work}{section.2}{}}
-\newlabel{sec:related@cref}{{[section][2][]2}{[1][2][]2}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Classical and Sampling-Based Planning}{2}{subsection.2.1}\protected@file@percent }
 \citation{ref_zhang_informed}
 \citation{ref_fbrrt}
 \citation{ref_abirrt}
 \citation{ref_rgorrt}
+\@writefile{toc}{\contentsline {section}{\numberline {2}Related Work}{2}{section.2}\protected@file@percent }
+\newlabel{sec:related}{{2}{2}{Related Work}{section.2}{}}
+\newlabel{sec:related@cref}{{[section][2][]2}{[1][2][]2}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.1}Sampling-Based and Feasibility-Aware UAV Planning}{2}{subsection.2.1}\protected@file@percent }
 \citation{ref_dcrrt}
 \citation{ref_dubinsrrt}
 \citation{ref_rrtdwa}
 \citation{ref_bdiprrt}
 \citation{ref_mscpso}
 \citation{ref_pade}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Swarm Intelligence and Metaheuristic Planning}{3}{subsection.2.2}\protected@file@percent }
 \citation{ref_ccrrt}
 \citation{ref_rrtline}
 \citation{ref_beta}
@@ -48,65 +42,110 @@
 \citation{ref_pqn}
 \citation{ref_mamba}
 \citation{ref_grpomdp}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}Wind-Aware and Energy-Aware Planning}{4}{subsection.2.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}Learning-Augmented Planning}{4}{subsection.2.4}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {3}Proposed Method}{5}{section.3}\protected@file@percent }
-\newlabel{sec:method}{{3}{5}{Proposed Method}{section.3}{}}
-\newlabel{sec:method@cref}{{[section][3][]3}{[1][5][]5}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Wind-Aware Energy Cost Model}{5}{subsection.3.1}\protected@file@percent }
-\newlabel{sec:cost}{{3.1}{5}{Wind-Aware Energy Cost Model}{subsection.3.1}{}}
-\newlabel{sec:cost@cref}{{[subsection][1][3]3.1}{[1][5][]5}{}{}{}}
-\newlabel{eq:wind_decomp}{{1}{5}{Wind-Aware Energy Cost Model}{equation.1}{}}
-\newlabel{eq:wind_decomp@cref}{{[equation][1][]1}{[1][5][]5}{}{}{}}
-\newlabel{eq:energy}{{2}{5}{Wind-Aware Energy Cost Model}{equation.2}{}}
-\newlabel{eq:energy@cref}{{[equation][2][]2}{[1][5][]5}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}3D PatchCNN for Sampling Guidance}{5}{subsection.3.2}\protected@file@percent }
-\newlabel{sec:cnn}{{3.2}{5}{3D PatchCNN for Sampling Guidance}{subsection.3.2}{}}
-\newlabel{sec:cnn@cref}{{[subsection][2][3]3.2}{[1][5][]5}{}{}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.2.1}Feature Extraction}{5}{subsubsection.3.2.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.2.2}Network Architecture and Training}{5}{subsubsection.3.2.2}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces 3D PatchCNN architecture.}}{6}{table.caption.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.2}Population-Based and Metaheuristic Planning}{3}{subsection.2.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}Wind- and Energy-Aware Planning}{3}{subsection.2.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.4}Learning-Augmented Motion Planning}{3}{subsection.2.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}Proposed Method}{4}{section.3}\protected@file@percent }
+\newlabel{sec:method}{{3}{4}{Proposed Method}{section.3}{}}
+\newlabel{sec:method@cref}{{[section][3][]3}{[1][4][]4}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Problem Formulation and Method Overview}{4}{subsection.3.1}\protected@file@percent }
+\newlabel{sec:formulation}{{3.1}{4}{Problem Formulation and Method Overview}{subsection.3.1}{}}
+\newlabel{sec:formulation@cref}{{[subsection][1][3]3.1}{[1][4][]4}{}{}{}}
+\newlabel{eq:path_objective}{{1}{4}{Problem Formulation and Method Overview}{equation.1}{}}
+\newlabel{eq:path_objective@cref}{{[equation][1][]1}{[1][4][]4}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Wind-Aware Energy Cost Model}{4}{subsection.3.2}\protected@file@percent }
+\newlabel{sec:cost}{{3.2}{4}{Wind-Aware Energy Cost Model}{subsection.3.2}{}}
+\newlabel{sec:cost@cref}{{[subsection][2][3]3.2}{[1][4][]4}{}{}{}}
+\newlabel{eq:wind_decomp}{{2}{4}{Wind-Aware Energy Cost Model}{equation.2}{}}
+\newlabel{eq:wind_decomp@cref}{{[equation][2][]2}{[1][4][]4}{}{}{}}
+\newlabel{eq:energy}{{3}{4}{Wind-Aware Energy Cost Model}{equation.3}{}}
+\newlabel{eq:energy@cref}{{[equation][3][]3}{[1][4][]4}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}3D PatchCNN for Sampling Guidance}{5}{subsection.3.3}\protected@file@percent }
+\newlabel{sec:cnn}{{3.3}{5}{3D PatchCNN for Sampling Guidance}{subsection.3.3}{}}
+\newlabel{sec:cnn@cref}{{[subsection][3][3]3.3}{[1][5][]5}{}{}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.1}Feature Extraction}{5}{subsubsection.3.3.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Channels of the goal-conditioned 3D feature volume.}}{5}{table.caption.1}\protected@file@percent }
 \providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
-\newlabel{tab:network}{{1}{6}{3D PatchCNN architecture}{table.caption.1}{}}
-\newlabel{tab:network@cref}{{[table][1][]1}{[1][5][]6}{}{}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.2.3}Integration with RRT*}{6}{subsubsection.3.2.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}B-Spline Continuous Refinement}{6}{subsection.3.3}\protected@file@percent }
-\newlabel{sec:refine}{{3.3}{6}{B-Spline Continuous Refinement}{subsection.3.3}{}}
-\newlabel{sec:refine@cref}{{[subsection][3][3]3.3}{[1][6][]6}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Overall Algorithm}{6}{subsection.3.4}\protected@file@percent }
-\@writefile{loa}{\contentsline {algocf}{\numberline {1}{\ignorespaces CNNRRTStar (key modifications)}}{7}{algocf.1}\protected@file@percent }
+\newlabel{tab:features}{{1}{5}{Channels of the goal-conditioned 3D feature volume}{table.caption.1}{}}
+\newlabel{tab:features@cref}{{[table][1][]1}{[1][5][]5}{}{}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.2}Network Architecture}{5}{subsubsection.3.3.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces 3D PatchCNN architecture.}}{5}{table.caption.2}\protected@file@percent }
+\newlabel{tab:network}{{2}{5}{3D PatchCNN architecture}{table.caption.2}{}}
+\newlabel{tab:network@cref}{{[table][2][]2}{[1][5][]5}{}{}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.3}Energy Teacher and Dataset Construction}{5}{subsubsection.3.3.3}\protected@file@percent }
+\newlabel{eq:teacher_heuristic}{{4}{6}{Energy Teacher and Dataset Construction}{equation.4}{}}
+\newlabel{eq:teacher_heuristic@cref}{{[equation][4][]4}{[1][5][]6}{}{}{}}
+\newlabel{eq:training_loss}{{5}{6}{Energy Teacher and Dataset Construction}{equation.5}{}}
+\newlabel{eq:training_loss@cref}{{[equation][5][]5}{[1][6][]6}{}{}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.4}Integration with RRT*}{6}{subsubsection.3.3.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Overall Algorithm}{7}{subsection.3.4}\protected@file@percent }
+\@writefile{loa}{\contentsline {algocf}{\numberline {1}{\ignorespaces CNNRRTStar3D with exploration-preserving learned sampling}}{7}{algocf.1}\protected@file@percent }
 \newlabel{alg:cnnrrt}{{1}{7}{Overall Algorithm}{algocf.1}{}}
-\newlabel{alg:cnnrrt@cref}{{[algorithm][1][]1}{[1][6][]7}{}{}{}}
-\@writefile{loa}{\contentsline {algocf}{\numberline {2}{\ignorespaces CNNRRTStar with CNN-biased sampling and hybrid cost.}}{7}{algocf.2}\protected@file@percent }
+\newlabel{alg:cnnrrt@cref}{{[algorithm][1][]1}{[1][7][]7}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}Implementation Scope and Assumptions}{7}{subsection.3.5}\protected@file@percent }
+\newlabel{sec:method_scope}{{3.5}{7}{Implementation Scope and Assumptions}{subsection.3.5}{}}
+\newlabel{sec:method_scope@cref}{{[subsection][5][3]3.5}{[1][7][]7}{}{}{}}
 \@writefile{toc}{\contentsline {section}{\numberline {4}Experiments}{7}{section.4}\protected@file@percent }
 \newlabel{sec:experiments}{{4}{7}{Experiments}{section.4}{}}
 \newlabel{sec:experiments@cref}{{[section][4][]4}{[1][7][]7}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Experimental Setup}{7}{subsection.4.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.1}Environment Configuration}{7}{subsubsection.4.1.1}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.2}Training Data}{7}{subsubsection.4.1.2}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.3}Evaluation Protocol}{7}{subsubsection.4.1.3}\protected@file@percent }
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}CNN Discrimination Performance}{8}{subsection.4.2}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces PathCNN evaluation: path vs.\ random score, benchmark energy reduction.}}{8}{table.caption.2}\protected@file@percent }
-\newlabel{tab:cnn_compare}{{2}{8}{PathCNN evaluation: path vs.\ random score, benchmark energy reduction}{table.caption.2}{}}
-\newlabel{tab:cnn_compare@cref}{{[table][2][]2}{[1][8][]8}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}CNN-Guided RRT* Benchmark}{8}{subsection.4.3}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Benchmark results: CNN-RRT* vs.\ standard RRT* (mean over 15 pairs $\times $ 3 runs, best energy).}}{8}{table.caption.3}\protected@file@percent }
-\newlabel{tab:benchmark}{{3}{8}{Benchmark results: CNN-RRT* vs.\ standard RRT* (mean over 15 pairs $\times $ 3 runs, best energy)}{table.caption.3}{}}
-\newlabel{tab:benchmark@cref}{{[table][3][]3}{[1][8][]8}{}{}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {5}Discussion}{8}{section.5}\protected@file@percent }
-\newlabel{sec:discussion}{{5}{8}{Discussion}{section.5}{}}
-\newlabel{sec:discussion@cref}{{[section][5][]5}{[1][8][]8}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Evaluation Questions and Experimental Design}{7}{subsection.4.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.1}CFD Environments and Geometry-Disjoint Splits}{8}{subsubsection.4.1.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.2}Comparators and Fairness Controls}{8}{subsubsection.4.1.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Comparator matrix for the complete evaluation. ``Planned'' rows define missing experiments and contain no inferred results.}}{8}{table.caption.3}\protected@file@percent }
+\newlabel{tab:baseline_plan}{{3}{8}{Comparator matrix for the complete evaluation. ``Planned'' rows define missing experiments and contain no inferred results}{table.caption.3}{}}
+\newlabel{tab:baseline_plan@cref}{{[table][3][]3}{[1][8][]8}{}{}{}}
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.3}Metrics and Statistical Analysis}{8}{subsubsection.4.1.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}PatchCNN Ranking Validation}{9}{subsection.4.2}\protected@file@percent }
+\newlabel{sec:patch_validation}{{4.2}{9}{PatchCNN Ranking Validation}{subsection.4.2}{}}
+\newlabel{sec:patch_validation@cref}{{[subsection][2][4]4.2}{[1][8][]9}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces PatchCNN model-selection performance on the natural validation distribution.}}{9}{table.caption.4}\protected@file@percent }
+\newlabel{tab:patch_validation}{{4}{9}{PatchCNN model-selection performance on the natural validation distribution}{table.caption.4}{}}
+\newlabel{tab:patch_validation@cref}{{[table][4][]4}{[1][9][]9}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}End-to-End Planning Performance}{9}{subsection.4.3}\protected@file@percent }
+\newlabel{sec:main_results}{{4.3}{9}{End-to-End Planning Performance}{subsection.4.3}{}}
+\newlabel{sec:main_results@cref}{{[subsection][3][4]4.3}{[1][9][]9}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Pooled held-out benchmark. Path metrics are mean $\pm $ SD over 268 jointly successful scenarios; success uses 810 repeated runs per planner. $\uparrow $/$\downarrow $ indicate the preferred direction.}}{9}{table.caption.5}\protected@file@percent }
+\newlabel{tab:benchmark}{{5}{9}{Pooled held-out benchmark. Path metrics are mean $\pm $ SD over 268 jointly successful scenarios; success uses 810 repeated runs per planner. $\uparrow $/$\downarrow $ indicate the preferred direction}{table.caption.5}{}}
+\newlabel{tab:benchmark@cref}{{[table][5][]5}{[1][9][]9}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}Generalization Across Building Density and Wind Speed}{9}{subsection.4.4}\protected@file@percent }
+\newlabel{sec:stratified_results}{{4.4}{9}{Generalization Across Building Density and Wind Speed}{subsection.4.4}{}}
+\newlabel{sec:stratified_results@cref}{{[subsection][4][4]4.4}{[1][9][]9}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Results by building-density stratum. Values are means over jointly successful scenarios; $\Delta $ values are paired scenario means for CNN-RRT* relative to RRT*.}}{9}{table.caption.6}\protected@file@percent }
+\newlabel{tab:density_results}{{6}{9}{Results by building-density stratum. Values are means over jointly successful scenarios; $\Delta $ values are paired scenario means for CNN-RRT* relative to RRT*}{table.caption.6}{}}
+\newlabel{tab:density_results@cref}{{[table][6][]6}{[1][9][]9}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces Results by inlet reference speed. R/C denotes standard RRT*/CNN-RRT*; path metrics use jointly successful scenarios.}}{10}{table.caption.7}\protected@file@percent }
+\newlabel{tab:wind_results}{{7}{10}{Results by inlet reference speed. R/C denotes standard RRT*/CNN-RRT*; path metrics use jointly successful scenarios}{table.caption.7}{}}
+\newlabel{tab:wind_results@cref}{{[table][7][]7}{[1][9][]10}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}Path-Characteristic and Energy Decomposition}{10}{subsection.4.5}\protected@file@percent }
+\newlabel{sec:energy_decomposition}{{4.5}{10}{Path-Characteristic and Energy Decomposition}{subsection.4.5}{}}
+\newlabel{sec:energy_decomposition@cref}{{[subsection][5][4]4.5}{[1][10][]10}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces Paired path-characteristic means over 268 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time.}}{10}{table.caption.8}\protected@file@percent }
+\newlabel{tab:energy_decomposition}{{8}{10}{Paired path-characteristic means over 268 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time}{table.caption.8}{}}
+\newlabel{tab:energy_decomposition@cref}{{[table][8][]8}{[1][10][]10}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}Planned Component Ablations}{10}{subsection.4.6}\protected@file@percent }
+\newlabel{sec:ablation_plan}{{4.6}{10}{Planned Component Ablations}{subsection.4.6}{}}
+\newlabel{sec:ablation_plan@cref}{{[subsection][6][4]4.6}{[1][10][]10}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces Ablation framework. Result cells remain pending until the corresponding experiments are run.}}{10}{table.caption.9}\protected@file@percent }
+\newlabel{tab:ablation_plan}{{9}{10}{Ablation framework. Result cells remain pending until the corresponding experiments are run}{table.caption.9}{}}
+\newlabel{tab:ablation_plan@cref}{{[table][9][]9}{[1][10][]10}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.7}Planned Sensitivity and Stress Tests}{11}{subsection.4.7}\protected@file@percent }
+\newlabel{sec:stress_plan}{{4.7}{11}{Planned Sensitivity and Stress Tests}{subsection.4.7}{}}
+\newlabel{sec:stress_plan@cref}{{[subsection][7][4]4.7}{[1][10][]11}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.8}Experiment Summary}{11}{subsection.4.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}Discussion}{11}{section.5}\protected@file@percent }
+\newlabel{sec:discussion}{{5}{11}{Discussion}{section.5}{}}
+\newlabel{sec:discussion@cref}{{[section][5][]5}{[1][11][]11}{}{}{}}
 \bibcite{ref1}{{1}{}{{}}{{}}}
 \bibcite{ref2}{{2}{}{{}}{{}}}
 \bibcite{ref3}{{3}{}{{}}{{}}}
 \bibcite{ref4}{{4}{}{{}}{{}}}
 \bibcite{ref5}{{5}{}{{}}{{}}}
-\@writefile{toc}{\contentsline {section}{\numberline {6}Conclusions}{9}{section.6}\protected@file@percent }
-\newlabel{sec:conclusion}{{6}{9}{Conclusions}{section.6}{}}
-\newlabel{sec:conclusion@cref}{{[section][6][]6}{[1][9][]9}{}{}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {7}}{9}{section.7}\protected@file@percent }
 \bibcite{ref6}{{6}{}{{}}{{}}}
 \bibcite{ref_beta}{{7}{}{{}}{{}}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Conclusions}{12}{section.6}\protected@file@percent }
+\newlabel{sec:conclusion}{{6}{12}{Conclusions}{section.6}{}}
+\newlabel{sec:conclusion@cref}{{[section][6][]6}{[1][12][]12}{}{}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {7}}{12}{section.7}\protected@file@percent }
 \bibcite{ref_errt}{{8}{}{{}}{{}}}
 \bibcite{ref_ocr}{{9}{}{{}}{{}}}
 \bibcite{ref_neur}{{10}{}{{}}{{}}}
@@ -135,7 +174,7 @@
 \bibcite{ref_mpnrrt}{{33}{}{{}}{{}}}
 \bibcite{ref_grpomdp}{{34}{}{{}}{{}}}
 \providecommand\NAT@force@numbers{}\NAT@force@numbers
-\newlabel{LastPage}{{6}{11}{Conclusions}{page.11}{}}
-\gdef\lastpage@lastpage{11}
-\gdef\lastpage@lastpageHy{11}
-\gdef \@abspage@last{11}
+\newlabel{LastPage}{{6}{14}{Conclusions}{page.14}{}}
+\gdef\lastpage@lastpage{14}
+\gdef\lastpage@lastpageHy{14}
+\gdef \@abspage@last{14}

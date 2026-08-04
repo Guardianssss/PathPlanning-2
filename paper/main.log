@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.27 (TeX Live 2025) (preloaded format=pdflatex 2025.6.11)  27 JUL 2026 18:24
+This is pdfTeX, Version 3.141592653-2.6-1.40.27 (TeX Live 2025) (preloaded format=pdflatex 2025.6.11)  4 AUG 2026 15:39
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -1465,14 +1465,6 @@ Package hyperref Warning: Token not allowed in a PDF string (Unicode):
 
 
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
 (hyperref)                removing `\times' on input line 45.
 
 
@@ -1481,83 +1473,25 @@ Package hyperref Warning: Token not allowed in a PDF string (Unicode):
 
 
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
+(hyperref)                removing `\leavevmode@ifvmode' on input line 45.
 
 
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `\times' on input line 45.
+(hyperref)                \kern 1.66702pt
+(hyperref)                removed on input line 45.
 
 
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
+(hyperref)                removing `\leavevmode@ifvmode' on input line 45.
 
 
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `\times' on input line 45.
+(hyperref)                \kern 1.66702pt
+(hyperref)                removed on input line 45.
 
 
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
 (hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `\times' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `superscript' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `\times' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `\times' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `math shift' on input line 45.
-
-
-Package hyperref Warning: Token not allowed in a PDF string (Unicode):
-(hyperref)                removing `\times' on input line 45.
 
 
 Package hyperref Warning: Token not allowed in a PDF string (Unicode):
@@ -1569,23 +1503,23 @@ Package marginnote Info: right page because not two side mode on input line 45.
 
 Package marginnote Info: xpos seems to be 167.01753pt on input line 45.
 Package epstopdf Info: Source file: <Definitions/logo-mdpi.eps>
-(epstopdf)                    date: 2024-03-20 19:13:44
+(epstopdf)                    date: 2026-07-28 17:09:17
 (epstopdf)                    size: 563678 bytes
 (epstopdf)             Output file: <Definitions/logo-mdpi-eps-converted-to.pdf
 >
-(epstopdf)                    date: 2026-06-17 17:33:04
+(epstopdf)                    date: 2026-07-28 17:09:17
 (epstopdf)                    size: 13118 bytes
 (epstopdf)             Command: <repstopdf --outfile=Definitions/logo-mdpi-eps-
 converted-to.pdf Definitions/logo-mdpi.eps>
 (epstopdf)             \includegraphics on input line 45.
 Package epstopdf Info: Output file is already uptodate.
-<Definitions/logo-mdpi-eps-converted-to.pdf, id=106, 74.2775pt x 49.18375pt>
+<Definitions/logo-mdpi-eps-converted-to.pdf, id=134, 74.2775pt x 49.18375pt>
 File: Definitions/logo-mdpi-eps-converted-to.pdf Graphic file (type pdf)
 <use Definitions/logo-mdpi-eps-converted-to.pdf>
 Package pdftex.def Info: Definitions/logo-mdpi-eps-converted-to.pdf  used on in
 put line 45.
 (pdftex.def)             Requested size: 42.96877pt x 28.45274pt.
-<Definitions/logo-orcid.pdf, id=108, 102.3825pt x 102.3825pt>
+<Definitions/logo-orcid.pdf, id=136, 102.3825pt x 102.3825pt>
 File: Definitions/logo-orcid.pdf Graphic file (type pdf)
 <use Definitions/logo-orcid.pdf>
 Package pdftex.def Info: Definitions/logo-orcid.pdf  used on input line 45.
@@ -1618,32 +1552,38 @@ d-to.pdf> <./Definitions/logo-orcid.pdf>]
 [4]
 
 [5]
+
+[6]
 Package microtype Info: Loading generic protrusion settings for font family
 (microtype)             `cmtt' (encoding: T1).
 (microtype)             For optimal results, create family-specific settings.
 (microtype)             See the microtype manual for details.
 
 
-[6]
-
 [7]
-LaTeX Font Info:    Font shape `U/msa/m/n' will be
-(Font)              scaled to size 9.37807pt on input line 233.
-LaTeX Font Info:    Font shape `U/msa/m/n' will be
-(Font)              scaled to size 7.29405pt on input line 233.
-LaTeX Font Info:    Font shape `U/msb/m/n' will be
-(Font)              scaled to size 9.37807pt on input line 233.
-LaTeX Font Info:    Font shape `U/msb/m/n' will be
-(Font)              scaled to size 7.29405pt on input line 233.
-
 
 [8]
+LaTeX Font Info:    Font shape `U/msa/m/n' will be
+(Font)              scaled to size 9.37807pt on input line 299.
+LaTeX Font Info:    Font shape `U/msa/m/n' will be
+(Font)              scaled to size 7.29405pt on input line 299.
+LaTeX Font Info:    Font shape `U/msb/m/n' will be
+(Font)              scaled to size 9.37807pt on input line 299.
+LaTeX Font Info:    Font shape `U/msb/m/n' will be
+(Font)              scaled to size 7.29405pt on input line 299.
+
 
 [9]
 
 [10]
 
-[11] 
+[11]
+
+[12]
+
+[13]
+
+[14] 
 enddocument/afterlastpage (AED): lastpage setting LastPage.
 (./main.aux)
  ***********
@@ -1651,30 +1591,31 @@ LaTeX2e <2024-11-01> patch level 2
 L3 programming layer <2025-01-18>
  ***********
 Package rerunfilecheck Info: File `main.out' has not changed.
-(rerunfilecheck)             Checksum: F5D0A83E82BFB5D3660D25AEF447D04D;4054.
+(rerunfilecheck)             Checksum: 05BE8526793636019AA3866667443965;6280.
  ) 
 Here is how much of TeX's memory you used:
- 35479 strings out of 475117
- 654643 string characters out of 5764571
- 1141371 words of memory out of 5000000
- 57355 multiletter control sequences out of 15000+600000
- 639082 words of font info for 421 fonts, out of 8000000 for 9000
+ 35579 strings out of 475117
+ 656098 string characters out of 5764571
+ 1141233 words of memory out of 5000000
+ 57394 multiletter control sequences out of 15000+600000
+ 641178 words of font info for 450 fonts, out of 8000000 for 9000
  36 hyphenation exceptions out of 8191
- 123i,20n,126p,2135b,862s stack positions out of 10000i,1000n,20000p,200000b,200000s
+ 123i,20n,126p,1968b,870s stack positions out of 10000i,1000n,20000p,200000b,200000s
 <d:/App/texlive/2025/texmf-dist/fonts/type1/public/amsfonts/cm/cmex10.pfb><d:
 /App/texlive/2025/texmf-dist/fonts/type1/public/amsfonts/cm/cmmi10.pfb><d:/App/
 texlive/2025/texmf-dist/fonts/type1/public/amsfonts/cm/cmr10.pfb><d:/App/texliv
 e/2025/texmf-dist/fonts/type1/public/amsfonts/cm/cmsy10.pfb><d:/App/texlive/202
 5/texmf-dist/fonts/type1/public/mathpazo/fplmr.pfb><d:/App/texlive/2025/texmf-d
 ist/fonts/type1/public/mathpazo/fplmri.pfb><d:/App/texlive/2025/texmf-dist/font
+s/type1/public/amsfonts/symbols/msbm10.pfb><d:/App/texlive/2025/texmf-dist/font
 s/type1/public/cm-super/sfss0800.pfb><d:/App/texlive/2025/texmf-dist/fonts/type
 1/public/cm-super/sftt1000.pfb><d:/App/texlive/2025/texmf-dist/fonts/type1/urw/
 palatino/uplb8a.pfb><d:/App/texlive/2025/texmf-dist/fonts/type1/urw/palatino/up
 lr8a.pfb><d:/App/texlive/2025/texmf-dist/fonts/type1/urw/palatino/uplri8a.pfb>
-Output written on main.pdf (11 pages, 227079 bytes).
+Output written on main.pdf (14 pages, 250033 bytes).
 PDF statistics:
- 347 PDF objects out of 1000 (max. 8388607)
- 303 compressed objects within 4 object streams
- 82 named destinations out of 1000 (max. 500000)
- 114391 words of extra memory for PDF output out of 128383 (max. 10000000)
+ 414 PDF objects out of 1000 (max. 8388607)
+ 365 compressed objects within 4 object streams
+ 100 named destinations out of 1000 (max. 500000)
+ 114447 words of extra memory for PDF output out of 128383 (max. 10000000)
 

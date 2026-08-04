@@ -31,13 +31,19 @@ from scipy.stats import rankdata, wilcoxon
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
-from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
-from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d
-from python_motion_planning.common import TYPES, Grid
-from python_motion_planning.common.wind.uav_energy_3d import DEFAULT_UAV_ENERGY_MODEL_3D
-from python_motion_planning.path_planner.graph_search.a_star import AStar
-from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
-from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
+from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D  # noqa: E402
+from planning_common_3d import build_cfd_grid_map, compute_energy_3d  # noqa: E402
+from python_motion_planning.common import TYPES, Grid  # noqa: E402
+from python_motion_planning.common.wind.uav_energy_3d import (  # noqa: E402
+    DEFAULT_UAV_ENERGY_MODEL_3D,
+)
+from python_motion_planning.path_planner.graph_search.a_star import AStar  # noqa: E402
+from python_motion_planning.path_planner.sample_search.rrt_star import (  # noqa: E402
+    RRTStar,
+)
+from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import (  # noqa: E402
+    CNNRRTStar3D,
+)
 
 # ═══════════════════════════════════════════════════════════════
 # 地图
@@ -45,25 +51,7 @@ from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CN
 
 def build_map(buildings: list, wind_npy_path: Path) -> Grid:
     """构建 Grid 地图（含风场）。"""
-    map_ = Grid(bounds=GRID_BOUNDS, resolution=GRID_RESOLUTION)
-    W, H, D = map_.shape
-    for b in buildings:
-        cx, cz = float(b["x"]), float(b["z"])
-        w, d, h = float(b["width"]), float(b["depth"]), float(b["height"])
-        gx0 = max(0, min(W - 1, int(cx - w / 2.0 - GRID_BOUNDS[0][0])))
-        gx1 = max(gx0 + 1, min(W, int(cx + w / 2.0 - GRID_BOUNDS[0][0])))
-        gy0 = max(0, min(H - 1, int(cz - d / 2.0 - GRID_BOUNDS[1][0])))
-        gy1 = max(gy0 + 1, min(H, int(cz + d / 2.0 - GRID_BOUNDS[1][0])))
-        gz0, gz1 = 0, max(1, min(D, int(h)))
-        map_.type_map[gx0:gx1, gy0:gy1, gz0:gz1] = TYPES.OBSTACLE
-    map_.inflate_obstacles(radius=1)
-    wind_model = np.load(wind_npy_path).astype(np.float64)
-    wind_grid = wind_model.transpose(0, 2, 1, 3).copy()
-    wind_grid[..., [0, 1, 2]] = wind_grid[..., [0, 2, 1]]
-    obs_mask = map_.type_map.data[..., None] == TYPES.OBSTACLE
-    wind_grid = np.where(obs_mask, 0.0, wind_grid)
-    map_.set_dense_wind_3d(wind_grid)
-    return map_
+    return build_cfd_grid_map(buildings, wind_npy_path)
 
 
 def generate_sg_pair(map_: Grid, rng: np.random.RandomState,
@@ -162,7 +150,6 @@ def _path_metrics(raw_path, map_, clearance_field: np.ndarray) -> dict:
         if not valid[index]:
             continue
         start, end = np.asarray(path[index], float), np.asarray(path[index + 1], float)
-        direction = (end - start) / length
         dz = float(end[2] - start[2])
         horizontal = float(np.linalg.norm((end - start)[:2]))
         max_climb_angle = max(max_climb_angle, math.degrees(math.atan2(abs(dz), horizontal)))
@@ -238,7 +225,12 @@ def _aggregate_runs(records: list[dict]) -> dict:
         if finite.size:
             aggregate[metric] = float(np.mean(finite))
             aggregate[f"{metric}_sd"] = float(np.std(finite, ddof=1)) if finite.size > 1 else 0.0
-    aggregate["best_energy"] = float(min(record["energy"] for record in successful))
+    finite_energies = np.asarray(
+        [record.get("energy", np.nan) for record in successful], dtype=float
+    )
+    finite_energies = finite_energies[np.isfinite(finite_energies)]
+    if finite_energies.size:
+        aggregate["best_energy"] = float(np.min(finite_energies))
     return aggregate
 
 
@@ -279,10 +271,35 @@ def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, clearance_field
     return result, run_records
 
 
+def _is_finite_metric(row: dict, planner: str, metric: str) -> bool:
+    try:
+        return bool(np.isfinite(float(row[f"{planner}_{metric}"])))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _paired_finite_rows(
+    rows: list[dict], planners: list[str], metrics: tuple[str, ...]
+) -> list[dict]:
+    """Return rows where every planner succeeded and all metrics are finite."""
+    return [
+        row for row in rows
+        if all(row.get(f"{planner}_ok") for planner in planners)
+        and all(
+            _is_finite_metric(row, planner, metric)
+            for planner in planners
+            for metric in metrics
+        )
+    ]
+
+
 def _bootstrap_ci(rows: list[dict], planner: str, metric: str, seed: int,
                   samples: int = 2000) -> tuple[float, float]:
+    valid_rows = [row for row in rows if _is_finite_metric(row, planner, metric)]
+    if not valid_rows:
+        return float("nan"), float("nan")
     by_map: dict[str, list[dict]] = {}
-    for row in rows:
+    for row in valid_rows:
         by_map.setdefault(row["map"], []).append(row)
     maps = list(by_map)
     rng = np.random.default_rng(seed)
@@ -310,7 +327,7 @@ def _holm_adjust(p_values: list[float]) -> list[float]:
 def build_statistics(
     rows: list[dict], planners: list[str], seed: int,
 ) -> tuple[list[dict], list[dict]]:
-    common = [row for row in rows if all(row.get(f"{planner}_ok") for planner in planners)]
+    common = _paired_finite_rows(rows, planners, MAIN_TABLE_METRICS)
     summary = []
     for planner in planners:
         entry = {"planner": PLANNER_LABELS[planner], "n_scenarios": len(common)}
@@ -319,8 +336,10 @@ def build_statistics(
             summary.append(entry)
             continue
         for metric in PATH_METRICS:
-            values = np.asarray([row.get(f"{planner}_{metric}", np.nan) for row in common], float)
-            values = values[np.isfinite(values)]
+            metric_rows = _paired_finite_rows(common, planners, (metric,))
+            values = np.asarray(
+                [row[f"{planner}_{metric}"] for row in metric_rows], dtype=float
+            )
             if not values.size:
                 continue
             entry[f"{metric}_mean"] = float(np.mean(values))
@@ -330,23 +349,26 @@ def build_statistics(
                 float(value) for value in np.percentile(values, [25, 75])
             )
             entry[f"{metric}_p95"] = float(np.percentile(values, 95))
-            low, high = _bootstrap_ci(common, planner, metric, seed)
+            low, high = _bootstrap_ci(metric_rows, planner, metric, seed)
             entry[f"{metric}_ci95_low"], entry[f"{metric}_ci95_high"] = low, high
         summary.append(entry)
 
     tests = []
     if not common:
         return summary, tests
-    map_names = sorted({row["map"] for row in common})
     for metric in ("energy", "length", "search_time"):
+        metric_rows = _paired_finite_rows(common, planners, (metric,))
+        map_names = sorted({row["map"] for row in metric_rows})
+        if not map_names:
+            continue
         family = []
         for first, second in combinations(planners, 2):
             first_values = np.asarray([
-                np.mean([row[f"{first}_{metric}"] for row in common if row["map"] == map_name])
+                np.mean([row[f"{first}_{metric}"] for row in metric_rows if row["map"] == map_name])
                 for map_name in map_names
             ])
             second_values = np.asarray([
-                np.mean([row[f"{second}_{metric}"] for row in common if row["map"] == map_name])
+                np.mean([row[f"{second}_{metric}"] for row in metric_rows if row["map"] == map_name])
                 for map_name in map_names
             ])
             differences = first_values - second_values
@@ -370,15 +392,21 @@ def build_statistics(
                 statistic, p_value = wilcoxon(first_values, second_values, method="auto")
             except ValueError:
                 statistic, p_value = 0.0, 1.0
+            relative = np.divide(
+                differences,
+                second_values,
+                out=np.full_like(differences, np.nan),
+                where=np.abs(second_values) > 1e-12,
+            )
             family.append({
                 "metric": metric, "planner_a": PLANNER_LABELS[first],
                 "planner_b": PLANNER_LABELS[second], "n_maps": len(map_names),
-                "n_scenarios": len(common), "analysis_unit": "map mean (paired)",
+                "n_scenarios": len(metric_rows), "analysis_unit": "map mean (paired)",
                 "mean_paired_difference": float(np.mean(differences)),
                 "median_paired_difference": float(np.median(differences)),
                 "mean_difference_ci95_low": difference_ci_low,
                 "mean_difference_ci95_high": difference_ci_high,
-                "mean_relative_difference": float(np.mean(differences / second_values)),
+                "mean_relative_difference": float(np.nanmean(relative)),
                 "matched_rank_biserial": rank_biserial,
                 "wilcoxon_statistic": float(statistic), "p_raw": float(p_value),
             })
@@ -390,7 +418,7 @@ def build_statistics(
 
 
 def build_main_table(rows: list[dict], planners: list[str], summary: list[dict]) -> list[dict]:
-    common = [row for row in rows if all(row.get(f"{planner}_ok") for planner in planners)]
+    common = _paired_finite_rows(rows, planners, MAIN_TABLE_METRICS)
     if not common:
         return [{"algorithm": PLANNER_LABELS[planner],
                  "success_rate": stats["success_rate"], "n_scenarios": 0}
@@ -415,7 +443,7 @@ def build_main_table(rows: list[dict], planners: list[str], summary: list[dict])
 
 
 def print_main_table(rows: list[dict], planners: list[str], summary: list[dict]) -> None:
-    common = [row for row in rows if all(row.get(f"{planner}_ok") for planner in planners)]
+    common = _paired_finite_rows(rows, planners, MAIN_TABLE_METRICS)
     print(f"\n{'=' * 150}\n总计: {len(rows)} 个配对场景；共同成功场景: {len(common)}")
     if not common:
         for planner, stats in zip(planners, summary, strict=True):
@@ -445,6 +473,34 @@ def print_main_table(rows: list[dict], planners: list[str], summary: list[dict])
         "注：能耗差距以能耗 Dijkstra 教师为参考；未启用教师时以 RRT* 为参考。"
         "95% CI、IQR、P95 和检验结果见 summary/tests CSV。"
     )
+
+
+def _write_csv_records(path: Path, records: list[dict]) -> None:
+    """Atomically replace a CSV so an interrupted run keeps its last checkpoint."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    with temporary.open("w", newline="", encoding="utf-8-sig") as file:
+        if records:
+            fieldnames = list(
+                dict.fromkeys(key for record in records for key in record)
+            )
+            writer = csv.DictWriter(
+                file, fieldnames=fieldnames, extrasaction="ignore"
+            )
+            writer.writeheader()
+            writer.writerows(records)
+    temporary.replace(path)
+
+
+def _save_raw_checkpoint(
+    output_path: Path, rows: list[dict], run_records: list[dict]
+) -> tuple[Path, Path]:
+    runs_path = output_path.with_name(
+        f"{output_path.stem}_runs{output_path.suffix}"
+    )
+    _write_csv_records(output_path, rows)
+    _write_csv_records(runs_path, run_records)
+    return output_path, runs_path
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -488,6 +544,9 @@ def main():
     }
     if not allowed_maps:
         raise ValueError("--map-list is empty; final benchmark requires an explicit test split.")
+
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # 只加载显式测试清单中的建筑；同一建筑的全部风场工况保持在测试分区。
     pairs: list[tuple[Path, Path]] = []
@@ -546,6 +605,7 @@ def main():
                                "obstacle_density": obstacle_density,
                                "straight_distance": straight_distance})
             all_run_records.extend(run_records)
+            _save_raw_checkpoint(output_path, rows, all_run_records)
 
             # 打印
             def fmt(v, unit=""):
@@ -580,12 +640,16 @@ def main():
             if optional_results:
                 print("      " + "  ".join(optional_results))
 
+    raw_path, runs_path = _save_raw_checkpoint(
+        output_path, rows, all_run_records
+    )
+    print(f"原始结果检查点已保存: {raw_path}")
+    print(f"逐次运行检查点已保存: {runs_path}")
+
     summary, tests = build_statistics(rows, planners, args.seed)
     main_table = build_main_table(rows, planners, summary)
     print_main_table(rows, planners, summary)
 
-    output_path = Path(args.output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     outputs = {
         output_path: rows,
         output_path.with_name(f"{output_path.stem}_runs{output_path.suffix}"): all_run_records,
@@ -594,11 +658,7 @@ def main():
         output_path.with_name(f"{output_path.stem}_tests{output_path.suffix}"): tests,
     }
     for path, data in outputs.items():
-        fieldnames = list(dict.fromkeys(key for item in data for key in item))
-        with path.open("w", newline="", encoding="utf-8-sig") as file:
-            writer = csv.DictWriter(file, fieldnames=fieldnames, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(data)
+        _write_csv_records(path, data)
         print(f"结果已保存: {path}")
 
 

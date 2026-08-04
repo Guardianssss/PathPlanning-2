@@ -1,0 +1,4 @@
+﻿metric,planner_a,planner_b,n_maps,n_scenarios,analysis_unit,mean_paired_difference,median_paired_difference,mean_difference_ci95_low,mean_difference_ci95_high,mean_relative_difference,matched_rank_biserial,wilcoxon_statistic,p_raw,p_holm
+energy,RRT*,CNN-RRT*,10,89,map mean (paired),330.29919916458044,354.95706940029413,299.3571716207701,358.08105252670515,1.3970716087395096,1.0,0.0,0.001953125,0.001953125
+length,RRT*,CNN-RRT*,10,89,map mean (paired),14.930137314750493,17.103306231304295,11.765753768674559,17.881886448176747,0.11774966344867081,1.0,0.0,0.001953125,0.001953125
+search_time,RRT*,CNN-RRT*,10,89,map mean (paired),-1.967765860970798,-1.832905096530912,-2.2407494099044376,-1.6843506524921492,-0.4509650780663457,-1.0,0.0,0.001953125,0.001953125

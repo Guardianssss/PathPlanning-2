@@ -39,6 +39,7 @@ from energy_dijkstra_teacher_3d import (  # noqa: E402
 from planning_common_3d import (  # noqa: E402
     GRID_BOUNDS,
     GRID_RESOLUTION,
+    build_cfd_grid_map,
     compute_energy_3d,
 )
 
@@ -336,46 +337,7 @@ DIR_CFG = [
 
 def build_map(buildings: list, wind_npy_path: Path) -> Grid:
     """从 Fluent 数据构建 Grid 地图（含风场）。"""
-    map_ = Grid(bounds=GRID_BOUNDS, resolution=GRID_RESOLUTION)
-    width, depth, height = map_.shape
-    model_x = GRID_BOUNDS[0][0] + np.arange(width) * GRID_RESOLUTION
-    model_z = GRID_BOUNDS[1][0] + np.arange(depth) * GRID_RESOLUTION
-    model_y = GRID_BOUNDS[2][0] + np.arange(height) * GRID_RESOLUTION
-    x_col = model_x[:, None, None]
-    z_col = model_z[None, :, None]
-    y_col = model_y[None, None, :]
-    obstacle_mask = np.zeros(map_.shape, dtype=bool)
-    for b in buildings:
-        cx, cz = float(b["x"]), float(b["z"])
-        w, d, h = float(b["width"]), float(b["depth"]), float(b["height"])
-        obstacle_mask |= (
-            (np.abs(x_col - cx) <= w / 2.0)
-            & (np.abs(z_col - cz) <= d / 2.0)
-            & (y_col >= 0.0)
-            & (y_col <= h)
-        )
-    map_.type_map.data[obstacle_mask] = TYPES.OBSTACLE
-    map_.inflate_obstacles(radius=1)
-
-    wind_model = np.load(wind_npy_path)
-    expected = (100, 100, 100, 3)
-    if wind_model.shape != expected:
-        raise ValueError(
-            f"风场shape不匹配：{wind_npy_path.name}: {wind_model.shape} != {expected}"
-        )
-    wind_model = np.asarray(wind_model, dtype=np.float32)
-    wind_grid = wind_model.transpose(0, 2, 1, 3).copy()
-    wind_grid[..., [0, 1, 2]] = wind_grid[..., [0, 2, 1]]
-    nonfinite = ~np.isfinite(wind_grid).all(axis=-1)
-    unexpected = nonfinite & ~obstacle_mask
-    if np.any(unexpected):
-        raise ValueError(
-            f"{wind_npy_path.name} 在建筑掩码外有 {int(unexpected.sum())} 个非有限格"
-        )
-    wind_grid = np.where(np.isfinite(wind_grid), wind_grid, 0.0)
-    wind_grid[obstacle_mask] = 0.0
-    map_.set_dense_wind_3d(wind_grid)
-    return map_
+    return build_cfd_grid_map(buildings, wind_npy_path)
 
 
 # ── 起终点生成 ─────────────────────────────────────────────

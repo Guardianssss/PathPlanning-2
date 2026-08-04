@@ -190,6 +190,20 @@ shard中的`quality_codes`及`extract_config.json`记录最终Patch级质量分�
 默认仅对训练集执行25%/30%/45%的质量分层，验证集和测试集保留自然分布；如需
 三者全部分层，可增加`--no-quality-stratify-train-only`。
 
+16 GB内存电脑训练时使用流式Shard加载：
+
+```bash
+python 3D/train_patch_cnn_3d.py \
+  --dataset datasets/shards_3d_all_u258_quality_seed42 \
+  --output models/patch_cnn_3d_u258_quality_p9_seed42.pt \
+  --epochs 80 --batch-size 64 \
+  --quality-ratios 0.25 0.30 0.45 \
+  --loader-workers 0 --early-stop 15 --seed 42
+```
+
+该训练器一次只解压一个Shard；质量分层通过每个epoch轮换下采样完成，不复制Patch，
+验证集仍按自然分布完整评估。
+
 ---
 
 ## 文件结构

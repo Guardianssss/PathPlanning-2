@@ -17,7 +17,7 @@
 ```powershell
 python 3D/generate_dataset_3d.py --mesh-family sparse normal dense --wind-speeds 2 5 8 --num-maps 0 --accepted-per-case 8 --quality-policy stratified --quality-ratios 0.25 0.30 0.45 --candidate-multiplier 2 --validation-fraction 0.2 --test-fraction 0.2 --workers 2 --output datasets/scenarios_3d_energy
 python 3D/extract_shards.py --input datasets/scenarios_3d_energy/scenarios --output datasets/patches_3d_12ch_p12 --patch-size 12 --wind-reference-speed 15 --negatives-per-positive 3 --max-positives-per-scenario 128
-python 3D/train_patch_cnn_3d.py --dataset datasets/patches_3d_12ch_p12 --output models/patch_cnn_3d_12ch.pt --epochs 80
+python 3D/train_patch_cnn_3d.py --dataset datasets/patches_3d_12ch_p12 --output models/patch_cnn_3d_12ch.pt --epochs 80 --batch-size 64 --quality-ratios 0.25 0.30 0.45 --loader-workers 0
 python 3D/benchmark_rrt_vs_cnn.py --model models/patch_cnn_3d_12ch.pt --map-list datasets/scenarios_3d_energy/test_maps.txt --teacher
 ```
 
@@ -35,3 +35,7 @@ path, info = planner.plan()
 ```
 
 旧 checkpoint 不包含 12 通道的版本、顺序、patch 尺寸和风速标尺，加载时会直接报错；不能静默兼容。
+
+训练器按压缩Shard流式读取，每次只在内存中保留一个Shard，适用于16 GB内存电脑。
+`--quality-ratios`仅对训练集执行逐epoch轮换下采样，验证集保持自然分布；
+`--loader-workers 0`内存占用最低。每次验证PR-AUC刷新时立即保存最佳checkpoint。

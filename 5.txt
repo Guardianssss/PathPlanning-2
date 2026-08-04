@@ -1,237 +1,523 @@
-(py312) PS D:\UAV\PathPlanning-2> python 3D/batch_run_fluent.py --mesh-family dense --start-index 0 --end-index 1 --wind-speeds 5 --iterations 20
-mesh inventory: {'legacy': 55, 'sparse': 0, 'normal': 50, 'dense': 40, 'ignored': 0}
-selected 2 dense mesh(es), planned 2 case(s)
-manifest: 3D\fluent_batch\results\case_manifest_dense.json
-[1/2] building_dense_0000__u5
-Reading "D:\UAV\PathPlanning-2\3D\fluent_batch\meshed\building_dense_0000.msh"...
-Buffering for file scan...
+(py312) PS D:\UAV\PathPlanning-2> foreach ($family in @("sparse", "normal", "dense")) {
+>>     python 3D/benchmark_rrt_vs_cnn.py `
+>>       --geometry "3D/fluent_batch/geometry_$family" `
+>>       --wind 3D/fluent_batch/wind_fields `
+>>       --model models/patch_cnn_3d_u258_quality_p9_seed42.pt `
+>>       --map-list datasets/scenarios_3d_all_u258_quality_seed42/test_maps.txt `
+>>       --num-maps 50 `
+>>       --pairs-per-map 3 `
+>>       --rrt-steps 3000 `
+>>       --cnn-steps 3000 `
+>>       --runs 3 `
+>>       -o "3D/benchmark_results/benchmark_$family.csv"
+>> }
 
-  335316 nodes, binary.
-   71355 nodes, binary.
- 4396767 triangular interior faces, zone  1, binary.
-   65824 triangular wall faces, zone  5, binary.
-    8204 triangular velocity-inlet faces, zone  6, binary.
-   36444 triangular symmetry faces, zone  7, binary.
-    8294 triangular pressure-outlet faces, zone  8, binary.
-   23940 triangular wall faces, zone  9, binary.
- 2234060 tetrahedral cells, zone  2, binary.
+地图: 30 个
+每地图: 3 组起终点
+RRT* steps: 3000, CNN steps: 3000
+模型: models/patch_cnn_3d_u258_quality_p9_seed42.pt
+对比算法: RRT*, CNN-RRT*
 
-Building...
-     mesh
-        auto partitioning mesh by Metis (fast),
-        distributing mesh
-                parts......,
-                faces......,
-                nodes......,
-                cells......,
-        bandwidth reduction using Reverse Cuthill-McKee: 372291/6569 = 56.6739
-     materials,
-     interface,
-     domains,
-     zones,
-        wall
-        outlet
-        symmetry
-        inlet
-        wall_buildings
-        enclosurecomp_enclosurebody
-        interior-enclosurecomp_enclosurebody
-     parallel,
-Done.
-D:\UAV\PathPlanning-2\3D\batch_run_fluent.py:224: DeprecationWarning: Call to deprecated function (or staticmethod) field_info. (Use relevant ``field_data`` methods..) -- Deprecated since version 0.34.0.
-  getattr(getattr(solver, "fields", None), "field_info", None),
+[1/30] building_sparse_0002/building_sparse_0002__u2  obs=65449
+  [1] E: RRT*=303.4  CNN=180.2  imp=+40.6%  Len: RRT*=143.8  CNN=141.8
+  [2] E: RRT*=354.3  CNN=160.1  imp=+54.8%  Len: RRT*=127.8  CNN=107.6
+  [3] E: RRT*=687.5  CNN=164.3  imp=+76.1%  Len: RRT*=133.4  CNN=111.6
 
-Adjusting the following setting:
-Changing Discretization Scheme for Turbulent Kinetic Energy:   from: Second Order Upwind   to: First Order Upwind
+[2/30] building_sparse_0002/building_sparse_0002__u5  obs=65449
+  [1] E: RRT*=524.0  CNN=296.8  imp=+43.4%  Len: RRT*=156.5  CNN=152.7
+  [2] E: RRT*=437.2  CNN=237.6  imp=+45.7%  Len: RRT*=114.5  CNN=101.8
+  [3] E: RRT*=432.1  CNN=133.5  imp=+69.1%  Len: RRT*=119.7  CNN=115.8
 
-Initialize using the hybrid initialization method.
+[3/30] building_sparse_0002/building_sparse_0002__u8  obs=65449
+  [1] E: RRT*=395.1  CNN=268.9  imp=+32.0%  Len: RRT*=148.2  CNN=117.6
+  [2] E: RRT*=433.4  CNN=231.1  imp=+46.7%  Len: RRT*=145.0  CNN=135.9
+  [3] E: RRT*=609.8  CNN=344.0  imp=+43.6%  Len: RRT*=162.6  CNN=164.6
 
-Checking case topology... 
--This case has both inlets & outlets 
--Pressure information is not available at the boundaries.
- Case will be initialized with constant pressure
+[4/30] building_sparse_0005/building_sparse_0005__u2  obs=64266
+  [1] RRT*=FAIL  CNN=227.0
+  [2] E: RRT*=609.2  CNN=257.4  imp=+57.7%  Len: RRT*=163.1  CNN=150.3
+  [3] E: RRT*=688.2  CNN=323.1  imp=+53.1%  Len: RRT*=169.8  CNN=148.6
 
-        iter            scalar-0
+[5/30] building_sparse_0005/building_sparse_0005__u5  obs=64266
+  [1] E: RRT*=300.8  CNN=185.6  imp=+38.3%  Len: RRT*=124.0  CNN=119.8
+  [2] E: RRT*=456.7  CNN=201.0  imp=+56.0%  Len: RRT*=125.5  CNN=116.5
+  [3] E: RRT*=655.5  CNN=314.0  imp=+52.1%  Len: RRT*=163.7  CNN=157.1
 
-        1               1.000000e+00
-        2               7.734230e-04
-        3               1.225392e-04
-        4               2.906462e-05
-        5               1.430915e-05
-        6               1.621914e-05
-        7               6.208468e-06
-        8               7.227054e-06
-        9               2.785455e-06
-        10              3.292081e-06
+[6/30] building_sparse_0005/building_sparse_0005__u8  obs=64266
+  [1] E: RRT*=622.7  CNN=519.2  imp=+16.6%  Len: RRT*=153.5  CNN=151.6
+  [2] E: RRT*=282.5  CNN=200.3  imp=+29.1%  Len: RRT*=111.7  CNN=105.0
+  [3] E: RRT*=740.4  CNN=308.1  imp=+58.4%  Len: RRT*=164.4  CNN=156.4
 
-Hybrid initialization is done.
-during Hybrid Initialization.
+[7/30] building_sparse_0014/building_sparse_0014__u2  obs=91138
+  [1] E: RRT*=571.1  CNN=216.7  imp=+62.1%  Len: RRT*=164.4  CNN=156.2
+  [2] E: RRT*=481.5  CNN=151.9  imp=+68.5%  Len: RRT*=127.1  CNN=111.6
+  [3] RRT*=FAIL  CNN=FAIL
 
-  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
-     1  1.0000e+00  3.5537e-04  4.6984e-04  4.4359e-04  9.8090e-01  9.6140e-01  0:04:08   19
-     2  5.3137e-01  1.7223e-04  2.5353e-04  2.6145e-04  9.7478e-01  9.4940e-01  0:03:43   18
-     3  3.5953e-01  1.0052e-04  1.5447e-04  2.0187e-04  9.4940e-01  9.0175e-01  0:03:17   17
-     4  3.2807e-01  6.4336e-05  1.0123e-04  1.7333e-04  8.4836e-01  7.2929e-01  0:02:56   16
-     5  3.3758e-01  4.5943e-05  7.1150e-05  1.5516e-04  5.2710e-01  3.2331e-01  0:02:37   15
-     6  3.3550e-01  3.5748e-05  5.3197e-05  1.3932e-04  1.3310e-01  1.3430e-01  0:02:22   14
+[8/30] building_sparse_0014/building_sparse_0014__u5  obs=91138
+  [1] E: RRT*=572.3  CNN=346.3  imp=+39.5%  Len: RRT*=156.1  CNN=155.1
+  [2] E: RRT*=893.5  CNN=260.7  imp=+70.8%  Len: RRT*=186.7  CNN=161.1
+  [3] E: RRT*=446.3  CNN=233.8  imp=+47.6%  Len: RRT*=128.1  CNN=120.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 6 cells 
-     7  3.2119e-01  3.0365e-05  4.2697e-05  1.2511e-04  2.7124e-02  5.2214e-02  0:02:08   13
+[9/30] building_sparse_0014/building_sparse_0014__u8  obs=91138
+  [1] E: RRT*=1095.4  CNN=441.7  imp=+59.7%  Len: RRT*=171.7  CNN=157.3
+  [2] E: RRT*=548.1  CNN=249.8  imp=+54.4%  Len: RRT*=159.8  CNN=151.1
+  [3] E: RRT*=269.5  CNN=118.0  imp=+56.2%  Len: RRT*=120.5  CNN=113.1
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 512 cells 
-     8  3.0204e-01  2.7484e-05  3.6544e-05  1.1216e-04  3.0105e-02  8.6938e-03  0:01:57   12
+[10/30] building_sparse_0015/building_sparse_0015__u2  obs=63741
+  [1] E: RRT*=540.3  CNN=223.4  imp=+58.6%  Len: RRT*=161.8  CNN=144.9
+  [2] E: RRT*=509.7  CNN=223.8  imp=+56.1%  Len: RRT*=136.4  CNN=126.8
+  [3] E: RRT*=481.0  CNN=154.1  imp=+68.0%  Len: RRT*=150.6  CNN=122.6
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 4457 cells 
-     9  2.8264e-01  2.5927e-05  3.3010e-05  1.0084e-04  1.9302e-02  1.6978e-02  0:01:45   11
+[11/30] building_sparse_0015/building_sparse_0015__u5  obs=63741
+  [1] E: RRT*=681.7  CNN=342.2  imp=+49.8%  Len: RRT*=137.8  CNN=136.7
+  [2] E: RRT*=195.1  CNN=104.8  imp=+46.3%  Len: RRT*=100.4  CNN=99.4
+  [3] E: RRT*=404.0  CNN=256.2  imp=+36.6%  Len: RRT*=122.9  CNN=116.1
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 29614 cells 
-    10  2.6580e-01  2.5361e-05  3.1348e-05  9.1641e-05  3.5638e-02  7.6564e-03  0:01:35   10
+[12/30] building_sparse_0015/building_sparse_0015__u8  obs=63741
+  [1] E: RRT*=412.6  CNN=239.1  imp=+42.0%  Len: RRT*=138.3  CNN=109.4
+  [2] E: RRT*=1008.3  CNN=758.9  imp=+24.7%  Len: RRT*=151.9  CNN=159.7
+  [3] E: RRT*=567.6  CNN=332.2  imp=+41.5%  Len: RRT*=155.6  CNN=149.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 164575 cells 
-    11  2.5319e-01  2.6682e-05  3.1707e-05  8.5616e-05  7.3701e-02  3.5156e-03  0:01:25    9
+[13/30] building_sparse_0016/building_sparse_0016__u2  obs=53913
+  [1] RRT*=428.9  CNN=FAIL
+  [2] E: RRT*=514.5  CNN=214.2  imp=+58.4%  Len: RRT*=154.5  CNN=149.0
+  [3] E: RRT*=908.3  CNN=271.6  imp=+70.1%  Len: RRT*=183.3  CNN=147.3
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 446181 cells 
+[14/30] building_sparse_0016/building_sparse_0016__u5  obs=53913
+  [1] E: RRT*=693.3  CNN=361.3  imp=+47.9%  Len: RRT*=147.6  CNN=137.8
+  [2] E: RRT*=368.4  CNN=227.0  imp=+38.4%  Len: RRT*=122.9  CNN=116.8
+  [3] E: RRT*=452.0  CNN=173.2  imp=+61.7%  Len: RRT*=138.2  CNN=131.2
 
-  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
-    12  2.4185e-01  3.3327e-05  3.6659e-05  8.7277e-05  6.3346e-02  7.4930e-03  0:01:16    8
+[15/30] building_sparse_0016/building_sparse_0016__u8  obs=53913
+  [1] E: RRT*=539.8  CNN=200.1  imp=+62.9%  Len: RRT*=116.4  CNN=106.8
+  [2] E: RRT*=286.9  CNN=147.6  imp=+48.6%  Len: RRT*=116.2  CNN=114.2
+  [3] RRT*=FAIL  CNN=507.5
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 427132 cells 
-    13  2.1798e-01  4.4199e-05  4.6407e-05  9.5883e-05  3.9836e-02  8.8546e-03  0:01:07    7
+[16/30] building_sparse_0017/building_sparse_0017__u2  obs=33200
+  [1] E: RRT*=437.2  CNN=279.0  imp=+36.2%  Len: RRT*=145.5  CNN=140.1
+  [2] E: RRT*=618.3  CNN=296.2  imp=+52.1%  Len: RRT*=165.2  CNN=150.9
+  [3] E: RRT*=433.7  CNN=220.7  imp=+49.1%  Len: RRT*=126.8  CNN=116.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 175915 cells 
-    14  1.7414e-01  3.5469e-05  3.7491e-05  8.1040e-05  2.1494e-02  5.3229e-03  0:00:58    6
+[17/30] building_sparse_0017/building_sparse_0017__u5  obs=33200
+  [1] E: RRT*=313.4  CNN=217.5  imp=+30.6%  Len: RRT*=139.4  CNN=138.9
+  [2] E: RRT*=485.4  CNN=178.9  imp=+63.2%  Len: RRT*=124.7  CNN=116.3
+  [3] E: RRT*=703.0  CNN=307.7  imp=+56.2%  Len: RRT*=148.1  CNN=139.4
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 47886 cells 
-    15  1.4819e-01  2.4599e-05  2.6299e-05  6.1884e-05  1.2961e-02  3.2949e-03  0:00:48    5
+[18/30] building_sparse_0017/building_sparse_0017__u8  obs=33200
+  [1] E: RRT*=644.8  CNN=218.7  imp=+66.1%  Len: RRT*=160.8  CNN=149.9
+  [2] E: RRT*=361.6  CNN=226.1  imp=+37.5%  Len: RRT*=109.5  CNN=102.4
+  [3] E: RRT*=551.2  CNN=312.2  imp=+43.4%  Len: RRT*=150.7  CNN=141.0
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 18029 cells 
-    16  1.3781e-01  1.9443e-05  2.0539e-05  5.0531e-05  1.1789e-02  2.0547e-03  0:00:38    4
+[19/30] building_sparse_0019/building_sparse_0019__u2  obs=50015
+  [1] E: RRT*=376.9  CNN=152.6  imp=+59.5%  Len: RRT*=111.6  CNN=101.1
+  [2] E: RRT*=298.3  CNN=176.1  imp=+41.0%  Len: RRT*=150.6  CNN=146.1
+  [3] E: RRT*=425.5  CNN=323.0  imp=+24.1%  Len: RRT*=122.7  CNN=96.2
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 12103 cells 
-    17  1.3249e-01  1.6871e-05  1.7508e-05  4.4197e-05  1.1861e-02  1.3218e-03  0:00:29    3
+[20/30] building_sparse_0019/building_sparse_0019__u5  obs=50015
+  [1] E: RRT*=440.2  CNN=230.0  imp=+47.8%  Len: RRT*=116.0  CNN=117.7
+  [2] E: RRT*=567.1  CNN=226.3  imp=+60.1%  Len: RRT*=128.7  CNN=117.8
+  [3] E: RRT*=655.7  CNN=214.5  imp=+67.3%  Len: RRT*=142.3  CNN=117.3
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 9515 cells 
-    18  1.2707e-01  1.5400e-05  1.5623e-05  4.0326e-05  1.1848e-02  9.7869e-04  0:00:20    2
+[21/30] building_sparse_0019/building_sparse_0019__u8  obs=50015
+  [1] RRT*=716.7  CNN=FAIL
+  [2] E: RRT*=1117.4  CNN=298.9  imp=+73.3%  Len: RRT*=161.9  CNN=139.5
+  [3] E: RRT*=1203.7  CNN=232.9  imp=+80.7%  Len: RRT*=183.7  CNN=109.5
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 8041 cells 
-    19  1.2054e-01  1.4399e-05  1.4215e-05  3.7509e-05  1.1447e-02  7.5139e-04  0:00:10    1
+[22/30] building_sparse_0030/building_sparse_0030__u2  obs=44177
+  [1] E: RRT*=486.7  CNN=261.4  imp=+46.3%  Len: RRT*=131.3  CNN=102.9
+  [2] E: RRT*=472.3  CNN=197.0  imp=+58.3%  Len: RRT*=132.9  CNN=121.5
+  [3] E: RRT*=503.5  CNN=408.2  imp=+18.9%  Len: RRT*=148.6  CNN=143.6
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 7150 cells 
-    20  1.1304e-01  1.3520e-05  1.3051e-05  3.4949e-05  1.0738e-02  6.3932e-04  0:00:00    0
-[2/2] building_dense_0001__u5
-Reading "D:\UAV\PathPlanning-2\3D\fluent_batch\meshed\building_dense_0001.msh"...
-Buffering for file scan...
+[23/30] building_sparse_0030/building_sparse_0030__u5  obs=44177
+  [1] E: RRT*=842.4  CNN=225.7  imp=+73.2%  Len: RRT*=168.8  CNN=149.4
+  [2] E: RRT*=446.9  CNN=162.5  imp=+63.6%  Len: RRT*=127.7  CNN=128.1
+  [3] E: RRT*=641.9  CNN=342.9  imp=+46.6%  Len: RRT*=155.0  CNN=152.4
 
-  308704 nodes, binary.
-   66346 nodes, binary.
- 4052136 triangular interior faces, zone  1, binary.
-   24018 triangular wall faces, zone  5, binary.
-    8214 triangular velocity-inlet faces, zone  6, binary.
-    8300 triangular pressure-outlet faces, zone  7, binary.
-   36460 triangular symmetry faces, zone  8, binary.
-   55696 triangular wall faces, zone  9, binary.
- 2059240 tetrahedral cells, zone  2, binary.
+[24/30] building_sparse_0030/building_sparse_0030__u8  obs=44177
+  [1] E: RRT*=617.2  CNN=170.1  imp=+72.4%  Len: RRT*=116.9  CNN=99.3
+  [2] E: RRT*=592.9  CNN=466.0  imp=+21.4%  Len: RRT*=108.1  CNN=100.5
+  [3] E: RRT*=859.3  CNN=185.9  imp=+78.4%  Len: RRT*=137.2  CNN=117.2
 
-Building...
-     mesh
-        auto partitioning mesh by Metis (fast),
-        distributing mesh
-                parts......,
-                faces......,
-                nodes......,
-                cells......,
-        bandwidth reduction using Reverse Cuthill-McKee: 344084/6261 = 54.9567
-     materials,
-     interface,
-     domains,
-     zones,
-        wall_buildings
-        symmetry
-        outlet
-        inlet
-        wall
-        enclosurecomp_enclosurebody
-        interior-enclosurecomp_enclosurebody
-     parallel,
-Done.
-D:\UAV\PathPlanning-2\3D\batch_run_fluent.py:224: DeprecationWarning: Call to deprecated function (or staticmethod) field_info. (Use relevant ``field_data`` methods..) -- Deprecated since version 0.34.0.
-  getattr(getattr(solver, "fields", None), "field_info", None),
+[25/30] building_sparse_0033/building_sparse_0033__u2  obs=51077
+  [1] E: RRT*=418.1  CNN=173.8  imp=+58.4%  Len: RRT*=116.0  CNN=103.6
+  [2] E: RRT*=498.1  CNN=227.4  imp=+54.3%  Len: RRT*=161.7  CNN=144.5
+  [3] E: RRT*=591.3  CNN=276.5  imp=+53.3%  Len: RRT*=158.8  CNN=145.6
 
-Adjusting the following setting:
-Changing Discretization Scheme for Turbulent Kinetic Energy:   from: Second Order Upwind   to: First Order Upwind
+[26/30] building_sparse_0033/building_sparse_0033__u5  obs=51077
+  [1] E: RRT*=283.2  CNN=121.1  imp=+57.2%  Len: RRT*=113.4  CNN=126.0
+  [2] E: RRT*=759.6  CNN=170.0  imp=+77.6%  Len: RRT*=160.6  CNN=119.4
+  [3] E: RRT*=518.4  CNN=311.0  imp=+40.0%  Len: RRT*=155.0  CNN=149.0
 
-Initialize using the hybrid initialization method.
+[27/30] building_sparse_0033/building_sparse_0033__u8  obs=51077
+  [1] E: RRT*=835.9  CNN=281.6  imp=+66.3%  Len: RRT*=166.6  CNN=154.5
+  [2] E: RRT*=204.6  CNN=161.6  imp=+21.0%  Len: RRT*=109.8  CNN=109.6
+  [3] E: RRT*=819.2  CNN=298.0  imp=+63.6%  Len: RRT*=132.8  CNN=129.6
 
-Checking case topology... 
--This case has both inlets & outlets 
--Pressure information is not available at the boundaries.
- Case will be initialized with constant pressure
+[28/30] building_sparse_0037/building_sparse_0037__u2  obs=52641
+  [1] E: RRT*=444.1  CNN=192.0  imp=+56.8%  Len: RRT*=137.7  CNN=139.2
+  [2] E: RRT*=466.1  CNN=200.2  imp=+57.1%  Len: RRT*=154.8  CNN=151.3
+  [3] E: RRT*=665.2  CNN=263.0  imp=+60.5%  Len: RRT*=145.7  CNN=106.7
 
-        iter            scalar-0
+[29/30] building_sparse_0037/building_sparse_0037__u5  obs=52641
+  [1] E: RRT*=860.6  CNN=328.8  imp=+61.8%  Len: RRT*=193.8  CNN=175.5
+  [2] E: RRT*=547.2  CNN=274.5  imp=+49.8%  Len: RRT*=131.2  CNN=129.8
+  [3] E: RRT*=447.6  CNN=166.3  imp=+62.8%  Len: RRT*=137.5  CNN=131.6
 
-        1               1.000000e+00
-        2               7.892040e-04
-        3               1.249151e-04
-        4               3.015890e-05
-        5               1.518071e-05
-        6               1.756154e-05
-        7               6.840459e-06
-        8               8.165538e-06
-        9               3.208776e-06
-        10              5.093304e-06
+[30/30] building_sparse_0037/building_sparse_0037__u8  obs=52641
+  [1] E: RRT*=724.6  CNN=338.8  imp=+53.2%  Len: RRT*=127.6  CNN=121.9
+  [2] E: RRT*=594.9  CNN=147.8  imp=+75.1%  Len: RRT*=146.5  CNN=103.2
+  [3] E: RRT*=858.1  CNN=434.3  imp=+49.4%  Len: RRT*=158.2  CNN=162.1
+Traceback (most recent call last):
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 606, in <module>
+    main()
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 583, in main
+    summary, tests = build_statistics(rows, planners, args.seed)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 333, in build_statistics
+    low, high = _bootstrap_ci(common, planner, metric, seed)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 295, in _bootstrap_ci
+    values.extend(group[int(index)][f"{planner}_{metric}"] for index in chosen)
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 295, in <genexpr>
+    values.extend(group[int(index)][f"{planner}_{metric}"] for index in chosen)
+                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+KeyError: 'rrt_energy'
 
-Hybrid initialization is done.
-during Hybrid Initialization.
+地图: 30 个
+每地图: 3 组起终点
+RRT* steps: 3000, CNN steps: 3000
+模型: models/patch_cnn_3d_u258_quality_p9_seed42.pt
+对比算法: RRT*, CNN-RRT*
 
-  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
-     1  1.0000e+00  3.5184e-04  4.8303e-04  4.5111e-04  9.8101e-01  9.6162e-01  0:02:54   19
-     2  5.1429e-01  1.7685e-04  2.6160e-04  2.6517e-04  9.7491e-01  9.4966e-01  0:02:41   18
-     3  3.1950e-01  1.0345e-04  1.5745e-04  2.0065e-04  9.4961e-01  9.0216e-01  0:02:28   17
-     4  2.6926e-01  6.5411e-05  1.0239e-04  1.7136e-04  8.4882e-01  7.3002e-01  0:02:18   16
-     5  2.7126e-01  4.5527e-05  7.1326e-05  1.5296e-04  5.2765e-01  3.2421e-01  0:02:08   15
-     6  2.6912e-01  3.4457e-05  5.2766e-05  1.3713e-04  1.3322e-01  1.3447e-01  0:01:58   14
+[1/30] building_normal_0003/building_normal_0003__u2  obs=46174
+  [1] E: RRT*=327.7  CNN=189.8  imp=+42.1%  Len: RRT*=143.3  CNN=138.9
+  [2] E: RRT*=512.3  CNN=146.6  imp=+71.4%  Len: RRT*=155.2  CNN=100.0
+  [3] E: RRT*=403.0  CNN=151.7  imp=+62.4%  Len: RRT*=124.8  CNN=108.9
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 9 cells 
-     7  2.5655e-01  2.8171e-05  4.1592e-05  1.2251e-04  2.7095e-02  5.2237e-02  0:01:48   13
+[2/30] building_normal_0003/building_normal_0003__u5  obs=46174
+  [1] E: RRT*=889.2  CNN=235.1  imp=+73.6%  Len: RRT*=185.4  CNN=143.9
+  [2] E: RRT*=404.8  CNN=242.1  imp=+40.2%  Len: RRT*=112.8  CNN=102.0
+  [3] E: RRT*=502.0  CNN=122.5  imp=+75.6%  Len: RRT*=119.4  CNN=97.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 329 cells 
-     8  2.3915e-01  2.4444e-05  3.4739e-05  1.0903e-04  2.9819e-02  8.7163e-03  0:01:39   12
+[3/30] building_normal_0003/building_normal_0003__u8  obs=46174
+  [1] E: RRT*=667.8  CNN=246.0  imp=+63.2%  Len: RRT*=135.3  CNN=97.3
+  [2] E: RRT*=407.2  CNN=226.3  imp=+44.4%  Len: RRT*=143.0  CNN=138.0
+  [3] E: RRT*=607.3  CNN=277.4  imp=+54.3%  Len: RRT*=160.2  CNN=150.0
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 3479 cells 
-     9  2.2236e-01  2.2103e-05  3.0691e-05  9.7052e-05  1.7197e-02  1.6932e-02  0:01:31   11
+[4/30] building_normal_0005/building_normal_0005__u2  obs=51503
+  [1] E: RRT*=383.9  CNN=155.2  imp=+59.6%  Len: RRT*=130.6  CNN=117.1
+  [2] E: RRT*=662.2  CNN=257.1  imp=+61.2%  Len: RRT*=168.3  CNN=154.2
+  [3] E: RRT*=1093.1  CNN=261.9  imp=+76.0%  Len: RRT*=203.8  CNN=155.5
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 24524 cells 
-    10  2.0739e-01  2.0828e-05  2.8386e-05  8.7032e-05  3.1547e-02  7.6288e-03  0:01:23   10
+[5/30] building_normal_0005/building_normal_0005__u5  obs=51503
+  [1] E: RRT*=228.4  CNN=149.4  imp=+34.6%  Len: RRT*=113.0  CNN=113.1
+  [2] E: RRT*=461.5  CNN=166.2  imp=+64.0%  Len: RRT*=138.5  CNN=120.0
+  [3] E: RRT*=736.0  CNN=266.0  imp=+63.9%  Len: RRT*=168.3  CNN=155.6
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 100984 cells 
-    11  1.9498e-01  2.1191e-05  2.7841e-05  7.9853e-05  6.8330e-02  2.9516e-03  0:01:15    9
+[6/30] building_normal_0005/building_normal_0005__u8  obs=51503
+  [1] E: RRT*=1357.9  CNN=968.0  imp=+28.7%  Len: RRT*=144.8  CNN=163.6
+  [2] E: RRT*=718.9  CNN=492.6  imp=+31.5%  Len: RRT*=113.9  CNN=126.5
+  [3] E: RRT*=714.2  CNN=369.5  imp=+48.3%  Len: RRT*=152.6  CNN=154.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 249231 cells 
+[7/30] building_normal_0010/building_normal_0010__u2  obs=62174
+  [1] E: RRT*=612.5  CNN=211.6  imp=+65.4%  Len: RRT*=169.0  CNN=146.9
+  [2] E: RRT*=276.1  CNN=135.2  imp=+51.0%  Len: RRT*=111.3  CNN=107.6
+  [3] E: RRT*=793.6  CNN=165.2  imp=+79.2%  Len: RRT*=164.9  CNN=124.3
 
-  iter  continuity  x-velocity  y-velocity  z-velocity           k     epsilon     time/iter
-    12  1.8310e-01  2.5003e-05  3.0255e-05  7.8027e-05  7.1120e-02  6.3443e-03  0:01:08    8
+[8/30] building_normal_0010/building_normal_0010__u5  obs=62174
+  [1] E: RRT*=466.6  CNN=285.9  imp=+38.7%  Len: RRT*=147.4  CNN=147.5
+  [2] E: RRT*=628.6  CNN=227.7  imp=+63.8%  Len: RRT*=166.8  CNN=154.4
+  [3] E: RRT*=437.6  CNN=304.6  imp=+30.4%  Len: RRT*=123.1  CNN=130.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 265391 cells 
-    13  1.6405e-01  3.1437e-05  3.5367e-05  8.1701e-05  4.5732e-02  6.1218e-03  0:01:00    7
+[9/30] building_normal_0010/building_normal_0010__u8  obs=62174
+  [1] E: RRT*=937.0  CNN=410.0  imp=+56.2%  Len: RRT*=169.0  CNN=146.6
+  [2] E: RRT*=539.2  CNN=221.0  imp=+59.0%  Len: RRT*=153.9  CNN=145.1
+  [3] E: RRT*=342.1  CNN=143.2  imp=+58.1%  Len: RRT*=119.7  CNN=110.5
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 157766 cells 
-    14  1.3047e-01  2.6049e-05  2.9275e-05  6.9677e-05  2.3105e-02  3.9056e-03  0:00:52    6
+[10/30] building_normal_0013/building_normal_0013__u2  obs=61006
+  [1] E: RRT*=388.5  CNN=236.9  imp=+39.0%  Len: RRT*=143.8  CNN=144.3
+  [2] E: RRT*=461.2  CNN=166.8  imp=+63.8%  Len: RRT*=147.4  CNN=121.1
+  [3] E: RRT*=344.4  CNN=162.3  imp=+52.9%  Len: RRT*=131.9  CNN=120.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 54734 cells 
-    15  1.0903e-01  1.9066e-05  2.1807e-05  5.5326e-05  1.3217e-02  2.6484e-03  0:00:43    5
+[11/30] building_normal_0013/building_normal_0013__u5  obs=61006
+  [1] E: RRT*=463.8  CNN=282.8  imp=+39.0%  Len: RRT*=127.3  CNN=122.1
+  [2] E: RRT*=202.6  CNN=112.8  imp=+44.3%  Len: RRT*=100.4  CNN=100.9
+  [3] E: RRT*=375.1  CNN=251.4  imp=+33.0%  Len: RRT*=121.2  CNN=116.8
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 20708 cells 
-    16  9.8986e-02  1.4739e-05  1.7030e-05  4.4894e-05  1.0301e-02  1.5852e-03  0:00:35    4
+[12/30] building_normal_0013/building_normal_0013__u8  obs=61006
+  [1] E: RRT*=605.6  CNN=261.4  imp=+56.8%  Len: RRT*=132.2  CNN=116.1
+  [2] E: RRT*=1070.6  CNN=667.6  imp=+37.6%  Len: RRT*=146.7  CNN=163.7
+  [3] E: RRT*=639.2  CNN=237.7  imp=+62.8%  Len: RRT*=170.7  CNN=156.2
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 11776 cells 
-    17  9.3132e-02  1.2507e-05  1.4322e-05  3.8502e-05  1.0536e-02  1.0821e-03  0:00:27    3
+[13/30] building_normal_0014/building_normal_0014__u2  obs=68167
+  [1] E: RRT*=478.8  CNN=230.7  imp=+51.8%  Len: RRT*=155.4  CNN=148.1
+  [2] E: RRT*=545.7  CNN=229.2  imp=+58.0%  Len: RRT*=162.3  CNN=150.5
+  [3] E: RRT*=752.3  CNN=222.1  imp=+70.5%  Len: RRT*=180.7  CNN=149.1
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 6728 cells 
-    18  8.7901e-02  1.1228e-05  1.2592e-05  3.4571e-05  1.0874e-02  8.3974e-04  0:00:18    2
+[14/30] building_normal_0014/building_normal_0014__u5  obs=68167
+  [1] E: RRT*=1127.5  CNN=357.7  imp=+68.3%  Len: RRT*=199.5  CNN=160.2
+  [2] E: RRT*=379.4  CNN=164.1  imp=+56.7%  Len: RRT*=126.8  CNN=118.1
+  [3] E: RRT*=338.6  CNN=146.2  imp=+56.8%  Len: RRT*=135.7  CNN=122.5
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 3828 cells 
-    19  8.2990e-02  1.0422e-05  1.1366e-05  3.1941e-05  1.0594e-02  6.2744e-04  0:00:09    1
+[15/30] building_normal_0014/building_normal_0014__u8  obs=68167
+  [1] E: RRT*=880.5  CNN=229.8  imp=+73.9%  Len: RRT*=146.5  CNN=124.6
+  [2] E: RRT*=401.2  CNN=167.9  imp=+58.1%  Len: RRT*=123.6  CNN=122.2
+  [3] E: RRT*=769.6  CNN=422.8  imp=+45.1%  Len: RRT*=108.6  CNN=105.5
 
- turbulent viscosity limited to viscosity ratio of 1.000000e+05 in 2751 cells 
-    20  7.8670e-02  9.8212e-06  1.0410e-05  2.9774e-05  9.9176e-03  5.1449e-04  0:00:00    0
-finished: 0 accepted, 2 failed/QC-failed
+[16/30] building_normal_0023/building_normal_0023__u2  obs=74614
+  [1] E: RRT*=556.0  CNN=288.3  imp=+48.1%  Len: RRT*=153.1  CNN=150.2
+  [2] E: RRT*=632.8  CNN=323.6  imp=+48.9%  Len: RRT*=162.6  CNN=153.6
+  [3] E: RRT*=431.3  CNN=196.8  imp=+54.4%  Len: RRT*=136.9  CNN=119.0
+
+[17/30] building_normal_0023/building_normal_0023__u5  obs=74614
+  [1] E: RRT*=499.1  CNN=255.5  imp=+48.8%  Len: RRT*=151.4  CNN=143.2
+  [2] E: RRT*=470.2  CNN=138.5  imp=+70.5%  Len: RRT*=127.5  CNN=110.5
+  [3] E: RRT*=434.6  CNN=281.4  imp=+35.2%  Len: RRT*=137.2  CNN=140.4
+
+[18/30] building_normal_0023/building_normal_0023__u8  obs=74614
+  [1] E: RRT*=680.0  CNN=211.6  imp=+68.9%  Len: RRT*=163.3  CNN=150.5
+  [2] E: RRT*=540.4  CNN=245.6  imp=+54.6%  Len: RRT*=125.1  CNN=114.8
+  [3] E: RRT*=465.9  CNN=355.4  imp=+23.7%  Len: RRT*=148.9  CNN=147.0
+
+[19/30] building_normal_0041/building_normal_0041__u2  obs=63670
+  [1] E: RRT*=419.3  CNN=158.2  imp=+62.3%  Len: RRT*=126.2  CNN=114.8
+  [2] E: RRT*=365.4  CNN=186.3  imp=+49.0%  Len: RRT*=149.8  CNN=145.2
+  [3] E: RRT*=522.1  CNN=333.9  imp=+36.0%  Len: RRT*=136.2  CNN=100.2
+
+[20/30] building_normal_0041/building_normal_0041__u5  obs=63670
+  [1] E: RRT*=271.1  CNN=161.7  imp=+40.3%  Len: RRT*=112.3  CNN=110.1
+  [2] RRT*=595.6  CNN=FAIL
+  [3] E: RRT*=619.2  CNN=223.7  imp=+63.9%  Len: RRT*=132.7  CNN=127.3
+
+[21/30] building_normal_0041/building_normal_0041__u8  obs=63670
+  [1] E: RRT*=409.4  CNN=215.5  imp=+47.3%  Len: RRT*=128.3  CNN=121.1
+  [2] E: RRT*=1082.5  CNN=252.7  imp=+76.7%  Len: RRT*=171.2  CNN=135.0
+  [3] E: RRT*=743.8  CNN=164.7  imp=+77.9%  Len: RRT*=144.1  CNN=103.5
+
+[22/30] building_normal_0042/building_normal_0042__u2  obs=60507
+  [1] RRT*=FAIL  CNN=190.2
+  [2] E: RRT*=435.4  CNN=178.5  imp=+59.0%  Len: RRT*=139.7  CNN=125.8
+  [3] E: RRT*=559.2  CNN=339.0  imp=+39.4%  Len: RRT*=153.8  CNN=143.1
+
+[23/30] building_normal_0042/building_normal_0042__u5  obs=60507
+  [1] E: RRT*=775.2  CNN=288.9  imp=+62.7%  Len: RRT*=168.5  CNN=150.2
+  [2] E: RRT*=512.9  CNN=290.2  imp=+43.4%  Len: RRT*=141.1  CNN=130.3
+  [3] E: RRT*=632.2  CNN=336.6  imp=+46.8%  Len: RRT*=166.5  CNN=172.8
+
+[24/30] building_normal_0042/building_normal_0042__u8  obs=60507
+  [1] E: RRT*=483.9  CNN=216.4  imp=+55.3%  Len: RRT*=115.9  CNN=100.4
+  [2] E: RRT*=738.0  CNN=362.8  imp=+50.8%  Len: RRT*=120.7  CNN=116.1
+  [3] E: RRT*=601.0  CNN=235.0  imp=+60.9%  Len: RRT*=132.7  CNN=110.9
+
+[25/30] building_normal_0043/building_normal_0043__u2  obs=74931
+  [1] E: RRT*=550.0  CNN=162.4  imp=+70.5%  Len: RRT*=125.2  CNN=102.9
+  [2] E: RRT*=404.9  CNN=219.2  imp=+45.9%  Len: RRT*=157.4  CNN=140.7
+  [3] E: RRT*=655.1  CNN=256.5  imp=+60.8%  Len: RRT*=168.5  CNN=152.0
+
+[26/30] building_normal_0043/building_normal_0043__u5  obs=74931
+  [1] E: RRT*=331.3  CNN=182.7  imp=+44.8%  Len: RRT*=116.1  CNN=119.2
+  [2] E: RRT*=698.8  CNN=298.4  imp=+57.3%  Len: RRT*=159.0  CNN=134.7
+  [3] E: RRT*=491.0  CNN=333.5  imp=+32.1%  Len: RRT*=151.6  CNN=150.2
+
+[27/30] building_normal_0043/building_normal_0043__u8  obs=74931
+  [1] E: RRT*=942.9  CNN=288.1  imp=+69.4%  Len: RRT*=169.6  CNN=151.8
+  [2] E: RRT*=200.3  CNN=132.0  imp=+34.1%  Len: RRT*=107.5  CNN=103.9
+  [3] E: RRT*=476.5  CNN=292.1  imp=+38.7%  Len: RRT*=110.5  CNN=109.3
+
+[28/30] building_normal_0046/building_normal_0046__u2  obs=61330
+  [1] E: RRT*=476.7  CNN=151.6  imp=+68.2%  Len: RRT*=136.1  CNN=119.7
+  [2] E: RRT*=535.7  CNN=181.3  imp=+66.2%  Len: RRT*=162.6  CNN=143.2
+  [3] E: RRT*=442.1  CNN=143.2  imp=+67.6%  Len: RRT*=113.6  CNN=99.6
+
+[29/30] building_normal_0046/building_normal_0046__u5  obs=61330
+  [1] E: RRT*=621.8  CNN=188.5  imp=+69.7%  Len: RRT*=166.7  CNN=144.3
+  [2] RRT*=FAIL  CNN=219.4
+  [3] E: RRT*=242.5  CNN=169.1  imp=+30.3%  Len: RRT*=122.9  CNN=127.2
+
+[30/30] building_normal_0046/building_normal_0046__u8  obs=61330
+  [1] E: RRT*=500.3  CNN=302.5  imp=+39.5%  Len: RRT*=123.1  CNN=125.0
+  [2] E: RRT*=496.2  CNN=94.1  imp=+81.0%  Len: RRT*=132.9  CNN=96.5
+  [3] E: RRT*=782.7  CNN=225.6  imp=+71.2%  Len: RRT*=163.0  CNN=143.3
+Traceback (most recent call last):
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 606, in <module>
+    main()
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 583, in main
+    summary, tests = build_statistics(rows, planners, args.seed)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 333, in build_statistics
+    low, high = _bootstrap_ci(common, planner, metric, seed)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 295, in _bootstrap_ci
+    values.extend(group[int(index)][f"{planner}_{metric}"] for index in chosen)
+  File "D:\UAV\PathPlanning-2\3D\benchmark_rrt_vs_cnn.py", line 295, in <genexpr>
+    values.extend(group[int(index)][f"{planner}_{metric}"] for index in chosen)
+                  ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+KeyError: 'cnn_energy'
+
+地图: 30 个
+每地图: 3 组起终点
+RRT* steps: 3000, CNN steps: 3000
+模型: models/patch_cnn_3d_u258_quality_p9_seed42.pt
+对比算法: RRT*, CNN-RRT*
+
+[1/30] building_dense_0002/building_dense_0002__u2  obs=44122
+  [1] E: RRT*=342.3  CNN=221.6  imp=+35.2%  Len: RRT*=146.7  CNN=144.3
+  [2] E: RRT*=293.2  CNN=114.4  imp=+61.0%  Len: RRT*=123.9  CNN=102.9
+  [3] E: RRT*=666.6  CNN=155.7  imp=+76.6%  Len: RRT*=143.8  CNN=109.2
+
+[2/30] building_dense_0002/building_dense_0002__u5  obs=44122
+  [1] E: RRT*=687.8  CNN=225.8  imp=+67.2%  Len: RRT*=168.4  CNN=137.3
+  [2] E: RRT*=506.8  CNN=301.8  imp=+40.4%  Len: RRT*=112.6  CNN=102.3
+  [3] E: RRT*=617.4  CNN=113.8  imp=+81.6%  Len: RRT*=133.1  CNN=99.9
+
+[3/30] building_dense_0002/building_dense_0002__u8  obs=44122
+  [1] E: RRT*=589.6  CNN=288.3  imp=+51.1%  Len: RRT*=119.6  CNN=102.8
+  [2] E: RRT*=395.6  CNN=204.9  imp=+48.2%  Len: RRT*=139.6  CNN=138.2
+  [3] E: RRT*=715.6  CNN=312.1  imp=+56.4%  Len: RRT*=162.1  CNN=149.7
+
+[4/30] building_dense_0003/building_dense_0003__u2  obs=60576
+  [1] E: RRT*=416.5  CNN=143.7  imp=+65.5%  Len: RRT*=119.2  CNN=110.6
+  [2] E: RRT*=732.4  CNN=236.1  imp=+67.8%  Len: RRT*=187.0  CNN=146.3
+  [3] E: RRT*=602.9  CNN=283.5  imp=+53.0%  Len: RRT*=162.3  CNN=148.4
+
+[5/30] building_dense_0003/building_dense_0003__u5  obs=60576
+  [1] E: RRT*=350.8  CNN=206.1  imp=+41.2%  Len: RRT*=120.2  CNN=120.6
+  [2] E: RRT*=559.9  CNN=199.2  imp=+64.4%  Len: RRT*=145.9  CNN=124.6
+  [3] E: RRT*=1036.6  CNN=248.9  imp=+76.0%  Len: RRT*=187.7  CNN=150.1
+
+[6/30] building_dense_0003/building_dense_0003__u8  obs=60576
+  [1] E: RRT*=1115.0  CNN=531.1  imp=+52.4%  Len: RRT*=157.5  CNN=170.5
+  [2] E: RRT*=479.6  CNN=242.8  imp=+49.4%  Len: RRT*=109.9  CNN=125.4
+  [3] E: RRT*=1031.6  CNN=395.4  imp=+61.7%  Len: RRT*=153.9  CNN=167.8
+
+[7/30] building_dense_0013/building_dense_0013__u2  obs=50438
+  [1] E: RRT*=371.2  CNN=244.0  imp=+34.3%  Len: RRT*=150.8  CNN=149.3
+  [2] E: RRT*=383.9  CNN=130.6  imp=+66.0%  Len: RRT*=130.4  CNN=112.4
+  [3] E: RRT*=675.2  CNN=163.5  imp=+75.8%  Len: RRT*=161.4  CNN=124.8
+
+[8/30] building_dense_0013/building_dense_0013__u5  obs=50438
+  [1] E: RRT*=474.3  CNN=297.5  imp=+37.3%  Len: RRT*=139.2  CNN=143.8
+  [2] E: RRT*=532.2  CNN=204.4  imp=+61.6%  Len: RRT*=159.6  CNN=151.2
+  [3] E: RRT*=481.1  CNN=374.2  imp=+22.2%  Len: RRT*=121.5  CNN=115.9
+
+[9/30] building_dense_0013/building_dense_0013__u8  obs=50438
+  [1] E: RRT*=1177.5  CNN=578.4  imp=+50.9%  Len: RRT*=144.9  CNN=156.9
+  [2] E: RRT*=448.2  CNN=319.6  imp=+28.7%  Len: RRT*=148.2  CNN=153.3
+  [3] E: RRT*=334.7  CNN=147.5  imp=+55.9%  Len: RRT*=124.2  CNN=120.4
+
+[10/30] building_dense_0017/building_dense_0017__u2  obs=55255
+  [1] E: RRT*=477.6  CNN=241.1  imp=+49.5%  Len: RRT*=153.1  CNN=142.5
+  [2] E: RRT*=523.9  CNN=170.2  imp=+67.5%  Len: RRT*=149.9  CNN=122.7
+  [3] E: RRT*=297.4  CNN=152.6  imp=+48.7%  Len: RRT*=130.5  CNN=117.0
+
+[11/30] building_dense_0017/building_dense_0017__u5  obs=55255
+  [1] E: RRT*=601.1  CNN=295.4  imp=+50.9%  Len: RRT*=131.8  CNN=129.7
+  [2] E: RRT*=194.5  CNN=126.1  imp=+35.1%  Len: RRT*=100.4  CNN=101.1
+  [3] E: RRT*=394.4  CNN=269.7  imp=+31.6%  Len: RRT*=123.1  CNN=119.2
+
+[12/30] building_dense_0017/building_dense_0017__u8  obs=55255
+  [1] E: RRT*=467.3  CNN=251.1  imp=+46.3%  Len: RRT*=124.5  CNN=116.7
+  [2] E: RRT*=1338.7  CNN=773.9  imp=+42.2%  Len: RRT*=156.9  CNN=170.2
+  [3] E: RRT*=658.5  CNN=230.0  imp=+65.1%  Len: RRT*=167.6  CNN=148.1
+
+[13/30] building_dense_0026/building_dense_0026__u2  obs=52156
+  [1] E: RRT*=708.2  CNN=239.6  imp=+66.2%  Len: RRT*=171.2  CNN=149.4
+  [2] E: RRT*=507.7  CNN=191.8  imp=+62.2%  Len: RRT*=156.7  CNN=141.1
+  [3] E: RRT*=636.9  CNN=217.2  imp=+65.9%  Len: RRT*=165.4  CNN=138.5
+
+[14/30] building_dense_0026/building_dense_0026__u5  obs=52156
+  [1] E: RRT*=559.3  CNN=326.9  imp=+41.5%  Len: RRT*=148.3  CNN=140.2
+  [2] E: RRT*=377.1  CNN=200.2  imp=+46.9%  Len: RRT*=119.5  CNN=113.7
+  [3] E: RRT*=477.0  CNN=169.0  imp=+64.6%  Len: RRT*=142.5  CNN=129.6
+
+[15/30] building_dense_0026/building_dense_0026__u8  obs=52156
+  [1] E: RRT*=451.1  CNN=202.6  imp=+55.1%  Len: RRT*=121.1  CNN=108.0
+  [2] E: RRT*=320.4  CNN=127.7  imp=+60.1%  Len: RRT*=121.2  CNN=108.7
+  [3] E: RRT*=1354.1  CNN=700.3  imp=+48.3%  Len: RRT*=108.7  CNN=139.3
+
+[16/30] building_dense_0032/building_dense_0032__u2  obs=64653
+  [1] E: RRT*=630.5  CNN=295.9  imp=+53.1%  Len: RRT*=164.3  CNN=143.2
+  [2] E: RRT*=610.7  CNN=270.0  imp=+55.8%  Len: RRT*=156.9  CNN=142.8
+  [3] E: RRT*=440.1  CNN=214.9  imp=+51.2%  Len: RRT*=129.1  CNN=123.8
+
+[17/30] building_dense_0032/building_dense_0032__u5  obs=64653
+  [1] E: RRT*=375.0  CNN=242.7  imp=+35.3%  Len: RRT*=143.1  CNN=148.5
+  [2] E: RRT*=496.4  CNN=166.8  imp=+66.4%  Len: RRT*=131.8  CNN=111.9
+  [3] E: RRT*=511.6  CNN=260.2  imp=+49.1%  Len: RRT*=144.7  CNN=146.9
+
+[18/30] building_dense_0032/building_dense_0032__u8  obs=64653
+  [1] E: RRT*=605.8  CNN=236.9  imp=+60.9%  Len: RRT*=161.9  CNN=157.4
+  [2] E: RRT*=675.7  CNN=255.1  imp=+62.2%  Len: RRT*=141.8  CNN=104.1
+  [3] E: RRT*=587.0  CNN=323.2  imp=+44.9%  Len: RRT*=151.6  CNN=148.5
+
+[19/30] building_dense_0033/building_dense_0033__u2  obs=50353
+  [1] E: RRT*=433.6  CNN=153.5  imp=+64.6%  Len: RRT*=117.1  CNN=99.5
+  [2] E: RRT*=286.9  CNN=190.7  imp=+33.6%  Len: RRT*=143.5  CNN=144.6
+  [3] E: RRT*=407.1  CNN=328.6  imp=+19.3%  Len: RRT*=104.0  CNN=97.0
+
+[20/30] building_dense_0033/building_dense_0033__u5  obs=50353
+  [1] E: RRT*=384.2  CNN=214.0  imp=+44.3%  Len: RRT*=112.1  CNN=109.9
+  [2] E: RRT*=694.0  CNN=245.2  imp=+64.7%  Len: RRT*=144.0  CNN=124.2
+  [3] E: RRT*=577.6  CNN=245.3  imp=+57.5%  Len: RRT*=133.9  CNN=120.8
+
+[21/30] building_dense_0033/building_dense_0033__u8  obs=50353
+  [1] E: RRT*=462.7  CNN=231.9  imp=+49.9%  Len: RRT*=127.7  CNN=119.4
+  [2] E: RRT*=1032.2  CNN=261.9  imp=+74.6%  Len: RRT*=165.3  CNN=148.2
+  [3] E: RRT*=509.2  CNN=184.0  imp=+63.9%  Len: RRT*=125.3  CNN=102.5
+
+[22/30] building_dense_0037/building_dense_0037__u2  obs=55376
+  [1] E: RRT*=593.4  CNN=183.5  imp=+69.1%  Len: RRT*=138.5  CNN=98.4
+  [2] E: RRT*=585.2  CNN=156.9  imp=+73.2%  Len: RRT*=157.6  CNN=125.6
+  [3] E: RRT*=597.2  CNN=369.2  imp=+38.2%  Len: RRT*=156.0  CNN=144.5
+
+[23/30] building_dense_0037/building_dense_0037__u5  obs=55376
+  [1] E: RRT*=717.0  CNN=233.3  imp=+67.5%  Len: RRT*=167.7  CNN=148.0
+  [2] E: RRT*=530.4  CNN=141.1  imp=+73.4%  Len: RRT*=140.6  CNN=117.6
+  [3] E: RRT*=788.4  CNN=335.3  imp=+57.5%  Len: RRT*=166.0  CNN=151.9
+
+[24/30] building_dense_0037/building_dense_0037__u8  obs=55376
+  [1] E: RRT*=747.7  CNN=211.3  imp=+71.7%  Len: RRT*=140.6  CNN=112.0
+  [2] E: RRT*=925.3  CNN=569.2  imp=+38.5%  Len: RRT*=122.9  CNN=114.3
+  [3] E: RRT*=525.2  CNN=161.8  imp=+69.2%  Len: RRT*=124.0  CNN=102.4
+
+[25/30] building_dense_0044/building_dense_0044__u2  obs=39585
+  [1] E: RRT*=612.7  CNN=180.8  imp=+70.5%  Len: RRT*=133.4  CNN=103.4
+  [2] E: RRT*=420.8  CNN=219.6  imp=+47.8%  Len: RRT*=154.0  CNN=140.9
+  [3] E: RRT*=468.1  CNN=243.9  imp=+47.9%  Len: RRT*=145.6  CNN=139.3
+
+[26/30] building_dense_0044/building_dense_0044__u5  obs=39585
+  [1] E: RRT*=337.0  CNN=148.6  imp=+55.9%  Len: RRT*=116.7  CNN=110.8
+  [2] E: RRT*=630.9  CNN=247.8  imp=+60.7%  Len: RRT*=150.3  CNN=127.9
+  [3] E: RRT*=473.2  CNN=344.4  imp=+27.2%  Len: RRT*=149.6  CNN=148.2
+
+[27/30] building_dense_0044/building_dense_0044__u8  obs=39585
+  [1] E: RRT*=1221.4  CNN=302.3  imp=+75.3%  Len: RRT*=170.9  CNN=160.5
+  [2] E: RRT*=226.8  CNN=120.2  imp=+47.0%  Len: RRT*=107.4  CNN=103.1
+  [3] E: RRT*=804.1  CNN=325.4  imp=+59.5%  Len: RRT*=128.7  CNN=113.2
+
+[28/30] building_dense_0046/building_dense_0046__u2  obs=44556
+  [1] E: RRT*=524.0  CNN=165.7  imp=+68.4%  Len: RRT*=143.1  CNN=128.0
+  [2] E: RRT*=412.7  CNN=177.7  imp=+57.0%  Len: RRT*=150.2  CNN=143.5
+  [3] E: RRT*=624.8  CNN=172.7  imp=+72.4%  Len: RRT*=150.7  CNN=109.7
+
+[29/30] building_dense_0046/building_dense_0046__u5  obs=44556
+  [1] E: RRT*=746.9  CNN=243.3  imp=+67.4%  Len: RRT*=171.3  CNN=148.4
+  [2] E: RRT*=669.4  CNN=316.3  imp=+52.8%  Len: RRT*=139.4  CNN=127.9
+  [3] E: RRT*=524.5  CNN=165.6  imp=+68.4%  Len: RRT*=140.0  CNN=128.9
+
+[30/30] building_dense_0046/building_dense_0046__u8  obs=44556
+  [1] E: RRT*=931.1  CNN=456.2  imp=+51.0%  Len: RRT*=132.9  CNN=143.1
+  [2] E: RRT*=659.8  CNN=84.5  imp=+87.2%  Len: RRT*=154.0  CNN=95.8
+  [3] E: RRT*=1054.8  CNN=266.5  imp=+74.7%  Len: RRT*=159.7  CNN=157.1
+
+======================================================================================================================================================
+总计: 90 个配对场景；共同成功场景: 90
+算法          成功率       综合能耗(mean±SD)       能耗差距       路径长度(mean±SD)     搜索时间(mean±SD)      首解时间      扩展节点    最小净空(格)
+RRT*          97.0%     593.7±237.8         0.0%     142.0±19.0         2.40±1.29          2.40s         394        1.55
+CNN-RRT*     100.0%     251.5±117.9       -55.9%     129.5±19.6         4.26±1.61          4.26s         140        1.42
+注：能耗差距以能耗 Dijkstra 教师为参考；未启用教师时以 RRT* 为参考。95% CI、IQR、P95 和检验结果见 summary/tests CSV。
+结果已保存: 3D\benchmark_results\benchmark_dense.csv
+结果已保存: 3D\benchmark_results\benchmark_dense_runs.csv
+结果已保存: 3D\benchmark_results\benchmark_dense_summary.csv
+结果已保存: 3D\benchmark_results\benchmark_dense_main_table.csv
+结果已保存: 3D\benchmark_results\benchmark_dense_tests.csv

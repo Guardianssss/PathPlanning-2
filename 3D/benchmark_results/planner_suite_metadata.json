@@ -1,0 +1,103 @@
+{
+  "arguments": {
+    "geometry": [
+      "3D/fluent_batch/geometry_sparse",
+      "3D/fluent_batch/geometry_normal",
+      "3D/fluent_batch/geometry_dense"
+    ],
+    "wind": "3D/fluent_batch/wind_fields",
+    "model": "models\\patch_cnn_3d_u258_quality_p9_seed42.pt",
+    "map_list": "3D/benchmark_results/test_maps_30.txt",
+    "planners": [
+      "distance_astar",
+      "rrt",
+      "rrt_connect",
+      "rrt_star",
+      "energy_rrt_star",
+      "energy_frontier_rrt_star",
+      "cnn_rrt_star"
+    ],
+    "reference": "cnn_rrt_star",
+    "num_maps": 30,
+    "pairs_per_map": 3,
+    "runs": 3,
+    "sample_steps": 3000,
+    "stop_policy": "first",
+    "max_dist": 5.0,
+    "goal_rate": 0.05,
+    "gamma": 50.0,
+    "cnn_rate": 0.6,
+    "frontier_rate": 0.2,
+    "global_rate": 0.15,
+    "candidates": 30,
+    "queue_size": 6,
+    "stagnation_steps": 100,
+    "stagnation_global_rate": 0.3,
+    "device": "cpu",
+    "no_faiss": false,
+    "seed": 42,
+    "fail_fast": false,
+    "list_planners": false,
+    "audit_only": false,
+    "output": "3D/benchmark_results/planner_suite.csv"
+  },
+  "planners": {
+    "distance_astar": {
+      "label": "Distance A*",
+      "family": "grid",
+      "objective": "length",
+      "guidance": "admissible heuristic",
+      "deterministic": true,
+      "requires_model": false
+    },
+    "rrt": {
+      "label": "RRT",
+      "family": "sampling",
+      "objective": "length",
+      "guidance": "uniform + goal",
+      "deterministic": false,
+      "requires_model": false
+    },
+    "rrt_connect": {
+      "label": "RRT-Connect",
+      "family": "sampling",
+      "objective": "length",
+      "guidance": "bidirectional uniform + goal",
+      "deterministic": false,
+      "requires_model": false
+    },
+    "rrt_star": {
+      "label": "RRT*",
+      "family": "sampling optimal",
+      "objective": "length",
+      "guidance": "uniform + goal",
+      "deterministic": false,
+      "requires_model": false
+    },
+    "energy_rrt_star": {
+      "label": "Energy-RRT*",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "uniform + goal",
+      "deterministic": false,
+      "requires_model": false
+    },
+    "energy_frontier_rrt_star": {
+      "label": "Energy-Frontier-RRT*",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "goal + frontier + global",
+      "deterministic": false,
+      "requires_model": false
+    },
+    "cnn_rrt_star": {
+      "label": "CNN-RRT*",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "CNN + goal + frontier + global",
+      "deterministic": false,
+      "requires_model": true
+    }
+  },
+  "metric_note": "Success uses all attempts; path metrics use successful runs. Pairwise tables use the per-method intersection with the reference."
+}

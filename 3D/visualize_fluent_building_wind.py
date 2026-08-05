@@ -39,8 +39,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -52,8 +54,16 @@ import pyvista as pv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
+sys.path.insert(0, str(PROJECT_ROOT / "3D"))
 
 from python_motion_planning.common import TYPES, Grid, Visualizer3D  # noqa: E402
+from python_motion_planning.common.wind.uav_energy_3d import (  # noqa: E402
+    DEFAULT_UAV_ENERGY_MODEL_3D,
+)
+from python_motion_planning.path_planner.graph_search.a_star import AStar  # noqa: E402
+from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar  # noqa: E402
+
+from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D  # noqa: E402
 
 # Grid 边界：X=模型X，Y=模型Z，Z=模型Y
 # 对应 410×240×490 底线壳体，建筑区外扩 5m 形成 100m 立方体
@@ -65,6 +75,19 @@ CASE_RE = re.compile(
     r"^building_(?:(?P<family>sparse|normal|dense)_)?(?P<index>\d+)"
     r"(?:__u(?P<speed>[-+]?\d+(?:\.\d+)?))?(?:__.*)?$"
 )
+
+PLANNER_LABELS = {
+    "astar": "A*",
+    "energy_dijkstra": "Energy Dijkstra",
+    "rrt_star": "RRT*",
+    "cnn_rrt_star": "CNN-RRT*",
+}
+PATH_COLORS = {
+    "astar": "#666666",
+    "energy_dijkstra": "#13ae00",
+    "rrt_star": "#1f77b4",
+    "cnn_rrt_star": "#ff6600",
+}
 
 
 @dataclass(frozen=True)
@@ -100,6 +123,17 @@ class WindCase:
     family: str
     index: int
     wind_speed: float | None
+
+
+@dataclass(frozen=True)
+class PlanningResult:
+    """One planner run and the values needed by the comparison view."""
+
+    path: list[tuple[float, ...]] | None
+    success: bool
+    elapsed_s: float
+    energy: float
+    error: str = ""
 
 
 def parse_wind_case(path: Path) -> WindCase:
@@ -391,6 +425,216 @@ def load_wind_npy(npy_path: Path, grid_shape: tuple[int, int, int] | None = None
     return wind_grid
 
 
+def resolve_planning_endpoints(
+    grid_map: Grid,
+    start_values: list[int] | None,
+    goal_values: list[int] | None,
+) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Validate explicit map-frame endpoints or choose a free corner pair."""
+    if (start_values is None) != (goal_values is None):
+        raise ValueError("--start和--goal必须同时指定")
+
+    if start_values is not None and goal_values is not None:
+        start = tuple(start_values)
+        goal = tuple(goal_values)
+        for label, point in (("start", start), ("goal", goal)):
+            if not grid_map.is_expandable(point):
+                raise ValueError(f"--{label}={point}不在可通行栅格内")
+        return start, goal
+
+    candidates = (
+        ((2, 2, 5), (97, 97, 5)),
+        ((2, 97, 5), (97, 2, 5)),
+        ((2, 2, 20), (97, 97, 20)),
+        ((2, 97, 20), (97, 2, 20)),
+        ((2, 2, 85), (97, 97, 85)),
+    )
+    for start, goal in candidates:
+        if grid_map.is_expandable(start) and grid_map.is_expandable(goal):
+            return start, goal
+    raise RuntimeError("无法自动找到可通行的起终点，请使用--start和--goal指定")
+
+
+def run_planners(
+    planner_names: list[str],
+    grid_map: Grid,
+    start: tuple[int, int, int],
+    goal: tuple[int, int, int],
+    args: argparse.Namespace,
+) -> dict[str, PlanningResult]:
+    """Run selected planners independently so one failure does not stop comparison."""
+    results: dict[str, PlanningResult] = {}
+    for name in dict.fromkeys(planner_names):
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        started = time.perf_counter()
+        try:
+            common = {"map_": grid_map, "start": start, "goal": goal}
+            if name == "astar":
+                planner = AStar(**common, diagonal=True)
+            elif name == "energy_dijkstra":
+                planner = EnergyDijkstraTeacher3D(**common, diagonal=True)
+            elif name == "rrt_star":
+                planner = RRTStar(
+                    **common,
+                    max_sample_step=args.rrt_steps,
+                    max_dist=args.max_dist,
+                    goal_sample_rate=args.goal_rate,
+                )
+            elif name == "cnn_rrt_star":
+                # Keep the heavy PyTorch dependency lazy for wind-only views.
+                from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import (
+                    CNNRRTStar3D,
+                )
+
+                model_path = Path(args.model)
+                if not model_path.is_file():
+                    raise FileNotFoundError(f"CNN模型不存在: {model_path}")
+                planner = CNNRRTStar3D(
+                    **common,
+                    model_path=model_path,
+                    device=args.device,
+                    max_sample_step=args.rrt_steps,
+                    max_dist=args.max_dist,
+                    goal_sample_rate=args.goal_rate,
+                    n_candidates=args.cnn_candidates,
+                )
+            else:  # guarded by argparse choices
+                raise ValueError(f"未知规划器: {name}")
+
+            raw_path, info = planner.plan()
+            elapsed = time.perf_counter() - started
+            success = bool(dict(info).get("success"))
+            if not success:
+                results[name] = PlanningResult(None, False, elapsed, float("inf"))
+                print(f"[planner] {PLANNER_LABELS[name]}: FAILED ({elapsed:.2f}s)")
+                continue
+            path = [tuple(float(value) for value in point) for point in raw_path]
+            energy = float(DEFAULT_UAV_ENERGY_MODEL_3D.path_energy(path, grid_map))
+            results[name] = PlanningResult(path, True, elapsed, energy)
+            print(
+                f"[planner] {PLANNER_LABELS[name]}: success, points={len(path)}, "
+                f"energy={energy:.1f}, time={elapsed:.2f}s"
+            )
+        except Exception as error:
+            elapsed = time.perf_counter() - started
+            message = f"{type(error).__name__}: {error}"
+            results[name] = PlanningResult(
+                None, False, elapsed, float("inf"), message
+            )
+            print(f"[planner] {PLANNER_LABELS[name]}: ERROR: {message}")
+    return results
+
+
+def plot_planner_comparison(
+    vis: Visualizer3D,
+    grid_map: Grid,
+    results: dict[str, PlanningResult],
+    start: tuple[int, int, int],
+    goal: tuple[int, int, int],
+    linewidth: float,
+    point_size: float,
+) -> None:
+    """Overlay successful paths and a labelled comparison legend."""
+    successful = 0
+    for name, result in results.items():
+        if not result.success or not result.path:
+            continue
+        world_path = np.asarray(
+            [grid_map.map_to_world(point) for point in result.path], dtype=float
+        )
+        path_mesh = pv.lines_from_points(world_path)
+        label = (
+            f"{PLANNER_LABELS[name]} | E={result.energy:.0f} | "
+            f"t={result.elapsed_s:.2f}s"
+        )
+        vis.pv_plotter.add_mesh(
+            path_mesh,
+            color=PATH_COLORS[name],
+            line_width=linewidth,
+            label=label,
+        )
+        successful += 1
+
+    vis.plot_points([start], color="#ff0000", point_size=point_size)
+    vis.plot_points([goal], color="#1155cc", point_size=point_size)
+    if successful:
+        vis.pv_plotter.add_legend(bcolor="white", face="line")
+
+
+def plot_coordinate_grid_planes(
+    vis: Visualizer3D,
+    grid_map: Grid,
+) -> None:
+    """Draw white XY, XZ and YZ planes with a 10 m black grid."""
+    (x0, x1), (y0, y1), (z0, z1) = grid_map.bounds
+    dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+    planes = (
+        pv.Plane(
+            center=((x0 + x1) / 2.0, (y0 + y1) / 2.0, z0),
+            direction=(0.0, 0.0, 1.0),
+            i_size=dx,
+            j_size=dy,
+            i_resolution=max(1, round(dx / 10.0)),
+            j_resolution=max(1, round(dy / 10.0)),
+        ),
+        pv.Plane(
+            center=((x0 + x1) / 2.0, y0, (z0 + z1) / 2.0),
+            direction=(0.0, 1.0, 0.0),
+            i_size=dx,
+            j_size=dz,
+            i_resolution=max(1, round(dx / 10.0)),
+            j_resolution=max(1, round(dz / 10.0)),
+        ),
+        pv.Plane(
+            center=(x0, (y0 + y1) / 2.0, (z0 + z1) / 2.0),
+            direction=(1.0, 0.0, 0.0),
+            i_size=dy,
+            j_size=dz,
+            i_resolution=max(1, round(dy / 10.0)),
+            j_resolution=max(1, round(dz / 10.0)),
+        ),
+    )
+    for index, plane in enumerate(planes):
+        vis.pv_plotter.add_mesh(
+            plane,
+            name=f"coordinate_grid_plane_{index}",
+            color="#ffffff",
+            opacity=1.0,
+            show_edges=True,
+            edge_color="#000000",
+            line_width=1.0,
+            lighting=False,
+        )
+
+
+def plot_scene_coordinate_axes(
+    vis: Visualizer3D,
+    grid_map: Grid,
+    font_size: int = 10,
+) -> None:
+    """Draw black positive XYZ axes using the original world coordinates."""
+    bounds = tuple(value for axis_bounds in grid_map.bounds for value in axis_bounds)
+    vis.pv_plotter.show_bounds(
+        bounds=bounds,
+        xtitle="X (m)",
+        ytitle="Y (m)",
+        ztitle="Z (m)",
+        n_xlabels=6,
+        n_ylabels=6,
+        n_zlabels=6,
+        location="outer",
+        ticks="outside",
+        all_edges=False,
+        font_size=font_size,
+        color="#000000",
+        font_family="arial",
+        bold=False,
+        fmt="%.0f",
+        use_3d_text=False,
+    )
+
+
 def plot_wind_field_uniform(  # pragma: no cover
     vis: Visualizer3D,
     grid_map: Grid,
@@ -453,12 +697,13 @@ def plot_2d_slice(  # pragma: no cover
     grid_map: Grid,
     wind_grid: np.ndarray,
     z: float,
-    stride: int = 4,
-    arrow_scale: float = 1.5,
+    arrow_scale: float = 0.7,
     cmap: str = "YlOrRd",
     title: str | None = None,
     output_path: Path | None = None,
     show: bool = True,
+    show_wind: bool = True,
+    title_font_size: float = 10.0,
 ) -> None:
     """绘制垂直于 Grid Z 轴的 2D 风场切片。
 
@@ -466,8 +711,7 @@ def plot_2d_slice(  # pragma: no cover
         grid_map: Grid 地图。
         wind_grid: Grid 坐标风场，形状 ``(W,H,D,3)``。
         z: Grid 世界坐标 Z（对应模型 Y，即高度），范围 [0, 100]。
-        stride: 箭头采样步长。
-        arrow_scale: 箭头缩放系数。
+        arrow_scale: 箭头长度占一个栅格边长的比例，必须小于 1。
         cmap: 风速颜色映射。
         title: 图像标题。
         output_path: 保存路径，为 None 则不保存。
@@ -493,8 +737,9 @@ def plot_2d_slice(  # pragma: no cover
     ux = np.where(h_speed > 1e-6, vx / h_speed_safe, 0.0)
     uy = np.where(h_speed > 1e-6, vy / h_speed_safe, 0.0)
 
-    xs = grid_map.bounds[0][0] + np.arange(nx) * GRID_RESOLUTION
-    ys = grid_map.bounds[1][0] + np.arange(ny) * GRID_RESOLUTION
+    # 风场值表示栅格单元，因此箭头应位于单元中心，而不是栅格顶点。
+    xs = grid_map.bounds[0][0] + (np.arange(nx) + 0.5) * GRID_RESOLUTION
+    ys = grid_map.bounds[1][0] + (np.arange(ny) + 0.5) * GRID_RESOLUTION
     xs_grid, ys_grid = np.meshgrid(xs, ys, indexing="ij")
 
     extent = (
@@ -506,14 +751,7 @@ def plot_2d_slice(  # pragma: no cover
 
     fig, ax = plt.subplots(figsize=(10, 10))
 
-    im = ax.imshow(
-        speed.T,
-        origin="lower",
-        extent=extent,
-        cmap=cmap,
-        alpha=1.0,
-    )
-    plt.colorbar(im, ax=ax, label="Wind Speed (m/s)")
+    ax.set_facecolor("#f7f7f7")
 
     obstacle_overlay = np.ma.masked_where(~obstacle_mask, obstacle_mask)
     ax.imshow(
@@ -525,39 +763,49 @@ def plot_2d_slice(  # pragma: no cover
         alpha=0.9,
     )
 
-    stride = max(1, stride)
-    valid = np.isfinite(speed) & np.isfinite(ux) & np.isfinite(uy)
-    xs_sub = xs_grid[::stride, ::stride]
-    ys_sub = ys_grid[::stride, ::stride]
-    ux_s = ux[::stride, ::stride]
-    uy_s = uy[::stride, ::stride]
-    speed_s = speed[::stride, ::stride]
-    valid_s = valid[::stride, ::stride]
-    ax.quiver(
-        xs_sub[valid_s],
-        ys_sub[valid_s],
-        ux_s[valid_s],
-        uy_s[valid_s],
-        speed_s[valid_s],
-        cmap=cmap,
-        angles="uv",
-        scale_units="width",
-        scale=20.0 / max(arrow_scale, 0.01),
-        width=0.003,
-        headwidth=3,
-        headlength=4,
-        headaxislength=3.5,
-        minlength=0,
-        pivot="tail",
-    )
-    n_arrows = int(valid_s.sum())
-    print(f"[2D slice] z={z_actual:.1f}m, stride={stride}, 障碍物内已 mask，箭头数={n_arrows}")
+    if show_wind:
+        # 每个非障碍栅格绘制一个等长箭头；风速只映射为箭头颜色。
+        arrow_length = arrow_scale * GRID_RESOLUTION
+        valid = (
+            np.isfinite(speed)
+            & np.isfinite(ux)
+            & np.isfinite(uy)
+            & (h_speed > 1e-6)
+        )
+        arrows = ax.quiver(
+            xs_grid[valid],
+            ys_grid[valid],
+            ux[valid] * arrow_length,
+            uy[valid] * arrow_length,
+            speed[valid],
+            cmap=cmap,
+            angles="xy",
+            scale_units="xy",
+            scale=1.0,
+            width=0.0022,
+            edgecolors="#222222",
+            linewidths=0.08,
+            headwidth=3,
+            headlength=4,
+            headaxislength=3.5,
+            minlength=0,
+            pivot="mid",
+        )
+        plt.colorbar(arrows, ax=ax, label="Wind Speed (m/s)")
+        n_arrows = int(valid.sum())
+        print(
+            f"[2D slice] z={z_actual:.1f}m, 每个非障碍且非静风栅格一个箭头，"
+            f"长度={arrow_length:.2f}m，箭头数={n_arrows}"
+        )
+    else:
+        print(f"[2D slice] z={z_actual:.1f}m, 风场箭头已关闭")
 
     ax.set_xlabel("model X (m)")
     ax.set_ylabel("model Z (m)")
     ax.set_title(
         title
-        or f"Fluent Wind 2D Slice | model Y={z_actual:.1f}m (Grid Z={k}) | " f"X=model X, Y=model Z"
+        or f"Fluent Wind 2D Slice | model Y={z_actual:.1f}m (Grid Z={k}) | " f"X=model X, Y=model Z",
+        fontsize=title_font_size,
     )
     ax.set_aspect("equal")
 
@@ -608,17 +856,53 @@ def _parse_args() -> argparse.Namespace:
         help="3D视图忽略低于该值的风速(m/s)",
     )
     p.add_argument("--cmap", type=str, default="YlOrRd", help="风速颜色映射")
+    wind_group = p.add_mutually_exclusive_group()
+    wind_group.add_argument(
+        "--show-wind", dest="show_wind", action="store_true", help="显示风场箭头（默认）"
+    )
+    wind_group.add_argument(
+        "--no-wind", dest="show_wind", action="store_false", help="隐藏风场箭头"
+    )
+    p.set_defaults(show_wind=True)
     p.add_argument("--off-screen", action="store_true", help="离屏渲染，不显示窗口")
     p.add_argument("--screenshot", type=str, default=None, help="保存 3D 截图路径")
+    p.add_argument(
+        "--planners",
+        nargs="+",
+        choices=tuple(PLANNER_LABELS),
+        default=[],
+        help="运行并同时显示一个或多个路径规划算法",
+    )
+    p.add_argument("--start", nargs=3, type=int, help="规划起点，Grid索引坐标")
+    p.add_argument("--goal", nargs=3, type=int, help="规划终点，Grid索引坐标")
+    p.add_argument("--rrt-steps", type=int, default=3000, help="RRT类最大采样次数")
+    p.add_argument("--max-dist", type=float, default=5.0, help="RRT类单次最大扩展距离")
+    p.add_argument("--goal-rate", type=float, default=0.05, help="RRT类目标采样概率")
+    p.add_argument(
+        "--model",
+        default="models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+        help="CNN-RRT*模型路径",
+    )
+    p.add_argument("--device", default="cpu", help="CNN推理设备")
+    p.add_argument("--cnn-candidates", type=int, default=30, help="CNN候选采样点数")
+    p.add_argument(
+        "--inflation-radius", type=int, default=1, help="规划时障碍物膨胀半径（栅格）"
+    )
+    p.add_argument("--path-linewidth", type=float, default=3.0, help="对比路径线宽")
+    p.add_argument("--point-size", type=float, default=10.0, help="规划起终点球体大小")
+    p.add_argument("--title-font-size", type=float, default=10.0, help="可视化标题字号")
+    p.add_argument("--axes-font-size", type=int, default=10, help="3D坐标轴标签字号")
     p.add_argument(
         "--slice-z",
         type=float,
         default=None,
         help="垂直于 Grid Z 轴的 2D 切片高度（模型 Y / 世界坐标 Z），范围 [0,100]",
     )
-    p.add_argument("--slice-stride", type=int, default=4, help="2D 切片箭头采样步长")
     p.add_argument(
-        "--slice-arrow-scale", type=float, default=0.5, help="2D切片箭头长度系数"
+        "--slice-arrow-scale",
+        type=float,
+        default=0.7,
+        help="2D切片箭头长度占栅格边长的比例，必须位于(0,1)",
     )
     p.add_argument("--slice-output", type=str, default=None, help="2D 切片保存路径")
     return p.parse_args()
@@ -639,12 +923,29 @@ def _build_generation_params(args: argparse.Namespace) -> GenerationParams:
 def main() -> None:  # pragma: no cover
     """命令行入口。"""
     args = _parse_args()
-    if any(step <= 0 for step in args.stride) or args.slice_stride <= 0:
+    if any(step <= 0 for step in args.stride):
         raise ValueError("箭头采样步长必须大于0")
-    if args.arrow_scale <= 0 or args.slice_arrow_scale <= 0:
-        raise ValueError("箭头长度系数必须大于0")
+    if args.arrow_scale <= 0:
+        raise ValueError("3D箭头长度系数必须大于0")
+    if not 0.0 < args.slice_arrow_scale < 1.0:
+        raise ValueError("--slice-arrow-scale必须位于开区间(0,1)")
     if args.min_wind_speed < 0:
         raise ValueError("--min-wind-speed不能为负数")
+    if args.rrt_steps <= 0 or args.max_dist <= 0:
+        raise ValueError("--rrt-steps和--max-dist必须大于0")
+    if not 0.0 <= args.goal_rate <= 1.0:
+        raise ValueError("--goal-rate必须位于闭区间[0,1]")
+    if args.cnn_candidates <= 0:
+        raise ValueError("--cnn-candidates必须大于0")
+    if args.inflation_radius < 0:
+        raise ValueError("--inflation-radius不能为负数")
+    if (
+        args.path_linewidth <= 0
+        or args.point_size <= 0
+        or args.title_font_size <= 0
+        or args.axes_font_size <= 0
+    ):
+        raise ValueError("路径线宽、起终点大小、标题字号和坐标轴字号必须大于0")
     if args.slice_z is not None and not 0.0 <= args.slice_z < 100.0:
         raise ValueError("--slice-z必须位于半开区间[0,100)")
     wind_path = resolve_wind_path(
@@ -685,24 +986,44 @@ def main() -> None:  # pragma: no cover
 
     map_.set_dense_wind_3d(wind_grid)
 
+    planning_results: dict[str, PlanningResult] = {}
+    planning_start: tuple[int, int, int] | None = None
+    planning_goal: tuple[int, int, int] | None = None
+    if args.planners:
+        if args.inflation_radius:
+            map_.inflate_obstacles(radius=args.inflation_radius)
+        planning_start, planning_goal = resolve_planning_endpoints(
+            map_, args.start, args.goal
+        )
+        print(
+            f"[planning] start={planning_start}, goal={planning_goal}, "
+            f"planners={','.join(dict.fromkeys(args.planners))}"
+        )
+        planning_results = run_planners(
+            args.planners, map_, planning_start, planning_goal, args
+        )
+
     if args.slice_z is not None:
         slice_output = Path(args.slice_output) if args.slice_output else None
         plot_2d_slice(
             map_,
             wind_grid,
             z=args.slice_z,
-            stride=args.slice_stride,
             arrow_scale=args.slice_arrow_scale,
             cmap=args.cmap,
             title=f"Fluent Wind 2D Slice | {case.case_id}",
             output_path=slice_output,
             show=not args.off_screen,
+            show_wind=args.show_wind,
+            title_font_size=args.title_font_size,
         )
-    else:
+
+    # A requested 2D slice remains available alongside the 3D path comparison.
+    if args.slice_z is None or args.planners:
         vis = Visualizer3D(
             window_size=(1400, 1000),
             off_screen=args.off_screen,
-            show_axes=True,
+            show_axes=False,
             cmap_dict={
                 TYPES.FREE: "#ffffff",
                 TYPES.OBSTACLE: "#808080",
@@ -713,6 +1034,7 @@ def main() -> None:  # pragma: no cover
             },
         )
 
+        plot_coordinate_grid_planes(vis, map_)
         vis.plot_grid_map(
             map_,
             alpha_3d={
@@ -724,18 +1046,43 @@ def main() -> None:  # pragma: no cover
                 TYPES.EXPAND: 0.01,
             },
         )
+        plot_scene_coordinate_axes(vis, map_, font_size=args.axes_font_size)
 
-        plot_wind_field_uniform(
-            vis,
-            map_,
-            stride=tuple(args.stride),
-            arrow_scale=args.arrow_scale,
-            cmap=args.cmap,
-            min_magnitude=args.min_wind_speed,
-        )
+        if args.show_wind:
+            plot_wind_field_uniform(
+                vis,
+                map_,
+                stride=tuple(args.stride),
+                arrow_scale=args.arrow_scale,
+                cmap=args.cmap,
+                min_magnitude=args.min_wind_speed,
+            )
 
-        vis.set_title(
-            f"Fluent Wind | {case.case_id} | stride={tuple(args.stride)}"
+        if planning_start is not None and planning_goal is not None:
+            plot_planner_comparison(
+                vis,
+                map_,
+                planning_results,
+                planning_start,
+                planning_goal,
+                linewidth=args.path_linewidth,
+                point_size=args.point_size,
+            )
+
+        successful_labels = [
+            PLANNER_LABELS[name]
+            for name, result in planning_results.items()
+            if result.success
+        ]
+        title_parts = [case.case_id]
+        if successful_labels:
+            title_parts.append("Paths: " + ", ".join(successful_labels))
+        title_parts.append("Wind: ON" if args.show_wind else "Wind: OFF")
+        vis.pv_plotter.add_text(
+            " | ".join(title_parts),
+            position="upper_edge",
+            font_size=args.title_font_size,
+            color="black",
         )
 
         if args.screenshot:

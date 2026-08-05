@@ -133,10 +133,30 @@ python 3D/visualize_fluent_building_wind.py \
 # 三维箭头和建筑视图
 python 3D/visualize_fluent_building_wind.py \
   --mesh-family sparse --index 11 --wind-speed 8
+
+# 关闭风场箭头，只显示建筑和多算法规划路径
+python 3D/visualize_fluent_building_wind.py \
+  --case building_sparse_0011__u8 --no-wind \
+  --planners astar energy_dijkstra rrt_star \
+  --start 2 2 20 --goal 97 97 20
+
+# 同时比较 A*、RRT* 和 CNN-RRT*，显示风场并保存截图
+python 3D/visualize_fluent_building_wind.py \
+  --case building_sparse_0011__u8 --show-wind \
+  --planners astar rrt_star cnn_rrt_star \
+  --screenshot output/path_comparison.png
 ```
 
 离屏保存二维切片时增加 `--off-screen --slice-output output/slice.png`；
-直接指定文件仍可使用 `--wind-npy <path>`。
+直接指定文件仍可使用 `--wind-npy <path>`。`--show-wind`/`--no-wind`控制
+二维和三维风场箭头；`--planners`支持 `astar`、`energy_dijkstra`、
+`rrt_star`、`cnn_rrt_star`，成功路径会以不同颜色叠加并在图例中显示能耗与耗时。
+起终点使用 Grid 索引坐标；未指定时程序会自动选择一组可通行端点。
+路径线宽、起终点球体和标题字号可分别通过 `--path-linewidth`、
+`--point-size`、`--title-font-size` 调整，默认值为 3、10、10。
+3D视图保留原始世界坐标刻度，不绘制完整立方体包围框；XY、XZ和YZ三个
+坐标面采用不透明白色填充和10 m分辨率黑色网格。坐标轴字号可通过
+`--axes-font-size` 调整。
 
 ### 制作三维训练数据集
 

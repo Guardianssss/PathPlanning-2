@@ -36,7 +36,7 @@ $^{2}$ \quad Affiliation 2; e-mail@e-mail.com}
 % Abstract
 %=================================================================
 \abstract{%
-Unmanned aerial vehicles (UAVs) operating among urban buildings encounter spatially heterogeneous and direction-dependent winds that can make a geometrically short route energetically costly. Standard RRT* uses Euclidean edge cost and geometry-driven random exploration, and therefore cannot distinguish headwind-penalized from tailwind-favorable regions. We propose a CNN-guided, wind-aware 3D RRT* planner that combines a physics-based UAV energy model with learned sampling guidance. The edge cost accounts for aerodynamic power, ground-speed modulation by along-track wind, and asymmetric vertical motion. A lightweight center--context 3D PatchCNN (86,161 parameters) ranks candidate points from 12-channel $9\times9\times9$ patches that jointly encode occupancy, clearance, three wind components, wind--goal alignment, goal-relative position, altitude, and vertical clearance. Training uses 709,248 patches extracted from 1,800 energy-teacher scenarios spanning 150 Fluent CFD building geometries, three building-density classes, and inlet wind speeds of 2, 5, and 8\,m/s; building-level train, validation, and test splits prevent geometry leakage. In 270 held-out planning scenarios from 30 unseen geometries, with three repeated runs per planner, CNN-RRT* achieves a 100\% per-run success rate compared with 97.8\% for standard RRT*; at least one run succeeds in 270 and 268 scenarios, respectively. Across the 268 jointly successful scenarios, CNN-RRT* reduces the paired mean wind-aware energy cost by 55.7\% and path length by 9.8\%, while increasing mean search time from 2.36 to 4.41\,s. The energy and length improvements remain significant within sparse, normal, and dense building strata (Holm-adjusted Wilcoxon $p=0.001953$ in each stratum). These results show that local learned guidance can convert high-resolution CFD information into consistent energy savings while retaining global exploration, at the cost of additional inference time.
+Unmanned aerial vehicles (UAVs) operating among urban buildings encounter spatially heterogeneous and direction-dependent winds that can make a geometrically short route energetically costly. Standard RRT* uses Euclidean edge cost and geometry-driven random exploration, and therefore cannot distinguish headwind-penalized from tailwind-favourable regions. We propose a CNN-guided, wind-aware 3D RRT* planner that combines a physics-based UAV energy model with learned sampling guidance. The edge cost accounts for aerodynamic power, ground-speed modulation by along-track wind, and asymmetric vertical motion. A lightweight centre--context 3D PatchCNN (86,161 parameters) ranks candidate points from 12-channel $9\times9\times9$ patches that jointly encode occupancy, clearance, three wind components, wind--goal alignment, goal-relative position, altitude, and vertical clearance. Training uses 709,248 patches extracted from 1,800 energy-teacher scenarios spanning 150 Fluent CFD building geometries, three building-density classes, and inlet wind speeds of 2, 5, and 8\,m/s; building-level train, validation, and test splits prevent geometry leakage. The final benchmark contains 270 held-out scenarios from 30 unseen geometries. CNN-RRT* succeeds in all 810 stochastic runs, compared with 98.0\% for standard RRT*. At scenario level, it reduces paired energy by 54.8\% and path length by 9.5\% relative to standard RRT*, and by 42.4\% and 7.7\%, respectively, relative to Energy-Frontier-RRT*. Map-level Wilcoxon tests favour CNN-RRT* over every sampling-based comparator for energy and length (Holm-adjusted $p=1.12\times10^{-8}$), whereas its energy is statistically indistinguishable from Distance A* ($p=0.404$). CNN-RRT* requires 5.31\,s on average, versus 2.80\,s for standard RRT* and 21.13\,s for Distance A*. These results support learned guidance as an effective way to reduce modelled flight energy among sampling planners, while exposing a computation--optimality trade-off against grid search.
 }
 
 % Keywords
@@ -58,7 +58,7 @@ In this paper, we address this gap through the following contributions:
     \item \textbf{A physics-based 3D wind-aware energy cost model} that decomposes each edge's cost into a drag term proportional to airspeed cubed and an asymmetric vertical term that charges climb without assuming energy recovery in descent, with ground speed modulated by along-track wind.
     \item \textbf{A center--context 3D PatchCNN for sampling guidance} that ranks candidates using 12-channel $9\times9\times9$ local patches and a lightweight four-layer Conv3d network (86,161 parameters). The network is trained on 709,248 patches from 1,800 energy-teacher scenarios, with building-level data splits to prevent geometry leakage.
     \item \textbf{Exploration-preserving integration with RRT*} that combines CNN-ranked candidate queues with goal, frontier, global, and stagnation-adaptive sampling, while parent selection and rewiring optimize the shared physics-based energy cost.
-    \item \textbf{Stratified validation on unseen Fluent CFD fields}: across 270 held-out scenarios from 30 building geometries and three inlet wind speeds, CNN-RRT* attains a 100\% per-run success rate and reduces paired mean energy by 55.7\% and path length by 9.8\% over standard RRT* on the 268 jointly successful cases; the improvement is consistent across sparse, normal, and dense building strata.
+    \item \textbf{A seven-planner benchmark on unseen Fluent CFD fields}: across 270 held-out scenarios from 30 building geometries and three inlet wind speeds, CNN-RRT* attains a 100\% per-run success rate and reduces paired energy by 54.8\% versus standard RRT* and 42.4\% versus Energy-Frontier-RRT*; map-level tests distinguish it from all sampling-based comparators while bounding its energy advantage over Distance A*.
 \end{enumerate}
 
 The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews related planning methods. Section~\ref{sec:method} details the proposed algorithm. Section~\ref{sec:experiments} presents the evaluation protocol and results. Section~\ref{sec:discussion} discusses the evidence and limitations, and Section~\ref{sec:conclusion} concludes the paper.
@@ -240,7 +240,7 @@ The implementation assumes a known, steady, spatially registered wind field and 
 
 \subsection{Evaluation Questions and Experimental Design}
 
-The evaluation was organized around five questions. \textbf{RQ1} asks whether the PatchCNN ranks energy-teacher regions above hard negatives. \textbf{RQ2} tests whether the complete CNN-RRT* improves finite-budget planning over standard RRT*. \textbf{RQ3} examines whether the improvement persists across unseen building densities and inlet wind speeds. \textbf{RQ4} asks which components of the energy objective and sampling policy produce the gain. \textbf{RQ5} quantifies the computational cost and identifies operating conditions that require further validation. The available experiments answer RQ1--RQ3 and part of RQ5; the strong-baseline and ablation protocols needed for RQ4 are specified below without assigning unobserved values.
+The evaluation was organized around five questions. \textbf{RQ1} asks whether the PatchCNN ranks energy-teacher regions above hard negatives. \textbf{RQ2} tests whether the complete CNN-RRT* improves finite-budget planning over standard RRT*. \textbf{RQ3} examines whether the improvement persists across unseen building densities and inlet wind speeds. \textbf{RQ4} asks which components of the energy objective and sampling policy produce the gain. \textbf{RQ5} quantifies the computational cost and identifies operating conditions that require further validation. The available experiments answer RQ1--RQ3, partially answer RQ4 through the Energy-RRT* and Energy-Frontier-RRT* controls, and quantify the in-distribution computational part of RQ5. Remaining component ablations and stress tests are specified below without assigning unobserved values.
 
 \subsubsection{CFD Environments and Geometry-Disjoint Splits}
 
@@ -250,27 +250,27 @@ The split is performed by building geometry before endpoints or patches are gene
 
 \subsubsection{Comparators and Fairness Controls}
 
-The reported end-to-end comparison uses standard RRT* as the geometric baseline. Both planners receive the same map, wind field, endpoints, collision checker, 5-voxel maximum extension, random-seed schedule, and maximum of 3,000 sampling iterations; each stops at the first feasible goal connection or the iteration limit. Path energy for every successful output is recomputed with Equation~\eqref{eq:energy}. Because standard RRT* and CNN-RRT* differ in both edge objective and sampling, this comparison evaluates the complete system and does not isolate the CNN contribution. Table~\ref{tab:baseline_plan} defines the additional comparator set required for that attribution.
+The end-to-end comparison uses standard RRT* as the geometric baseline and Energy-RRT* and Energy-Frontier-RRT* as objective and hand-crafted-guidance controls. All stochastic planners receive the same map, wind field, endpoints, collision checker, 5-voxel maximum extension, random-seed schedule, and maximum of 3,000 sampling iterations; each stops at the first feasible goal connection or the iteration limit. Path energy for every successful output is recomputed with Equation~\eqref{eq:energy}. These controls narrow attribution from the complete system to the learned-policy remainder, but they do not isolate CNN ranking from queuing and stagnation adaptation. Table~\ref{tab:baseline_plan} distinguishes completed comparators from those still pending.
 
 \begin{table}[H]
 \centering
-\caption{Comparator matrix for the complete evaluation. ``Planned'' rows define missing experiments and contain no inferred results.\label{tab:baseline_plan}}
+\caption{Comparator matrix and completion status for the final planner suite.\label{tab:baseline_plan}}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lllll}
 \toprule
 \textbf{Method} & \textbf{Search space} & \textbf{Edge objective} & \textbf{Sampling or guidance} & \textbf{Status} \\
 \midrule
-Distance A* & 26-neighbour grid & Euclidean length & Deterministic heuristic & Implemented; pending full run \\
+Distance A* & 26-neighbour grid & Euclidean length & Deterministic heuristic & Completed \\
 Theta* & Any-angle grid & Euclidean length & Line-of-sight relaxation & Implemented; pending full run \\
 Lazy Theta* & Any-angle grid & Euclidean length & Lazy line-of-sight & Implemented; pending full run \\
-RRT & Continuous 3D & Euclidean length & Uniform + goal bias & Implemented; pending full run \\
-RRT-Connect & Continuous 3D & Euclidean length & Bidirectional sampling & Implemented; pending full run \\
-Standard RRT* & Continuous 3D & Euclidean length & Uniform + goal bias & Reported \\
+RRT & Continuous 3D & Euclidean length & Uniform + goal bias & Completed \\
+RRT-Connect & Continuous 3D & Euclidean length & Bidirectional sampling & Completed \\
+Standard RRT* & Continuous 3D & Euclidean length & Uniform + goal bias & Completed \\
 Tangent-RRT* 3D & Continuous 3D & Euclidean length & RRT* + tangent pruning & Implemented; pending full run \\
-Energy-RRT* & Continuous 3D & Equation~\eqref{eq:energy} & Uniform + goal bias & Implemented critical control \\
-Energy-Frontier-RRT* & Continuous 3D & Equation~\eqref{eq:energy} & Goal + frontier + global & Implemented guidance control \\
-CNN-RRT* (ours) & Continuous 3D & Equation~\eqref{eq:energy} & CNN + goal + frontier + global & Reported \\
-Energy A* teacher & 26-neighbour grid & Equation~\eqref{eq:energy} & Admissible energy heuristic & Implemented grid reference \\
+Energy-RRT* & Continuous 3D & Equation~\eqref{eq:energy} & Uniform + goal bias & Completed \\
+Energy-Frontier-RRT* & Continuous 3D & Equation~\eqref{eq:energy} & Goal + frontier + global & Completed \\
+CNN-RRT* (ours) & Continuous 3D & Equation~\eqref{eq:energy} & CNN + goal + frontier + global & Completed \\
+Energy A* teacher & 26-neighbour grid & Equation~\eqref{eq:energy} & Admissible energy heuristic & Implemented; pending full run \\
 \bottomrule
 \end{tabular}}
 \end{table}
@@ -279,7 +279,7 @@ The unified runner \texttt{benchmark\_planner\_suite\_3d.py} executes these meth
 
 \subsubsection{Metrics and Statistical Analysis}
 
-Final planning evaluation uses the 30 held-out geometries (10 per density class), all three inlet speeds, and three random endpoint pairs per CFD case, for 270 paired scenarios. Each stochastic planner is run three times, giving 810 runs per planner. The per-run success rate uses all attempts. Energy, length, time, node count, and clearance are summarized at scenario level by averaging successful repeats; path-quality comparisons include only scenarios jointly solved by all methods in the relevant comparison. We report mean $\pm$ standard deviation and paired relative changes. Uncertainty in mean differences is estimated using a map-cluster bootstrap. Within each density stratum, the null hypothesis of zero paired map-level difference is tested using a Wilcoxon signed-rank test, followed by Holm correction across planner comparisons. All wall-clock comparisons must be collected on the same machine; processor, GPU, memory, operating-system, Python, PyTorch, and Fluent versions remain to be inserted in the final hardware reproducibility statement.
+Final planning evaluation uses the 30 held-out geometries (10 per density class), all three inlet speeds, and three random endpoint pairs per CFD case, for 270 paired scenarios. Each stochastic planner is run three times, giving 810 runs per planner; deterministic Distance A* is run once per scenario. The per-run success rate uses all attempts. Energy, length, time, node count, and clearance are summarized at scenario level by averaging successful repeats; pairwise comparisons use the intersection of scenarios solved by the compared method and CNN-RRT*. All seven methods solve every scenario at least once, so the final pairwise analyses contain 270 scenarios. We report scenario-level mean $\pm$ standard deviation and mean paired relative changes. For each metric and planner pair, scenario differences are averaged within each map; the null hypothesis of zero map-level difference is tested across 30 maps using a two-sided Wilcoxon signed-rank test. Holm correction is applied across the six comparator tests within each metric. All wall-clock comparisons were generated in the same benchmark run; processor, GPU, memory, operating-system, Python, PyTorch, and Fluent versions remain to be inserted in the final hardware reproducibility statement.
 
 \subsection{PatchCNN Ranking Validation}\label{sec:patch_validation}
 
@@ -299,25 +299,50 @@ $9\times9\times9$ & 34 & 0.700 & 0.896 & 0.123 \\
 
 \subsection{End-to-End Planning Performance}\label{sec:main_results}
 
-CNN-RRT* improved success and path quality under the shared finite sampling budget (Table~\ref{tab:benchmark}). It solved all 810 runs, whereas standard RRT* solved 97.8\%. Across the 268 jointly successful scenarios, paired mean energy decreased by 55.7\% and path length by 9.8\%. CNN-RRT* also expanded 59.3\% fewer nodes, but mean search time increased by 2.05\,s (87.1\%) because feature construction and network inference outweighed the reduction in tree size. Minimum clearance decreased from 1.93 to 1.79 grid cells, so the reported gain is specific to energy and geometric length rather than safety margin.
+CNN-RRT* achieved the lowest mean energy among the seven planners and solved all 810 runs (Table~\ref{tab:benchmark}). Standard RRT*, Energy-RRT*, and RRT each succeeded in 794 of 810 runs (98.0\%), while RRT-Connect and Energy-Frontier-RRT* also reached 100\%. Relative to standard RRT*, CNN-RRT* reduced scenario-paired energy by 54.8\% and length by 9.5\%, and expanded 45.3\% fewer nodes; mean search time increased by 2.51\,s (121.3\%). Relative to the stronger Energy-Frontier-RRT* control, it reduced energy by 42.4\% and length by 7.7\%, while increasing search time from 2.88 to 5.31\,s. Distance A* produced the shortest paths and statistically indistinguishable energy, but required 21.13\,s and approximately 33,478 expanded nodes per scenario.
 
 \begin{table}[H]
 \centering
-\caption{Pooled held-out benchmark. Path metrics are mean $\pm$ SD over 268 jointly successful scenarios; success uses 810 repeated runs per planner. $\uparrow$/$\downarrow$ indicate the preferred direction.\label{tab:benchmark}}
+\caption{Pooled held-out benchmark. Path metrics are scenario-level mean $\pm$ SD over 270 scenarios. Success uses 810 attempts for each stochastic planner and 270 deterministic runs for Distance A*. $\uparrow$/$\downarrow$ indicate the preferred direction.\label{tab:benchmark}}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lcccccc}
 \toprule
 \textbf{Algorithm} & \textbf{Success $\uparrow$} & \textbf{Energy $\downarrow$} & \textbf{Length $\downarrow$} & \textbf{Time (s) $\downarrow$} & \textbf{Nodes $\downarrow$} & \textbf{Min. clearance $\uparrow$} \\
 \midrule
-RRT* & 97.8\% & $574.3\pm216.0$ & $142.9\pm19.8$ & $2.36\pm1.10$ & $345.5\pm291.6$ & 1.93 \\
-CNN-RRT* & \textbf{100.0\%} & $\mathbf{242.1\pm111.6}$ & $\mathbf{128.3\pm18.8}$ & $4.41\pm1.56$ & $\mathbf{140.7\pm44.1}$ & 1.79 \\
+Distance A* & 100.0\% & $240.3\pm163.0$ & $\mathbf{123.0\pm16.6}$ & $21.13\pm13.09$ & $33477.9\pm19187.2$ & 1.46 \\
+RRT & 98.0\% & $824.5\pm269.5$ & $178.3\pm25.9$ & $0.13\pm0.12$ & $385.7\pm362.9$ & 1.55 \\
+RRT-Connect & 100.0\% & $508.9\pm247.4$ & $149.0\pm29.3$ & $\mathbf{0.02\pm0.01}$ & $\mathbf{44.6\pm14.6}$ & 1.44 \\
+RRT* & 98.0\% & $553.8\pm225.7$ & $140.7\pm20.8$ & $2.80\pm1.71$ & $385.7\pm362.9$ & 1.76 \\
+Energy-RRT* & 98.0\% & $519.6\pm197.9$ & $145.3\pm22.3$ & $3.49\pm2.26$ & $385.7\pm362.9$ & $\mathbf{1.80}$ \\
+Energy-Frontier-RRT* & 100.0\% & $432.1\pm161.1$ & $137.8\pm20.4$ & $2.88\pm1.32$ & $215.6\pm120.5$ & 1.67 \\
+CNN-RRT* & 100.0\% & $\mathbf{234.5\pm97.3}$ & $126.8\pm19.2$ & $5.31\pm2.05$ & $141.5\pm42.9$ & 1.64 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:paired_tests} reports the primary map-level paired tests. Positive differences denote a larger comparator value and therefore favour CNN-RRT* for both energy and length. All sampling-based comparators have positive energy and length differences on every map (matched rank-biserial correlation $=1.0$). Distance A* is the exception: its energy difference is small and non-significant, whereas its negative length difference confirms that the grid path is shorter. Search-time differences are also significant for all six comparisons after Holm correction (all adjusted $p\leq1.12\times10^{-8}$); CNN-RRT* is slower than the sampling planners and faster than Distance A*.
+
+\begin{table}[H]
+\centering
+\caption{Map-level paired Wilcoxon tests against CNN-RRT*. Differences are comparator minus CNN-RRT*; $r_{\mathrm{rb}}$ is the matched rank-biserial correlation. Each row contains 270 scenarios aggregated to 30 independent map means; $p_{\mathrm{H}}$ is Holm-adjusted across the six comparisons within each metric.\label{tab:paired_tests}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Comparator} & \textbf{$\Delta E$} & \textbf{$r_{\mathrm{rb},E}$} & \textbf{$p_{\mathrm{H},E}$} & \textbf{$\Delta L$} & \textbf{$r_{\mathrm{rb},L}$} & \textbf{$p_{\mathrm{H},L}$} \\
+\midrule
+Distance A* & 5.7 & 0.178 & 0.404 & $-$3.8 & $-$1.000 & $1.12\times10^{-8}$ \\
+RRT & 589.9 & 1.000 & $1.12\times10^{-8}$ & 51.6 & 1.000 & $1.12\times10^{-8}$ \\
+RRT-Connect & 274.4 & 1.000 & $1.12\times10^{-8}$ & 22.2 & 1.000 & $1.12\times10^{-8}$ \\
+RRT* & 319.3 & 1.000 & $1.12\times10^{-8}$ & 13.9 & 1.000 & $1.12\times10^{-8}$ \\
+Energy-RRT* & 285.1 & 1.000 & $1.12\times10^{-8}$ & 18.5 & 1.000 & $1.12\times10^{-8}$ \\
+Energy-Frontier-RRT* & 197.6 & 1.000 & $1.12\times10^{-8}$ & 11.0 & 1.000 & $1.12\times10^{-8}$ \\
 \bottomrule
 \end{tabular}}
 \end{table}
 
 \subsection{Generalization Across Building Density and Wind Speed}\label{sec:stratified_results}
 
-The energy improvement was consistent across obstacle-density strata (Table~\ref{tab:density_results}). CNN-RRT* lowered paired mean energy by 54.8--56.3\% and length by 9.6--10.0\%. For both metrics, all ten map-level paired differences favoured CNN-RRT* in every stratum (matched rank-biserial correlation $=1.0$; Holm-adjusted $p=0.001953$). The 95\% map-cluster bootstrap intervals for the mean absolute energy reduction were 290.7--340.3, 299.4--358.1, and 316.9--385.7 for sparse, normal, and dense layouts, respectively.
+The descriptive advantage over standard RRT* was consistent across obstacle-density strata (Table~\ref{tab:density_results}). CNN-RRT* lowered mean paired energy by 52.0--56.3\% and length by 8.7--10.1\%. In the pooled map-level test, the RRT*--CNN-RRT* differences in both energy and length had matched rank-biserial correlation $=1.0$ and Holm-adjusted $p=1.12\times10^{-8}$. The current statistical output tests the pooled set of 30 maps; the stratum rows are therefore reported descriptively rather than assigned separate inferential claims.
 
 \begin{table}[H]
 \centering
@@ -326,15 +351,15 @@ The energy improvement was consistent across obstacle-density strata (Table~\ref
 \toprule
 \textbf{Stratum} & \textbf{$n$} & \textbf{Energy R/C} & \textbf{$\Delta E$} & \textbf{Length R/C} & \textbf{$\Delta L$} & \textbf{Time R/C (s)} \\
 \midrule
-Sparse & 89 & 548.0/232.5 & $-$54.8\% & 142.0/127.5 & $-$10.0\% & 2.19/4.61 \\
-Normal & 89 & 572.5/242.5 & $-$55.9\% & 143.4/128.6 & $-$10.0\% & 2.35/4.32 \\
-Dense & 90 & 602.1/251.4 & $-$56.3\% & 143.2/128.9 & $-$9.6\% & 2.53/4.31 \\
-\textbf{Pooled} & \textbf{268} & \textbf{574.3/242.1} & \textbf{$-$55.7\%} & \textbf{142.9/128.3} & \textbf{$-$9.8\%} & \textbf{2.36/4.41} \\
+Sparse & 90 & 522.6/230.6 & $-$52.0\% & 138.6/125.9 & $-$8.7\% & 2.13/4.74 \\
+Normal & 90 & 536.7/221.7 & $-$56.0\% & 140.3/125.6 & $-$10.1\% & 2.96/5.21 \\
+Dense & 90 & 602.1/251.4 & $-$56.3\% & 143.2/128.9 & $-$9.6\% & 3.32/5.98 \\
+\textbf{Pooled} & \textbf{270} & \textbf{553.8/234.5} & \textbf{$-$54.8\%} & \textbf{140.7/126.8} & \textbf{$-$9.5\%} & \textbf{2.80/5.31} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Stratification by inlet speed gave the same qualitative result (Table~\ref{tab:wind_results}). The paired energy reduction remained between 54.8\% and 56.5\% at 2, 5, and 8\,m/s. Absolute energy rose at 8\,m/s for both planners, but CNN-RRT* retained a 100\% per-run success rate and a similar relative advantage.
+Stratification by inlet speed gave the same qualitative result (Table~\ref{tab:wind_results}). The paired energy reduction remained between 52.6\% and 56.4\% at 2, 5, and 8\,m/s. Absolute energy rose at 8\,m/s for both planners, but CNN-RRT* retained a 100\% per-run success rate and a similar relative advantage.
 
 \begin{table}[H]
 \centering
@@ -343,49 +368,49 @@ Stratification by inlet speed gave the same qualitative result (Table~\ref{tab:w
 \toprule
 \textbf{Wind} & \textbf{$n$} & \textbf{Success R/C} & \textbf{Energy R/C} & \textbf{$\Delta E$} & \textbf{Length R/C} & \textbf{$\Delta L$} \\
 \midrule
-2\,m/s & 89 & 96.7/100.0\% & 508.4/208.5 & $-$56.5\% & 147.3/130.6 & $-$11.3\% \\
-5\,m/s & 89 & 97.8/100.0\% & 538.4/226.3 & $-$54.8\% & 141.4/127.5 & $-$9.2\% \\
-8\,m/s & 90 & 98.9/100.0\% & 675.0/291.1 & $-$55.8\% & 140.0/126.9 & $-$9.0\% \\
+2\,m/s & 90 & 97.4/100.0\% & 467.4/207.9 & $-$52.6\% & 141.0/127.2 & $-$9.5\% \\
+5\,m/s & 90 & 98.9/100.0\% & 517.4/219.1 & $-$55.4\% & 138.7/124.3 & $-$10.0\% \\
+8\,m/s & 90 & 97.8/100.0\% & 676.6/276.6 & $-$56.4\% & 142.4/128.9 & $-$8.9\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Path-Characteristic and Energy Decomposition}\label{sec:energy_decomposition}
 
-The observed reduction was distributed across several measured path characteristics (Table~\ref{tab:energy_decomposition}). Relative to RRT*, CNN-RRT* reduced mean flight time by 18.6\%, aerodynamic energy by 28.4\%, and climb energy by 82.8\%. Integrated headwind and crosswind exposure decreased by 50.9\% and 43.5\%, respectively. Total turning increased by 9.0\%, showing that the energy benefit did not arise from uniformly smoother paths. These quantities describe the selected paths; they do not replace the component ablations needed to establish causal attribution.
+The observed reduction was distributed across several measured path characteristics (Table~\ref{tab:energy_decomposition}). Relative to RRT*, CNN-RRT* reduced mean flight time by 18.7\%, aerodynamic energy by 28.6\%, and climb energy by 81.9\%. Integrated headwind and crosswind exposure decreased by 55.2\% and 44.3\%, respectively. Total turning increased by 6.4\%, showing that the energy benefit did not arise from uniformly smoother paths. These quantities describe the selected paths; they do not replace the component ablations needed to establish causal attribution.
 
 \begin{table}[H]
 \centering
-\caption{Paired path-characteristic means over 268 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time.\label{tab:energy_decomposition}}
+\caption{Paired path-characteristic means over 270 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time.\label{tab:energy_decomposition}}
 \begin{tabular}{lrrr}
 \toprule
 \textbf{Metric} & \textbf{RRT*} & \textbf{CNN-RRT*} & \textbf{Relative change} \\
 \midrule
-Flight time (s) & 15.72 & 12.79 & $-$18.6\% \\
-Aerodynamic energy & 263.5 & 188.7 & $-$28.4\% \\
-Climb energy & 310.9 & 53.5 & $-$82.8\% \\
-Headwind exposure (m) & 29.96 & 14.72 & $-$50.9\% \\
-Crosswind exposure (m) & 55.59 & 31.42 & $-$43.5\% \\
-Total turning (deg) & 250.3 & 272.8 & $+$9.0\% \\
+Flight time (s) & 15.24 & 12.39 & $-$18.7\% \\
+Aerodynamic energy & 252.1 & 180.1 & $-$28.6\% \\
+Climb energy & 301.7 & 54.5 & $-$81.9\% \\
+Headwind exposure (m) & 27.74 & 12.42 & $-$55.2\% \\
+Crosswind exposure (m) & 52.82 & 29.43 & $-$44.3\% \\
+Total turning (deg) & 250.7 & 266.8 & $+$6.4\% \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Planned Component Ablations}\label{sec:ablation_plan}
+\subsection{Completed Controls and Planned Component Ablations}\label{sec:ablation_plan}
 
-Table~\ref{tab:ablation_plan} defines the ablations required to answer RQ4. Every variant should be rerun on the same 270 scenarios and seed schedule. The primary comparison must use the intersection of scenarios solved by all variants, while success remains calculated over all attempts. Variants that change feature channels or network aggregation require retraining from the same geometry split; sampler-only variants reuse the selected checkpoint.
+Table~\ref{tab:ablation_plan} combines the completed Energy-RRT* and Energy-Frontier-RRT* controls with the remaining ablations required to answer RQ4. Every pending variant should be run on the same 270 scenarios and seed schedule. The primary comparison must use the intersection of scenarios solved by all variants, while success remains calculated over all attempts. Variants that change feature channels or network aggregation require retraining from the same geometry split; sampler-only variants reuse the selected checkpoint.
 
 \begin{table}[H]
 \centering
-\caption{Ablation framework. Result cells remain pending until the corresponding experiments are run.\label{tab:ablation_plan}}
+\caption{Completed controls and remaining ablation framework. Unavailable result cells are marked ``Pending''.\label{tab:ablation_plan}}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lllllll}
 \toprule
 \textbf{Variant} & \textbf{Change from full model} & \textbf{Retrain?} & \textbf{Energy} & \textbf{Success} & \textbf{Time} & \textbf{Evidence role} \\
 \midrule
-Full CNN-RRT* & None & No & 242.1 & 100.0\% & 4.41\,s & Reference configuration \\
-Energy-RRT* & Remove CNN/frontier mixture & No & Pending & Pending & Pending & Isolate energy objective \\
-Energy-Frontier-RRT* & Remove CNN but retain frontier mixture & No & Pending & Pending & Pending & Control hand-crafted guidance \\
+Full CNN-RRT* & None & No & 234.5 & 100.0\% & 5.31\,s & Reference configuration \\
+Energy-RRT* & Remove CNN/frontier mixture & No & 519.6 & 98.0\% & 3.49\,s & Completed objective control \\
+Energy-Frontier-RRT* & Remove CNN but retain frontier mixture & No & 432.1 & 100.0\% & 2.88\,s & Completed guidance control \\
 Random candidate ranking & Randomize scores, retain proposals/queue & No & Pending & Pending & Pending & Test learned ranking \\
 No frontier sampling & Reallocate frontier probability globally & No & Pending & Pending & Pending & Test tree-state guidance \\
 No stagnation adaptation & Keep fixed sampling rates & No & Pending & Pending & Pending & Test recovery mechanism \\
@@ -405,21 +430,21 @@ Finite-budget behavior should be characterized using success--energy--time curve
 
 \subsection{Experiment Summary}
 
-The completed evaluation establishes PatchCNN ranking discrimination, end-to-end improvement over standard RRT*, and consistency across the tested building-density and wind-speed strata. It also quantifies a computational trade-off: CNN-RRT* reduces the explored tree and modelled flight energy while increasing wall-clock planning time and slightly reducing clearance. Strong energy-aware baselines, component ablations, parameter sensitivity, and out-of-distribution stress tests remain necessary before attributing the full improvement specifically to CNN guidance or claiming robustness beyond steady known CFD fields.
+The completed evaluation establishes PatchCNN ranking discrimination, end-to-end improvement over five sampling-based comparators, and descriptive consistency across the tested building-density and wind-speed strata. It also quantifies two trade-offs: CNN-RRT* increases wall-clock time relative to the sampling planners, while Distance A* attains statistically indistinguishable energy and shorter paths at much greater search cost. Energy-RRT* and Energy-Frontier-RRT* provide completed objective and hand-crafted-guidance controls; finer component ablations, parameter sensitivity, and out-of-distribution stress tests remain necessary before assigning the residual gain specifically to CNN ranking or claiming robustness beyond steady known CFD fields.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Discussion}\label{sec:discussion}
 
-The held-out results support the central claim that local CNN guidance can exploit wind--geometry--goal structure that standard geometry-driven RRT* does not represent. The energy reduction is not confined to one obstacle regime: paired mean improvements rise slightly from 54.8\% in sparse layouts to 56.3\% in dense layouts, and every map-level energy comparison favours CNN-RRT*. The accompanying 9.8\% pooled path shortening shows that the improvement is not obtained by accepting large geometric detours. Because both planners use the same iteration budget but optimize different edge costs, however, the result should be interpreted as an advantage of the complete learned, wind-aware planner over standard Euclidean RRT*, not as an isolated causal estimate of the CNN module.
+The held-out results support the central claim that local CNN guidance can exploit wind--geometry--goal structure that geometry-driven sampling planners do not represent. Relative to standard RRT*, the mean paired energy reduction ranges from 52.0\% in sparse layouts to 56.3\% in dense layouts, with a pooled 9.5\% path shortening. More importantly for attribution, CNN-RRT* also reduces energy by 42.4\% relative to Energy-Frontier-RRT*, which shares the energy objective and hand-crafted goal--frontier--global mixture. Nevertheless, this is still a complete-policy comparison: candidate ranking, queuing, and stagnation adaptation remain coupled. The Distance A* result further bounds the claim. Its energy is statistically indistinguishable from CNN-RRT*, and its path is 3.8 units shorter on average, but it requires approximately four times the search time and over two orders of magnitude more expanded nodes.
 
 The building-level split gives a stronger generalization test than holding out only start--goal pairs. CNN-RRT* is evaluated on 30 geometries absent from model fitting and model selection, across three wind speeds and three building-density classes. Its 100\% per-run success rate and narrower expanded-node distribution suggest that the mixed sampling policy remains robust when local CNN guidance is imperfect: goal, frontier, and global samples continue to supply alternative exploration routes.
 
-\textbf{Limitations.} The benchmark compares the complete CNN-RRT* configuration with standard RRT*, so ablations of pure energy cost, CNN ranking, candidate queuing, frontier sampling, and stagnation adaptation are still required to attribute the gain to individual components. The wind fields are steady, known in advance, and generated within one CFD and geometry pipeline; dynamic gusts, model mismatch, and real-time replanning are outside the present evidence. Mean search time increases from 2.36 to 4.41\,s despite fewer expanded nodes, indicating that inference and feature processing remain material costs. Minimum clearance is not improved by the current objective, and the planner produces collision-free grid paths rather than dynamically feasible trajectories. Finally, physical flight tests are needed before the reported model energy can be interpreted as battery consumption in operational UAVs.
+\textbf{Limitations.} The completed Energy-RRT* and Energy-Frontier-RRT* controls separate the broad effects of the energy objective and hand-crafted frontier guidance, but ablations of CNN ranking, candidate queuing, frontier sampling, and stagnation adaptation are still required for component-level attribution. The wind fields are steady, known in advance, and generated within one CFD and geometry pipeline; dynamic gusts, model mismatch, and real-time replanning are outside the present evidence. Mean CNN-RRT* search time is 5.31\,s, compared with 2.80\,s for standard RRT* and 2.88\,s for Energy-Frontier-RRT*, indicating that inference and feature processing remain material costs. Minimum clearance is not improved by the current objective, and the planner produces collision-free grid paths rather than dynamically feasible trajectories. Finally, physical flight tests are needed before the reported model energy can be interpreted as battery consumption in operational UAVs.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \section{Conclusions}\label{sec:conclusion}
 
-We have presented a CNN-guided, wind-aware 3D RRT* planner that combines a shared physics-based edge-energy model with a 12-channel, centre--context 3D PatchCNN and an exploration-preserving sampling policy. The network is trained on 709,248 patches from 1,800 energy-teacher scenarios generated across 150 Fluent CFD geometries, with geometry-disjoint train, validation, and test splits. Over 810 repeated runs in 270 held-out scenarios, CNN-RRT* attains 100\% success versus 97.8\% for standard RRT*. Across 268 jointly successful scenarios, it reduces paired mean energy by 55.7\% and path length by 9.8\%, with consistent and statistically significant improvements in sparse, normal, and dense building strata. This gain is accompanied by an increase in mean search time from 2.36 to 4.41\,s. The evidence therefore supports CFD-informed learned sampling as an effective route to lower modelled flight energy in static known wind fields, while leaving real-time efficiency, component-level attribution, dynamic feasibility, and physical validation open.
+We have presented a CNN-guided, wind-aware 3D RRT* planner that combines a shared physics-based edge-energy model with a 12-channel, centre--context 3D PatchCNN and an exploration-preserving sampling policy. The network is trained on 709,248 patches from 1,800 energy-teacher scenarios generated across 150 Fluent CFD geometries, with geometry-disjoint train, validation, and test splits. In 270 held-out scenarios, CNN-RRT* succeeds in all 810 runs and reduces paired energy by 54.8\% relative to standard RRT* and 42.4\% relative to Energy-Frontier-RRT*. Map-level tests distinguish its energy and length from every sampling-based comparator, but not its energy from Distance A*. Its mean search time of 5.31\,s is higher than those of the sampling baselines but substantially lower than the 21.13\,s required by Distance A*. The evidence therefore supports CFD-informed learned sampling as an effective route to lower modelled flight energy under a finite sampling budget, while bounding that advantage against deterministic grid search and leaving fine-grained component attribution, dynamic feasibility, and physical validation open.
 
 Future work will focus on component ablations and stronger baselines, dynamic-wind replanning and uncertainty, faster PatchCNN inference, trajectory optimization under UAV dynamics, and validation against measured onboard energy.
 

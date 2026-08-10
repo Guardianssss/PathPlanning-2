@@ -24,9 +24,13 @@ CHANNEL_NAMES = (
     "wind_goal_alignment", "goal_dx", "goal_dy", "goal_dz",
     "goal_distance", "z_relative", "vertical_clearance",
 )
+NO_WIND_CHANNELS = (
+    "wind_x", "wind_y", "wind_z", "wind_goal_alignment",
+)
 N_CHANNELS = len(CHANNEL_NAMES)
 DEFAULT_PATCH_SIZE = 12
 DEFAULT_WIND_REFERENCE_SPEED = 15.0
+SUPPORTED_PATCH_SIZES = (3, 6, 9, 12, 15)
 
 
 if nn is not None:
@@ -37,8 +41,10 @@ if nn is not None:
             super().__init__()
             if in_channels != N_CHANNELS:
                 raise ValueError(f"{FEATURE_VERSION} requires {N_CHANNELS} channels, got {in_channels}.")
-            if patch_size not in (9, 12, 15):
-                raise ValueError("patch_size must be 9, 12, or 15.")
+            if patch_size not in SUPPORTED_PATCH_SIZES:
+                raise ValueError(
+                    f"patch_size must be one of {SUPPORTED_PATCH_SIZES}."
+                )
             self.in_channels = int(in_channels)
             self.patch_size = int(patch_size)
             self.features = nn.Sequential(
@@ -74,14 +80,25 @@ class PatchFeatureExtractor3D:
         self,
         patch_size=DEFAULT_PATCH_SIZE,
         wind_reference_speed=DEFAULT_WIND_REFERENCE_SPEED,
+        masked_channels=(),
     ):
-        if patch_size not in (9, 12, 15):
-            raise ValueError("patch_size must be 9, 12, or 15.")
+        if patch_size not in SUPPORTED_PATCH_SIZES:
+            raise ValueError(f"patch_size must be one of {SUPPORTED_PATCH_SIZES}.")
         if wind_reference_speed <= 0:
             raise ValueError("wind_reference_speed must be positive.")
         self.patch_size = int(patch_size)
         self.half = self.patch_size // 2
         self.wind_reference_speed = float(wind_reference_speed)
+        requested_masked_channels = set(masked_channels)
+        unknown_channels = sorted(requested_masked_channels - set(CHANNEL_NAMES))
+        if unknown_channels:
+            raise ValueError(f"Unknown masked feature channels: {unknown_channels}")
+        self.masked_channels = tuple(
+            name for name in CHANNEL_NAMES if name in requested_masked_channels
+        )
+        self.masked_channel_indices = tuple(
+            CHANNEL_NAMES.index(name) for name in self.masked_channels
+        )
         self._full_features = None
         self._cache_key = None
 
@@ -93,6 +110,7 @@ class PatchFeatureExtractor3D:
             "in_channels": N_CHANNELS,
             "patch_size": self.patch_size,
             "wind_reference_speed": self.wind_reference_speed,
+            "masked_channels": list(self.masked_channels),
         }
 
     def build_full_features(self, map_: Grid, start, goal):
@@ -156,6 +174,8 @@ class PatchFeatureExtractor3D:
             alignment, goal_dx, goal_dy, goal_dz, goal_distance,
             z_relative, vertical_clearance,
         )).astype(np.float32)
+        if self.masked_channel_indices:
+            self._full_features[list(self.masked_channel_indices)] = 0.0
         self._cache_key = cache_key
         return self._full_features
 
@@ -205,6 +225,7 @@ def load_patch_cnn_checkpoint(model_path, device="cpu"):
     extractor = PatchFeatureExtractor3D(
         patch_size=int(config["patch_size"]),
         wind_reference_speed=float(config["wind_reference_speed"]),
+        masked_channels=tuple(config.get("masked_channels", ())),
     )
     return model, extractor, config
 
@@ -236,6 +257,7 @@ class PatchCNNSampler3D:
 
 
 __all__ = [
-    "FEATURE_VERSION", "CHANNEL_NAMES", "N_CHANNELS", "PatchCNN3D",
+    "FEATURE_VERSION", "CHANNEL_NAMES", "NO_WIND_CHANNELS", "N_CHANNELS",
+    "SUPPORTED_PATCH_SIZES", "PatchCNN3D",
     "PatchFeatureExtractor3D", "PatchCNNSampler3D", "load_patch_cnn_checkpoint",
 ]

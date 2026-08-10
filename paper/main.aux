@@ -91,8 +91,8 @@
 \@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Evaluation Questions and Experimental Design}{7}{subsection.4.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.1}CFD Environments and Geometry-Disjoint Splits}{8}{subsubsection.4.1.1}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.2}Comparators and Fairness Controls}{8}{subsubsection.4.1.2}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Comparator matrix for the complete evaluation. ``Planned'' rows define missing experiments and contain no inferred results.}}{8}{table.caption.3}\protected@file@percent }
-\newlabel{tab:baseline_plan}{{3}{8}{Comparator matrix for the complete evaluation. ``Planned'' rows define missing experiments and contain no inferred results}{table.caption.3}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Comparator matrix and completion status for the final planner suite.}}{8}{table.caption.3}\protected@file@percent }
+\newlabel{tab:baseline_plan}{{3}{8}{Comparator matrix and completion status for the final planner suite}{table.caption.3}{}}
 \newlabel{tab:baseline_plan@cref}{{[table][3][]3}{[1][8][]8}{}{}{}}
 \@writefile{toc}{\contentsline {subsubsection}{\numberline {4.1.3}Metrics and Statistical Analysis}{8}{subsubsection.4.1.3}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {4.2}PatchCNN Ranking Validation}{9}{subsection.4.2}\protected@file@percent }
@@ -104,50 +104,65 @@
 \@writefile{toc}{\contentsline {subsection}{\numberline {4.3}End-to-End Planning Performance}{9}{subsection.4.3}\protected@file@percent }
 \newlabel{sec:main_results}{{4.3}{9}{End-to-End Planning Performance}{subsection.4.3}{}}
 \newlabel{sec:main_results@cref}{{[subsection][3][4]4.3}{[1][9][]9}{}{}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Pooled held-out benchmark. Path metrics are mean $\pm $ SD over 268 jointly successful scenarios; success uses 810 repeated runs per planner. $\uparrow $/$\downarrow $ indicate the preferred direction.}}{9}{table.caption.5}\protected@file@percent }
-\newlabel{tab:benchmark}{{5}{9}{Pooled held-out benchmark. Path metrics are mean $\pm $ SD over 268 jointly successful scenarios; success uses 810 repeated runs per planner. $\uparrow $/$\downarrow $ indicate the preferred direction}{table.caption.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Pooled held-out benchmark. Path metrics are scenario-level mean $\pm $ SD over 270 scenarios. Success uses 810 attempts for each stochastic planner and 270 deterministic runs for Distance A*. $\uparrow $/$\downarrow $ indicate the preferred direction.}}{9}{table.caption.5}\protected@file@percent }
+\newlabel{tab:benchmark}{{5}{9}{Pooled held-out benchmark. Path metrics are scenario-level mean $\pm $ SD over 270 scenarios. Success uses 810 attempts for each stochastic planner and 270 deterministic runs for Distance A*. $\uparrow $/$\downarrow $ indicate the preferred direction}{table.caption.5}{}}
 \newlabel{tab:benchmark@cref}{{[table][5][]5}{[1][9][]9}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}Generalization Across Building Density and Wind Speed}{9}{subsection.4.4}\protected@file@percent }
-\newlabel{sec:stratified_results}{{4.4}{9}{Generalization Across Building Density and Wind Speed}{subsection.4.4}{}}
-\newlabel{sec:stratified_results@cref}{{[subsection][4][4]4.4}{[1][9][]9}{}{}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Results by building-density stratum. Values are means over jointly successful scenarios; $\Delta $ values are paired scenario means for CNN-RRT* relative to RRT*.}}{9}{table.caption.6}\protected@file@percent }
-\newlabel{tab:density_results}{{6}{9}{Results by building-density stratum. Values are means over jointly successful scenarios; $\Delta $ values are paired scenario means for CNN-RRT* relative to RRT*}{table.caption.6}{}}
-\newlabel{tab:density_results@cref}{{[table][6][]6}{[1][9][]9}{}{}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces Results by inlet reference speed. R/C denotes standard RRT*/CNN-RRT*; path metrics use jointly successful scenarios.}}{10}{table.caption.7}\protected@file@percent }
-\newlabel{tab:wind_results}{{7}{10}{Results by inlet reference speed. R/C denotes standard RRT*/CNN-RRT*; path metrics use jointly successful scenarios}{table.caption.7}{}}
-\newlabel{tab:wind_results@cref}{{[table][7][]7}{[1][10][]10}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}Path-Characteristic and Energy Decomposition}{10}{subsection.4.5}\protected@file@percent }
-\newlabel{sec:energy_decomposition}{{4.5}{10}{Path-Characteristic and Energy Decomposition}{subsection.4.5}{}}
-\newlabel{sec:energy_decomposition@cref}{{[subsection][5][4]4.5}{[1][10][]10}{}{}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces Paired path-characteristic means over 268 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time.}}{10}{table.caption.8}\protected@file@percent }
-\newlabel{tab:energy_decomposition}{{8}{10}{Paired path-characteristic means over 268 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time}{table.caption.8}{}}
-\newlabel{tab:energy_decomposition@cref}{{[table][8][]8}{[1][10][]10}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}Planned Component Ablations}{10}{subsection.4.6}\protected@file@percent }
-\newlabel{sec:ablation_plan}{{4.6}{10}{Planned Component Ablations}{subsection.4.6}{}}
-\newlabel{sec:ablation_plan@cref}{{[subsection][6][4]4.6}{[1][10][]10}{}{}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces Ablation framework. Result cells remain pending until the corresponding experiments are run.}}{10}{table.caption.9}\protected@file@percent }
-\newlabel{tab:ablation_plan}{{9}{10}{Ablation framework. Result cells remain pending until the corresponding experiments are run}{table.caption.9}{}}
-\newlabel{tab:ablation_plan@cref}{{[table][9][]9}{[1][10][]10}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.7}Planned Sensitivity and Stress Tests}{11}{subsection.4.7}\protected@file@percent }
-\newlabel{sec:stress_plan}{{4.7}{11}{Planned Sensitivity and Stress Tests}{subsection.4.7}{}}
-\newlabel{sec:stress_plan@cref}{{[subsection][7][4]4.7}{[1][11][]11}{}{}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.8}Experiment Summary}{11}{subsection.4.8}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {5}Discussion}{11}{section.5}\protected@file@percent }
-\newlabel{sec:discussion}{{5}{11}{Discussion}{section.5}{}}
-\newlabel{sec:discussion@cref}{{[section][5][]5}{[1][11][]11}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Map-level paired Wilcoxon tests against CNN-RRT*. Differences are comparator minus CNN-RRT*; $r_{\mathrm  {rb}}$ is the matched rank-biserial correlation. Each row contains 270 scenarios aggregated to 30 independent map means; $p_{\mathrm  {H}}$ is Holm-adjusted across the six comparisons within each metric.}}{10}{table.caption.6}\protected@file@percent }
+\newlabel{tab:paired_tests}{{6}{10}{Map-level paired Wilcoxon tests against CNN-RRT*. Differences are comparator minus CNN-RRT*; $r_{\mathrm {rb}}$ is the matched rank-biserial correlation. Each row contains 270 scenarios aggregated to 30 independent map means; $p_{\mathrm {H}}$ is Holm-adjusted across the six comparisons within each metric}{table.caption.6}{}}
+\newlabel{tab:paired_tests@cref}{{[table][6][]6}{[1][10][]10}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}First-Solution Comparison with Guided RRT* Baselines}{10}{subsection.4.4}\protected@file@percent }
+\newlabel{sec:guided_first_solution}{{4.4}{10}{First-Solution Comparison with Guided RRT* Baselines}{subsection.4.4}{}}
+\newlabel{sec:guided_first_solution@cref}{{[subsection][4][4]4.4}{[1][10][]10}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces First-feasible-solution comparison on 90 matched scenarios. Success uses all 270 attempts per method; path metrics are scenario means $\pm $ SD over scenarios with at least one successful repeat. Samples denote the iteration of the first feasible solution.}}{10}{table.caption.7}\protected@file@percent }
+\newlabel{tab:guided_first_solution}{{7}{10}{First-feasible-solution comparison on 90 matched scenarios. Success uses all 270 attempts per method; path metrics are scenario means $\pm $ SD over scenarios with at least one successful repeat. Samples denote the iteration of the first feasible solution}{table.caption.7}{}}
+\newlabel{tab:guided_first_solution@cref}{{[table][7][]7}{[1][10][]10}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}Generalization Across Building Density and Wind Speed}{11}{subsection.4.5}\protected@file@percent }
+\newlabel{sec:stratified_results}{{4.5}{11}{Generalization Across Building Density and Wind Speed}{subsection.4.5}{}}
+\newlabel{sec:stratified_results@cref}{{[subsection][5][4]4.5}{[1][10][]11}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces Results by building-density stratum. Values are means over jointly successful scenarios; $\Delta $ values are paired scenario means for CNN-RRT* relative to RRT*.}}{11}{table.caption.8}\protected@file@percent }
+\newlabel{tab:density_results}{{8}{11}{Results by building-density stratum. Values are means over jointly successful scenarios; $\Delta $ values are paired scenario means for CNN-RRT* relative to RRT*}{table.caption.8}{}}
+\newlabel{tab:density_results@cref}{{[table][8][]8}{[1][11][]11}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces Results by inlet reference speed. R/C denotes standard RRT*/CNN-RRT*; path metrics use jointly successful scenarios.}}{11}{table.caption.9}\protected@file@percent }
+\newlabel{tab:wind_results}{{9}{11}{Results by inlet reference speed. R/C denotes standard RRT*/CNN-RRT*; path metrics use jointly successful scenarios}{table.caption.9}{}}
+\newlabel{tab:wind_results@cref}{{[table][9][]9}{[1][11][]11}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}Path-Characteristic and Energy Decomposition}{11}{subsection.4.6}\protected@file@percent }
+\newlabel{sec:energy_decomposition}{{4.6}{11}{Path-Characteristic and Energy Decomposition}{subsection.4.6}{}}
+\newlabel{sec:energy_decomposition@cref}{{[subsection][6][4]4.6}{[1][11][]11}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {10}{\ignorespaces Paired path-characteristic means over 270 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time.}}{11}{table.caption.10}\protected@file@percent }
+\newlabel{tab:energy_decomposition}{{10}{11}{Paired path-characteristic means over 270 jointly successful scenarios. Wind exposure integrates along-track headwind or crosswind magnitude over flight time}{table.caption.10}{}}
+\newlabel{tab:energy_decomposition@cref}{{[table][10][]10}{[1][11][]11}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.7}Controls and Component Ablations}{11}{subsection.4.7}\protected@file@percent }
+\newlabel{sec:ablation_plan}{{4.7}{11}{Controls and Component Ablations}{subsection.4.7}{}}
+\newlabel{sec:ablation_plan@cref}{{[subsection][7][4]4.7}{[1][11][]11}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {11}{\ignorespaces Controls and five component ablations. Energy and search time are mean $\pm $ s.d. over successful scenarios ($n=88$ for Energy-RRT* and $n=90$ for all other variants); success is calculated over 90 attempts.}}{12}{table.caption.11}\protected@file@percent }
+\newlabel{tab:ablation_plan}{{11}{12}{Controls and five component ablations. Energy and search time are mean $\pm $ s.d. over successful scenarios ($n=88$ for Energy-RRT* and $n=90$ for all other variants); success is calculated over 90 attempts}{table.caption.11}{}}
+\newlabel{tab:ablation_plan@cref}{{[table][11][]11}{[1][12][]12}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.8}Patch-Size Sensitivity}{12}{subsection.4.8}\protected@file@percent }
+\newlabel{sec:patch_sensitivity}{{4.8}{12}{Patch-Size Sensitivity}{subsection.4.8}{}}
+\newlabel{sec:patch_sensitivity@cref}{{[subsection][8][4]4.8}{[1][12][]12}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {12}{\ignorespaces Matched patch-size sensitivity. Energy, length, and search time are scenario-level mean $\pm $ s.d. over 270 scenarios; validation PR-AUC is reported only as the model-selection diagnostic. $\Delta E$ is the paired scenario-level relative change averaged within map and then across 30 maps, whereas $p_{\mathrm  H,E}$ is based on paired map means. Each other window is compared with the prespecified $9^3$ primary configuration, with Holm correction across the four planned contrasts within each metric.}}{13}{table.caption.12}\protected@file@percent }
+\newlabel{tab:patch_sensitivity}{{12}{13}{Matched patch-size sensitivity. Energy, length, and search time are scenario-level mean $\pm $ s.d. over 270 scenarios; validation PR-AUC is reported only as the model-selection diagnostic. $\Delta E$ is the paired scenario-level relative change averaged within map and then across 30 maps, whereas $p_{\mathrm H,E}$ is based on paired map means. Each other window is compared with the prespecified $9^3$ primary configuration, with Holm correction across the four planned contrasts within each metric}{table.caption.12}{}}
+\newlabel{tab:patch_sensitivity@cref}{{[table][12][]12}{[1][12][]13}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.9}Remaining Sensitivity and Stress Tests}{13}{subsection.4.9}\protected@file@percent }
+\newlabel{sec:stress_plan}{{4.9}{13}{Remaining Sensitivity and Stress Tests}{subsection.4.9}{}}
+\newlabel{sec:stress_plan@cref}{{[subsection][9][4]4.9}{[1][13][]13}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.10}Experiment Summary}{13}{subsection.4.10}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}Discussion}{14}{section.5}\protected@file@percent }
+\newlabel{sec:discussion}{{5}{14}{Discussion}{section.5}{}}
+\newlabel{sec:discussion@cref}{{[section][5][]5}{[1][14][]14}{}{}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Conclusions}{14}{section.6}\protected@file@percent }
+\newlabel{sec:conclusion}{{6}{14}{Conclusions}{section.6}{}}
+\newlabel{sec:conclusion@cref}{{[section][6][]6}{[1][14][]14}{}{}{}}
 \bibcite{ref1}{{1}{}{{}}{{}}}
 \bibcite{ref2}{{2}{}{{}}{{}}}
 \bibcite{ref3}{{3}{}{{}}{{}}}
 \bibcite{ref4}{{4}{}{{}}{{}}}
 \bibcite{ref5}{{5}{}{{}}{{}}}
 \bibcite{ref6}{{6}{}{{}}{{}}}
-\@writefile{toc}{\contentsline {section}{\numberline {6}Conclusions}{12}{section.6}\protected@file@percent }
-\newlabel{sec:conclusion}{{6}{12}{Conclusions}{section.6}{}}
-\newlabel{sec:conclusion@cref}{{[section][6][]6}{[1][12][]12}{}{}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {7}}{12}{section.7}\protected@file@percent }
 \bibcite{ref_beta}{{7}{}{{}}{{}}}
 \bibcite{ref_errt}{{8}{}{{}}{{}}}
 \bibcite{ref_ocr}{{9}{}{{}}{{}}}
+\@writefile{toc}{\contentsline {section}{\numberline {7}}{15}{section.7}\protected@file@percent }
 \bibcite{ref_neur}{{10}{}{{}}{{}}}
 \bibcite{ref_gan}{{11}{}{{}}{{}}}
 \bibcite{ref_value}{{12}{}{{}}{{}}}
@@ -174,7 +189,7 @@
 \bibcite{ref_mpnrrt}{{33}{}{{}}{{}}}
 \bibcite{ref_grpomdp}{{34}{}{{}}{{}}}
 \providecommand\NAT@force@numbers{}\NAT@force@numbers
-\newlabel{LastPage}{{6}{14}{Conclusions}{page.14}{}}
-\gdef\lastpage@lastpage{14}
-\gdef\lastpage@lastpageHy{14}
-\gdef \@abspage@last{14}
+\newlabel{LastPage}{{6}{16}{Conclusions}{page.16}{}}
+\gdef\lastpage@lastpage{16}
+\gdef\lastpage@lastpageHy{16}
+\gdef \@abspage@last{16}

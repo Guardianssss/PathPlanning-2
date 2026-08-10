@@ -185,7 +185,9 @@ def main():
     parser.add_argument("-i", "--input", required=True)
     parser.add_argument("-o", "--output", default=None)
     parser.add_argument("--shard-size", type=int, default=3000)
-    parser.add_argument("--patch-size", type=int, choices=(9, 12, 15), default=12)
+    parser.add_argument(
+        "--patch-size", type=int, choices=(3, 6, 9, 12, 15), default=12
+    )
     parser.add_argument("--wind-reference-speed", type=float, default=15.0)
     parser.add_argument("--negatives-per-positive", type=float, default=3.0)
     parser.add_argument(

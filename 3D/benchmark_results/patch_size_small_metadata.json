@@ -1,0 +1,29 @@
+{
+  "windows": [
+    "p3",
+    "p6",
+    "p9"
+  ],
+  "pairs": [
+    [
+      "p6",
+      "p3"
+    ],
+    [
+      "p9",
+      "p3"
+    ],
+    [
+      "p9",
+      "p6"
+    ]
+  ],
+  "analysis_unit": "map mean (paired)",
+  "scenario_aggregation": "mean over successful repeated runs",
+  "multiple_comparisons": "Holm within each metric across three pairwise window comparisons",
+  "bootstrap": {
+    "unit": "map",
+    "samples": 10000,
+    "seed": 42
+  }
+}

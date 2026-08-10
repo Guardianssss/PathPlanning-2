@@ -74,6 +74,46 @@ python 3D/benchmark_planner_suite_3d.py `
 成功率使用全部尝试；路径指标使用成功运行；成对结果对每个算法与参考算法分别取
 共同成功场景，避免因某个弱算法失败而丢弃其他算法的有效样本。
 
+## 五项消融实验
+
+“无风场通道”模型复用同一份 12 通道 Shard 和相同网络结构，仅在训练、验证与
+推理时把 `wind_x`、`wind_y`、`wind_z`、`wind_goal_alignment` 四个通道置零：
+
+```powershell
+python 3D/train_patch_cnn_3d.py `
+  --dataset datasets/shards_3d_all_u258_quality_seed42 `
+  --output models/patch_cnn_3d_u258_quality_no_wind_p9_seed42.pt `
+  --epochs 80 --batch-size 64 --quality-ratios 0.25 0.30 0.45 `
+  --loader-workers 0 --no-wind-channels
+```
+
+训练完成后，一条命令运行 P9 完整模型和五项单因素消融：
+
+```powershell
+python 3D/benchmark_planner_suite_3d.py `
+  --map-list 3D/benchmark_results/test_maps_30.txt `
+  --one-wind-per-map `
+  --planners energy_rrt_star energy_frontier_rrt_star cnn_rrt_star cnn_rrt_star_random_rank cnn_rrt_star_no_frontier cnn_rrt_star_no_queue cnn_rrt_star_no_stagnation cnn_rrt_star_no_wind `
+  --model models/patch_cnn_3d_u258_quality_p9_seed42.pt `
+  --no-wind-model models/patch_cnn_3d_u258_quality_no_wind_p9_seed42.pt `
+  --reference cnn_rrt_star --num-maps 30 --pairs-per-map 3 `
+  --runs 1 --workers 4 --torch-threads 1 `
+  --sample-steps 3000 --stop-policy first `
+  -o 3D/benchmark_results/planner_ablation.csv
+```
+
+五个注册名依次对应随机候选排序、无前沿采样、每次推理只使用一个候选（无候选队列）、
+固定全局采样率（无停滞自适应）和无风场输入。无前沿变体把 0.20 前沿概率全部
+转移到全局采样，并保留停滞时增加 0.15 全局概率的机制。随机排序仍执行 CNN 推理，以避免
+把“取消排序”和“取消推理开销”混为同一个变量。逐次运行文件额外记录
+`stagnation_event_count` 与 `stagnation_active_steps`，用于核验停滞机制是否触发。
+`*_paired.csv` 对每个变体分别与完整模型配对，并给出以地图为聚类单位的
+Bootstrap 95% 置信区间；`--bootstrap-samples` 默认使用 10,000 次重采样。
+`--one-wind-per-map` 为每个保留几何选择一个风场，并按地图顺序循环使用
+2、5、8 m/s，使 30 个地图工况在三种风速间各占 10 个；配合每图 3 个端点和
+`--runs 1`，每种算法共运行 90 次。`--workers 4` 按地图启用 4 个独立进程，
+从而保持随机种子隔离；`--torch-threads 1` 避免多个进程内部线程过度竞争。
+
 Python 中调用规划器：
 
 ```python
@@ -92,3 +132,77 @@ path, info = planner.plan()
 训练器按压缩Shard流式读取，每次只在内存中保留一个Shard，适用于16 GB内存电脑。
 `--quality-ratios`仅对训练集执行逐epoch轮换下采样，验证集保持自然分布；
 `--loader-workers 0`内存占用最低。每次验证PR-AUC刷新时立即保存最佳checkpoint。
+
+## 小窗口与 4.8 敏感性/压力测试
+
+12 通道提取器和 PatchCNN 支持 `3、6、9、12、15` 五种立方窗口。小窗口仍使用相同四层
+Conv3d、中心体素与全局上下文头，因此不同窗口之间的网络参数量保持不变。
+完成 P3、P6 和 P9 规划测试后，可用
+`python 3D/analyze_patch_size_sensitivity.py --windows p3 p6 p9 --output-prefix 3D/benchmark_results/patch_size_small`
+生成三窗口总体检验和配对检验。
+
+`run_sensitivity_stress_3d.py` 提供论文 4.8 的可复现实验矩阵，包括迭代预算、CNN 采样
+比例、候选池、候选队列、停滞阈值、物理风速/风向、风场估计失配以及端点距离/高度差。
+默认设计为 30 张保留地图、每图平衡选择一个 u2/u5/u8 风场、3 组端点和 3 个规划种子。
+
+```powershell
+python 3D/run_sensitivity_stress_3d.py --list
+python 3D/run_sensitivity_stress_3d.py --experiments budget cnn_rate candidates queue stagnation
+python 3D/run_sensitivity_stress_3d.py --experiments wind_speed wind_direction wind_mismatch endpoint_distance endpoint_height
+python 3D/run_sensitivity_stress_3d.py --experiments geometry_density
+```
+
+物理风场变换由 `--wind-scale` 和 `--wind-rotation-deg` 同时施加于规划与最终能耗评价。
+`--wind-estimate-scale`、`--wind-estimate-rotation-deg` 和 `--wind-estimate-noise` 只改变规划器
+可见风场，成功路径仍在真实风场中重新计算能耗，从而单独检验风场模型失配。
+
+每个配对单因素实验完成后，按地图均值执行 Friedman 总体检验、相对默认配置的配对
+Wilcoxon 检验、指标内 Holm 校正和 10,000 次地图聚类 Bootstrap：
+
+```powershell
+python 3D/analyze_sensitivity_stress_3d.py --family cnn_rate
+python 3D/analyze_sensitivity_stress_3d.py --family candidates
+python 3D/analyze_sensitivity_stress_3d.py --family queue
+python 3D/analyze_sensitivity_stress_3d.py --family stagnation
+python 3D/analyze_sensitivity_stress_3d.py --family wind_speed
+python 3D/analyze_sensitivity_stress_3d.py --family wind_direction
+python 3D/analyze_sensitivity_stress_3d.py --family wind_mismatch
+```
+
+端点距离和高度差分组包含不同场景，不能执行逐场景配对，仅做描述性地图级汇总：
+
+```powershell
+python 3D/analyze_sensitivity_stress_3d.py --family endpoint_distance --allow-unpaired
+python 3D/analyze_sensitivity_stress_3d.py --family endpoint_height --allow-unpaired
+python 3D/analyze_sensitivity_stress_3d.py --family geometry_density --allow-unpaired
+```
+
+窄通道压力测试需要独立保留的窄通道 JSON 地图和对应地图列表，运行时通过
+`--narrow-geometry` 与 `--narrow-map-list` 指定；程序不会把训练/测试地图人工改造成窄通道，
+以免破坏几何隔离和 CFD 风场对应关系。
+### Additional guided RRT* comparison baselines
+
+`benchmark_planner_suite_3d.py` also provides `informed_rrt_star`,
+`neural_rrt_star`, and `apf_rrt_star`.  They use the same map, endpoint,
+collision checker, seed, iteration budget, RRT* steering/rewiring parameters,
+and external path metrics as the other sampling planners.  Neural RRT* uses
+the checkpoint passed with `--model`; APF guidance can be configured with
+`--apf-rate`, `--apf-step`, `--apf-attraction`, `--apf-repulsion`, and
+`--apf-radius`.
+
+Example:
+
+```powershell
+python 3D/benchmark_planner_suite_3d.py `
+  --map-list 3D/benchmark_results/test_maps_30.txt `
+  --one-wind-per-map --num-maps 30 --pairs-per-map 3 --runs 3 `
+  --planners rrt_star informed_rrt_star neural_rrt_star apf_rrt_star cnn_rrt_star `
+  --reference cnn_rrt_star --sample-steps 3000 --stop-policy budget `
+  --workers 4 --torch-threads 1 `
+  -o 3D/benchmark_results/guided_rrt_comparison.csv
+```
+
+With multiple workers, each worker processes a complete map before returning
+its detailed logs.  The parent process prints a heartbeat every 30 seconds so
+that a long first-map runtime is not mistaken for a hang.  Change the interval
+with `--progress-interval 10` if more frequent feedback is desired.

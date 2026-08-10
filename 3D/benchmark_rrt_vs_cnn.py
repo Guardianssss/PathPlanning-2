@@ -101,6 +101,7 @@ PATH_METRICS = (
     "headwind_exposure", "crosswind_exposure", "raw_waypoints", "simplified_waypoints",
     "first_success_step", "total_steps", "init_time", "total_time",
     "cnn_inference_calls", "cnn_inference_time", "feature_extraction_time",
+    "stagnation_event_count", "stagnation_active_steps",
 )
 
 MAIN_TABLE_METRICS = (
@@ -205,6 +206,8 @@ def _run_planner(
         "cnn_inference_calls": getattr(planner, "cnn_inference_calls", 0),
         "cnn_inference_time": getattr(planner, "cnn_inference_time", 0.0),
         "feature_extraction_time": getattr(planner, "feature_extraction_time", 0.0),
+        "stagnation_event_count": getattr(planner, "stagnation_event_count", 0),
+        "stagnation_active_steps": getattr(planner, "stagnation_active_steps", 0),
     }
     if record["success"]:
         record.update(_path_metrics(raw, map_, clearance_field))

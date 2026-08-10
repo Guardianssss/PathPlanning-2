@@ -49,3 +49,19 @@ def test_streaming_dataset_reads_one_shard_and_preserves_shapes(tmp_path: Path) 
     assert len(samples) == 12
     assert tuple(samples[0][0].shape) == (12, 9, 9, 9)
     assert samples[0][1].ndim == 0
+
+
+def test_streaming_dataset_masks_wind_channels_without_mutating_others(tmp_path: Path) -> None:
+    features = np.ones((1, 12, 9, 9, 9), dtype=np.float32)
+    labels = np.ones(1, dtype=np.float32)
+    shard = tmp_path / "shard-0000.npz"
+    np.savez_compressed(shard, features=features, labels=labels)
+    masked = tuple(
+        trainer.CHANNEL_NAMES.index(name) for name in trainer.NO_WIND_CHANNELS
+    )
+    dataset = trainer.StreamingShardDataset(
+        [shard], augment=False, shuffle=False, seed=42, masked_channels=masked
+    )
+    patch, _label = next(iter(dataset))
+    assert np.all(patch.numpy()[list(masked)] == 0.0)
+    assert np.all(patch.numpy()[0] == 1.0)

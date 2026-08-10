@@ -50,6 +50,8 @@ class CNNRRTStar3D(RRTStar):
         candidate_min_separation: float = 5.0,
         stagnation_steps: int = 100,
         stagnation_global_rate: float = 0.30,
+        ranking_mode: str = "cnn",
+        ranking_seed: int = 0,
         longitudinal_sigma: float = 15.0,
         lateral_sigma: float = 6.0,
         vertical_sigma: float = 4.0,
@@ -71,6 +73,8 @@ class CNNRRTStar3D(RRTStar):
             raise ValueError("candidate_min_separation must be non-negative.")
         if stagnation_steps < 1 or not global_rate <= stagnation_global_rate <= 1.0:
             raise ValueError("stagnation settings are invalid.")
+        if ranking_mode not in ("cnn", "random"):
+            raise ValueError("ranking_mode must be 'cnn' or 'random'.")
         if torch is None or PatchCNN3D is None:
             raise ImportError("PyTorch is required for CNNRRTStar3D.")
 
@@ -83,6 +87,9 @@ class CNNRRTStar3D(RRTStar):
         self.candidate_min_separation = float(candidate_min_separation)
         self.stagnation_steps = int(stagnation_steps)
         self.stagnation_global_rate = float(stagnation_global_rate)
+        self.ranking_mode = ranking_mode
+        self.ranking_seed = int(ranking_seed)
+        self._ranking_rng = np.random.RandomState(self.ranking_seed)
         self.longitudinal_sigma = float(longitudinal_sigma)
         self.lateral_sigma = float(lateral_sigma)
         self.vertical_sigma = float(vertical_sigma)
@@ -98,6 +105,9 @@ class CNNRRTStar3D(RRTStar):
         self.cnn_inference_calls = 0
         self.cnn_inference_time = 0.0
         self.feature_extraction_time = 0.0
+        self.stagnation_event_count = 0
+        self.stagnation_active_steps = 0
+        self._stagnation_was_active = False
 
     def __str__(self) -> str:
         return "CNN-guided RRT* 3D"
@@ -186,6 +196,11 @@ class CNNRRTStar3D(RRTStar):
         candidates.extend(self._uniform_candidate() for _ in range(int(counts[3])))
         return candidates
 
+    def _rank_candidate_indices(self, logits: np.ndarray) -> np.ndarray:
+        if self.ranking_mode == "cnn":
+            return np.argsort(logits)[::-1]
+        return self._ranking_rng.permutation(len(logits))
+
     def _refill_candidate_queue(self) -> None:
         self._ensure_features()
         candidates = self._build_candidate_pool()
@@ -199,15 +214,16 @@ class CNNRRTStar3D(RRTStar):
         self.cnn_inference_time += time.perf_counter() - inference_t0
         self.cnn_inference_calls += 1
 
+        order = self._rank_candidate_indices(logits)
         selected: list[tuple[float, ...]] = []
-        for index in np.argsort(logits)[::-1]:
+        for index in order:
             candidate = candidates[int(index)]
             if all(self._euclidean(candidate, other) >= self.candidate_min_separation for other in selected):
                 selected.append(candidate)
             if len(selected) == self.candidate_queue_size:
                 break
         if len(selected) < self.candidate_queue_size:
-            for index in np.argsort(logits)[::-1]:
+            for index in order:
                 candidate = candidates[int(index)]
                 if candidate not in selected:
                     selected.append(candidate)
@@ -221,6 +237,11 @@ class CNNRRTStar3D(RRTStar):
             return Node(self.goal, None, 0, 0)
 
         stalled = self._steps_since_goal_progress >= self.stagnation_steps
+        if stalled:
+            self.stagnation_active_steps += 1
+            if not self._stagnation_was_active:
+                self.stagnation_event_count += 1
+        self._stagnation_was_active = stalled
         effective_global_rate = self.stagnation_global_rate if stalled else self.global_rate
         effective_cnn_rate = max(0.0, self.cnn_rate - (effective_global_rate - self.global_rate))
 
@@ -245,6 +266,10 @@ class CNNRRTStar3D(RRTStar):
         self.cnn_inference_calls = 0
         self.cnn_inference_time = 0.0
         self.feature_extraction_time = 0.0
+        self.stagnation_event_count = 0
+        self.stagnation_active_steps = 0
+        self._stagnation_was_active = False
+        self._ranking_rng = np.random.RandomState(self.ranking_seed)
         best_goal_distance = self._euclidean(self.start, self.goal)
 
         faiss_index = None

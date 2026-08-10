@@ -1,0 +1,118 @@
+{
+  "arguments": {
+    "geometry": [
+      "3D/fluent_batch/geometry_sparse",
+      "3D/fluent_batch/geometry_normal",
+      "3D/fluent_batch/geometry_dense"
+    ],
+    "wind": "3D/fluent_batch/wind_fields",
+    "wind_speeds": null,
+    "one_wind_per_map": true,
+    "model": "models\\patch_cnn_3d_u258_quality_p9_seed42.pt",
+    "no_wind_model": "models\\patch_cnn_3d_u258_quality_no_wind_p9_seed42.pt",
+    "map_list": "3D/benchmark_results/test_maps_30.txt",
+    "planners": [
+      "energy_rrt_star",
+      "energy_frontier_rrt_star",
+      "cnn_rrt_star",
+      "cnn_rrt_star_random_rank",
+      "cnn_rrt_star_no_frontier",
+      "cnn_rrt_star_no_stagnation",
+      "cnn_rrt_star_no_queue",
+      "cnn_rrt_star_no_wind"
+    ],
+    "reference": "cnn_rrt_star",
+    "num_maps": 30,
+    "pairs_per_map": 3,
+    "runs": 1,
+    "workers": 4,
+    "torch_threads": 1,
+    "sample_steps": 3000,
+    "stop_policy": "first",
+    "max_dist": 5.0,
+    "goal_rate": 0.05,
+    "gamma": 50.0,
+    "cnn_rate": 0.6,
+    "frontier_rate": 0.2,
+    "global_rate": 0.15,
+    "candidates": 30,
+    "queue_size": 6,
+    "stagnation_steps": 100,
+    "stagnation_global_rate": 0.3,
+    "device": "cpu",
+    "no_faiss": false,
+    "seed": 42,
+    "bootstrap_samples": 10000,
+    "fail_fast": false,
+    "list_planners": false,
+    "audit_only": false,
+    "output": "3D/benchmark_results/planner_ablation_90.csv"
+  },
+  "planners": {
+    "energy_rrt_star": {
+      "label": "Energy-RRT*",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "uniform + goal",
+      "deterministic": false,
+      "requires_model": false
+    },
+    "energy_frontier_rrt_star": {
+      "label": "Energy-Frontier-RRT*",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "goal + frontier + global",
+      "deterministic": false,
+      "requires_model": false
+    },
+    "cnn_rrt_star": {
+      "label": "CNN-RRT*",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "CNN + goal + frontier + global",
+      "deterministic": false,
+      "requires_model": true
+    },
+    "cnn_rrt_star_random_rank": {
+      "label": "CNN-RRT* (Random-Rank)",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "random-ranked candidates + goal + frontier + global",
+      "deterministic": false,
+      "requires_model": true
+    },
+    "cnn_rrt_star_no_frontier": {
+      "label": "CNN-RRT* (No-Frontier)",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "CNN + goal + global",
+      "deterministic": false,
+      "requires_model": true
+    },
+    "cnn_rrt_star_no_stagnation": {
+      "label": "CNN-RRT* (No-Stagnation)",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "CNN + goal + frontier + fixed global rate",
+      "deterministic": false,
+      "requires_model": true
+    },
+    "cnn_rrt_star_no_queue": {
+      "label": "CNN-RRT* (No-Queue)",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "CNN top-1 + goal + frontier + global",
+      "deterministic": false,
+      "requires_model": true
+    },
+    "cnn_rrt_star_no_wind": {
+      "label": "CNN-RRT* (No-Wind)",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "wind-masked CNN + goal + frontier + global",
+      "deterministic": false,
+      "requires_model": true
+    }
+  },
+  "metric_note": "Success uses all attempts; path metrics use successful runs. Pairwise tables use each method's intersection with the reference. Paired 95% confidence intervals resample maps as independent clusters."
+}

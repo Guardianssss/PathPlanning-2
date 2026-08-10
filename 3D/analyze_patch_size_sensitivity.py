@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""Compare matched P9/P12/P15 CNN-RRT* benchmark outputs at map level."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+from itertools import combinations
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from scipy.stats import friedmanchisquare, rankdata, wilcoxon
+
+
+WINDOWS = ("p9", "p12", "p15")
+PAIRWISE = (("p12", "p9"), ("p15", "p9"), ("p15", "p12"))
+KEY_COLUMNS = ("map", "wind", "scenario", "start", "goal")
+METRICS = (
+    "energy",
+    "length",
+    "search_time",
+    "expanded_nodes",
+    "cnn_inference_time",
+    "feature_extraction_time",
+    "first_success_step",
+)
+
+
+def holm_adjust(p_values: list[float]) -> list[float]:
+    order = np.argsort(p_values)
+    adjusted = np.empty(len(p_values), dtype=float)
+    running = 0.0
+    for rank, index in enumerate(order):
+        running = max(running, (len(p_values) - rank) * p_values[int(index)])
+        adjusted[int(index)] = min(1.0, running)
+    return adjusted.tolist()
+
+
+def bootstrap_mean_ci(
+    values: np.ndarray, rng: np.random.RandomState, samples: int
+) -> tuple[float, float]:
+    values = np.asarray(values, dtype=float)
+    draws = rng.randint(0, len(values), size=(samples, len(values)))
+    means = values[draws].mean(axis=1)
+    lower, upper = np.quantile(means, (0.025, 0.975))
+    return float(lower), float(upper)
+
+
+def write_csv(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8-sig") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def load_inputs(
+    input_dir: Path, windows: tuple[str, ...]
+) -> tuple[dict[str, pd.DataFrame], dict[str, dict]]:
+    frames: dict[str, pd.DataFrame] = {}
+    metadata: dict[str, dict] = {}
+    for window in windows:
+        csv_path = input_dir / f"patch_size_{window}.csv"
+        metadata_path = input_dir / f"patch_size_{window}_metadata.json"
+        if not csv_path.is_file() or not metadata_path.is_file():
+            raise FileNotFoundError(f"Missing benchmark output for {window}")
+        frames[window] = pd.read_csv(csv_path)
+        metadata[window] = json.loads(metadata_path.read_text(encoding="utf-8"))
+
+    reference_keys = frames[windows[0]].loc[:, KEY_COLUMNS].reset_index(drop=True)
+    for window in windows[1:]:
+        candidate_keys = frames[window].loc[:, KEY_COLUMNS].reset_index(drop=True)
+        if not reference_keys.equals(candidate_keys):
+            raise ValueError(f"{window} scenarios do not match p9 scenarios")
+
+    common_arguments = (
+        "map_list",
+        "num_maps",
+        "pairs_per_map",
+        "runs",
+        "sample_steps",
+        "stop_policy",
+        "seed",
+    )
+    reference_args = metadata[windows[0]]["arguments"]
+    for window in windows[1:]:
+        args = metadata[window]["arguments"]
+        for name in common_arguments:
+            if args[name] != reference_args[name]:
+                raise ValueError(f"{window} differs from p9 for argument {name}")
+    return frames, metadata
+
+
+def checkpoint_metrics(model_path: Path) -> dict[str, float | int]:
+    checkpoint = torch.load(model_path, map_location="cpu", weights_only=False)
+    model_config = checkpoint["model_config"]
+    return {
+        "patch_size": int(model_config["patch_size"]),
+        "best_epoch": int(checkpoint["best_epoch"]),
+        "validation_pr_auc": float(checkpoint["best_val_pr_auc"]),
+        "validation_roc_auc": float(checkpoint["best_val_roc_auc"]),
+        "validation_ece": float(checkpoint["best_val_ece"]),
+    }
+
+
+def build_summary(
+    frames: dict[str, pd.DataFrame], metadata: dict[str, dict], windows: tuple[str, ...]
+) -> list[dict]:
+    rows = []
+    for window in windows:
+        frame = frames[window]
+        model_path = Path(metadata[window]["arguments"]["model"])
+        checkpoint = checkpoint_metrics(model_path)
+        attempts = int(frame["cnn_rrt_star_attempts"].sum())
+        successes = int(frame["cnn_rrt_star_successes"].sum())
+        row = {
+            "window": window.upper(),
+            "model": str(model_path),
+            **checkpoint,
+            "n_maps": int(frame["map"].nunique()),
+            "n_scenarios": int(len(frame)),
+            "attempts": attempts,
+            "successes": successes,
+            "success_rate": successes / attempts,
+        }
+        for metric in METRICS:
+            values = frame[f"cnn_rrt_star_{metric}"].astype(float)
+            row[f"{metric}_mean"] = float(values.mean())
+            row[f"{metric}_sd"] = float(values.std(ddof=1))
+        rows.append(row)
+    return rows
+
+
+def build_tests(
+    frames: dict[str, pd.DataFrame], windows: tuple[str, ...],
+    pairwise: tuple[tuple[str, str], ...],
+    bootstrap_samples: int, seed: int
+) -> tuple[list[dict], list[dict]]:
+    rng = np.random.RandomState(seed)
+    omnibus_rows: list[dict] = []
+    paired_rows: list[dict] = []
+    map_values: dict[str, dict[str, pd.Series]] = {}
+
+    for metric in METRICS:
+        column = f"cnn_rrt_star_{metric}"
+        map_values[metric] = {
+            window: frames[window].groupby("map")[column].mean().sort_index()
+            for window in windows
+        }
+        statistic, p_value = friedmanchisquare(
+            *(map_values[metric][window].to_numpy() for window in windows)
+        )
+        omnibus_rows.append(
+            {
+                "metric": metric,
+                "test": "Friedman",
+                "n_maps": len(map_values[metric][windows[0]]),
+                "statistic": float(statistic),
+                "p_value": float(p_value),
+            }
+        )
+
+        family: list[dict] = []
+        for model, reference in pairwise:
+            model_maps = map_values[metric][model].to_numpy()
+            reference_maps = map_values[metric][reference].to_numpy()
+            differences = model_maps - reference_maps
+            nonzero = differences[np.abs(differences) > 1e-12]
+            if nonzero.size:
+                ranks = rankdata(np.abs(nonzero))
+                rank_biserial = float(
+                    (ranks[nonzero > 0].sum() - ranks[nonzero < 0].sum())
+                    / ranks.sum()
+                )
+                statistic, p_value = wilcoxon(
+                    model_maps, reference_maps, method="auto"
+                )
+            else:
+                rank_biserial, statistic, p_value = 0.0, 0.0, 1.0
+
+            model_scenarios = frames[model][f"cnn_rrt_star_{metric}"].to_numpy(float)
+            reference_scenarios = frames[reference][
+                f"cnn_rrt_star_{metric}"
+            ].to_numpy(float)
+            relative = np.divide(
+                model_scenarios - reference_scenarios,
+                reference_scenarios,
+                out=np.full_like(model_scenarios, np.nan),
+                where=np.abs(reference_scenarios) > 1e-12,
+            )
+            relative_by_map = (
+                pd.DataFrame(
+                    {"map": frames[model]["map"], "relative": relative}
+                )
+                .groupby("map")["relative"]
+                .mean()
+                .sort_index()
+                .to_numpy()
+            )
+            difference_ci = bootstrap_mean_ci(
+                differences, rng, bootstrap_samples
+            )
+            relative_ci = bootstrap_mean_ci(
+                relative_by_map[np.isfinite(relative_by_map)],
+                rng,
+                bootstrap_samples,
+            )
+            family.append(
+                {
+                    "metric": metric,
+                    "model": model.upper(),
+                    "reference": reference.upper(),
+                    "n_maps": len(model_maps),
+                    "n_scenarios": len(model_scenarios),
+                    "model_mean": float(model_scenarios.mean()),
+                    "reference_mean": float(reference_scenarios.mean()),
+                    "mean_paired_difference": float(differences.mean()),
+                    "difference_ci95_low": difference_ci[0],
+                    "difference_ci95_high": difference_ci[1],
+                    "mean_paired_relative_change": float(np.nanmean(relative)),
+                    "relative_change_ci95_low": relative_ci[0],
+                    "relative_change_ci95_high": relative_ci[1],
+                    "matched_rank_biserial": rank_biserial,
+                    "wilcoxon_statistic": float(statistic),
+                    "p_raw": float(p_value),
+                }
+            )
+
+        adjusted = holm_adjust([row["p_raw"] for row in family])
+        for row, p_holm in zip(family, adjusted, strict=True):
+            row["p_holm"] = p_holm
+        paired_rows.extend(family)
+    return omnibus_rows, paired_rows
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--input-dir", type=Path, default=Path("3D/benchmark_results")
+    )
+    parser.add_argument(
+        "--windows", nargs="+", default=list(WINDOWS),
+        help="Benchmark suffixes, for example: p3 p6 p9",
+    )
+    parser.add_argument(
+        "--reference-window",
+        help=(
+            "Restrict planned pairwise contrasts to every other window versus "
+            "this reference; otherwise all pairwise contrasts are reported."
+        ),
+    )
+    parser.add_argument(
+        "--output-prefix",
+        type=Path,
+        default=Path("3D/benchmark_results/patch_size_sensitivity"),
+    )
+    parser.add_argument("--bootstrap-samples", type=int, default=10_000)
+    parser.add_argument("--seed", type=int, default=42)
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    windows = tuple(args.windows)
+    if len(windows) < 3 or len(set(windows)) != len(windows):
+        raise ValueError("--windows requires at least three unique window labels")
+    if args.reference_window and args.reference_window not in windows:
+        raise ValueError("--reference-window must also be included in --windows")
+    pairwise = (
+        tuple(
+            (window, args.reference_window)
+            for window in windows
+            if window != args.reference_window
+        )
+        if args.reference_window
+        else tuple(
+            (windows[right], windows[left])
+            for left, right in combinations(range(len(windows)), 2)
+        )
+    )
+    frames, metadata = load_inputs(args.input_dir, windows)
+    summary = build_summary(frames, metadata, windows)
+    omnibus, paired = build_tests(
+        frames, windows, pairwise, args.bootstrap_samples, args.seed
+    )
+
+    write_csv(args.output_prefix.with_name(args.output_prefix.name + "_summary.csv"), summary)
+    write_csv(args.output_prefix.with_name(args.output_prefix.name + "_omnibus.csv"), omnibus)
+    write_csv(args.output_prefix.with_name(args.output_prefix.name + "_paired.csv"), paired)
+    metadata_output = {
+        "windows": list(windows),
+        "pairs": [list(pair) for pair in pairwise],
+        "reference_window": args.reference_window,
+        "analysis_unit": "map mean (paired)",
+        "scenario_aggregation": "mean over successful repeated runs",
+        "multiple_comparisons": "Holm within each metric across three pairwise window comparisons",
+        "bootstrap": {
+            "unit": "map",
+            "samples": args.bootstrap_samples,
+            "seed": args.seed,
+        },
+    }
+    metadata_path = args.output_prefix.with_name(
+        args.output_prefix.name + "_metadata.json"
+    )
+    metadata_path.write_text(
+        json.dumps(metadata_output, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    print("Patch-size sensitivity summary")
+    for row in summary:
+        print(
+            f"  {row['window']}: success={row['success_rate']:.1%}, "
+            f"energy={row['energy_mean']:.3f}, length={row['length_mean']:.3f}, "
+            f"search={row['search_time_mean']:.3f}s, "
+            f"CNN inference={row['cnn_inference_time_mean']:.3f}s"
+        )
+    print("Saved:")
+    for suffix in ("summary.csv", "omnibus.csv", "paired.csv", "metadata.json"):
+        print(f"  {args.output_prefix}_{suffix}")
+
+
+if __name__ == "__main__":
+    main()

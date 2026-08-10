@@ -38,12 +38,13 @@ import sys
 import time
 import traceback
 from collections import defaultdict
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 from scipy.stats import rankdata, wilcoxon
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -83,8 +84,13 @@ from python_motion_planning.path_planner.sample_search.rrt_star import (  # noqa
 from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import (  # noqa: E402
     CNNRRTStar3D,
 )
+from python_motion_planning.path_planner.sample_search.rrt_star_guided_3d import (  # noqa: E402
+    APFRRTStar3D,
+    InformedRRTStar3D,
+    NeuralRRTStar3D,
+)
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
-    load_patch_cnn_checkpoint,
+    NO_WIND_CHANNELS, load_patch_cnn_checkpoint,
 )
 from python_motion_planning.path_planner.sample_search.rrt_star_tangent3D import (  # noqa: E402
     RRTStarTangent3D,
@@ -244,6 +250,22 @@ PLANNERS: dict[str, PlannerDefinition] = {
     "rrt_star": PlannerDefinition(
         "RRT*", "sampling optimal", "length", "uniform + goal"
     ),
+    "informed_rrt_star": PlannerDefinition(
+        "Informed RRT*", "sampling optimal", "length", "direct informed ellipsoid"
+    ),
+    "neural_rrt_star": PlannerDefinition(
+        "Neural RRT*",
+        "sampling optimal",
+        "length",
+        "PatchCNN-ranked global candidates + global exploration",
+        requires_model=True,
+    ),
+    "apf_rrt_star": PlannerDefinition(
+        "APF-RRT*",
+        "sampling optimal",
+        "length",
+        "goal attraction + ESDF obstacle repulsion + global exploration",
+    ),
     "rrt_star_tangent": PlannerDefinition(
         "Tangent-RRT* 3D",
         "sampling optimal",
@@ -264,6 +286,41 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "sampling optimal",
         "energy",
         "CNN + goal + frontier + global",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_random_rank": PlannerDefinition(
+        "CNN-RRT* (Random-Rank)",
+        "sampling optimal",
+        "energy",
+        "random-ranked candidates + goal + frontier + global",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_queue": PlannerDefinition(
+        "CNN-RRT* (No-Queue)",
+        "sampling optimal",
+        "energy",
+        "CNN top-1 + goal + frontier + global",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_frontier": PlannerDefinition(
+        "CNN-RRT* (No-Frontier)",
+        "sampling optimal",
+        "energy",
+        "CNN + goal + global",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_stagnation": PlannerDefinition(
+        "CNN-RRT* (No-Stagnation)",
+        "sampling optimal",
+        "energy",
+        "CNN + goal + frontier + fixed global rate",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_wind": PlannerDefinition(
+        "CNN-RRT* (No-Wind)",
+        "sampling optimal",
+        "energy",
+        "wind-masked CNN + goal + frontier + global",
         requires_model=True,
     ),
     "energy_astar": PlannerDefinition(
@@ -296,7 +353,7 @@ def _star_stop_func(policy: str) -> Callable[[int, int | None, int], bool]:
     raise ValueError(f"Unsupported stop policy: {policy}")
 
 
-def make_planner(name: str, map_, start, goal, args):
+def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
     common = {
         "map_": map_,
         "start": start,
@@ -326,6 +383,17 @@ def make_planner(name: str, map_, start, goal, args):
         return RRTConnect(**sampling)
     if name == "rrt_star":
         return RRTStar(**star)
+    if name == "informed_rrt_star":
+        return InformedRRTStar3D(**star)
+    if name == "apf_rrt_star":
+        return APFRRTStar3D(
+            **star,
+            apf_rate=args.apf_rate,
+            apf_step=args.apf_step,
+            attraction_gain=args.apf_attraction,
+            repulsion_gain=args.apf_repulsion,
+            influence_radius=args.apf_radius,
+        )
     if name == "rrt_star_tangent":
         return RRTStarTangent3D(**star)
     if name == "energy_rrt_star":
@@ -335,18 +403,55 @@ def make_planner(name: str, map_, start, goal, args):
             **star,
             frontier_rate=args.frontier_rate,
         )
-    if name == "cnn_rrt_star":
-        return CNNRRTStar3D(
+    cnn_variants = {
+        "neural_rrt_star",
+        "cnn_rrt_star",
+        "cnn_rrt_star_random_rank",
+        "cnn_rrt_star_no_queue",
+        "cnn_rrt_star_no_frontier",
+        "cnn_rrt_star_no_stagnation",
+        "cnn_rrt_star_no_wind",
+    }
+    if name in cnn_variants:
+        model_path = (
+            args.no_wind_model if name == "cnn_rrt_star_no_wind" else args.model
+        )
+        planner_class = NeuralRRTStar3D if name == "neural_rrt_star" else CNNRRTStar3D
+        return planner_class(
             **star,
-            model_path=args.model,
+            model_path=model_path,
             device=args.device,
             n_candidates=args.candidates,
-            candidate_queue_size=args.queue_size,
+            candidate_queue_size=(
+                1 if name == "cnn_rrt_star_no_queue" else args.queue_size
+            ),
             cnn_rate=args.cnn_rate,
-            frontier_rate=args.frontier_rate,
-            global_rate=args.global_rate,
+            frontier_rate=(
+                0.0 if name in {"neural_rrt_star", "cnn_rrt_star_no_frontier"} else args.frontier_rate
+            ),
+            global_rate=(
+                1.0 - args.goal_rate - args.cnn_rate
+                if name == "neural_rrt_star"
+                else
+                args.global_rate + args.frontier_rate
+                if name == "cnn_rrt_star_no_frontier"
+                else args.global_rate
+            ),
             stagnation_steps=args.stagnation_steps,
-            stagnation_global_rate=args.stagnation_global_rate,
+            stagnation_global_rate=(
+                1.0 - args.goal_rate - args.cnn_rate
+                if name == "neural_rrt_star"
+                else
+                args.global_rate
+                if name == "cnn_rrt_star_no_stagnation"
+                else args.stagnation_global_rate + args.frontier_rate
+                if name == "cnn_rrt_star_no_frontier"
+                else args.stagnation_global_rate
+            ),
+            ranking_mode=(
+                "random" if name == "cnn_rrt_star_random_rank" else "cnn"
+            ),
+            ranking_seed=run_seed,
         )
     if name == "energy_astar":
         return EnergyAStarTeacher3D(**common, diagonal=True)
@@ -398,6 +503,12 @@ def run_planner(
             "cnn_inference_time": getattr(planner, "cnn_inference_time", 0.0),
             "feature_extraction_time": getattr(
                 planner, "feature_extraction_time", 0.0
+            ),
+            "stagnation_event_count": getattr(
+                planner, "stagnation_event_count", 0
+            ),
+            "stagnation_active_steps": getattr(
+                planner, "stagnation_active_steps", 0
             ),
         }
         if record["success"]:
@@ -465,10 +576,32 @@ def build_summary(rows: list[dict], planners: list[str]) -> list[dict]:
     return summary
 
 
+def _bootstrap_mean_ci(
+    values: np.ndarray,
+    rng: np.random.RandomState,
+    samples: int,
+) -> tuple[float, float]:
+    """Percentile CI for a mean, resampling independent map clusters."""
+    values = np.asarray(values, dtype=float)
+    if not values.size:
+        return float("nan"), float("nan")
+    draws = rng.randint(0, len(values), size=(samples, len(values)))
+    bootstrap_means = values[draws].mean(axis=1)
+    lower, upper = np.quantile(bootstrap_means, (0.025, 0.975))
+    return float(lower), float(upper)
+
+
 def build_pairwise_table(
-    rows: list[dict], planners: list[str], reference: str
+    rows: list[dict],
+    planners: list[str],
+    reference: str,
+    bootstrap_samples: int = 10_000,
+    bootstrap_seed: int = 42,
 ) -> list[dict]:
+    if bootstrap_samples < 1:
+        raise ValueError("bootstrap_samples must be positive")
     output = []
+    rng = np.random.RandomState(bootstrap_seed)
     metrics = ("energy", "length", "search_time", "expanded_nodes", "min_clearance")
     for planner in planners:
         common = [
@@ -488,6 +621,10 @@ def build_pairwise_table(
             "reference": PLANNERS[reference].label,
             "n_paired_scenarios": len(common),
         }
+        common_by_map: dict[str, list[dict]] = defaultdict(list)
+        for row in common:
+            common_by_map[row["map"]].append(row)
+        entry["n_paired_maps"] = len(common_by_map)
         for metric in metrics:
             if not common:
                 continue
@@ -509,6 +646,70 @@ def build_pairwise_table(
             entry[f"{metric}_paired_relative_change"] = float(
                 np.nanmean(relative)
             )
+            map_differences = np.asarray([
+                np.mean([
+                    float(row[f"{planner}_{metric}"])
+                    - float(row[f"{reference}_{metric}"])
+                    for row in common_by_map[map_name]
+                ])
+                for map_name in sorted(common_by_map)
+            ])
+            map_relative_changes = np.asarray([
+                np.nanmean([
+                    (
+                        float(row[f"{planner}_{metric}"])
+                        - float(row[f"{reference}_{metric}"])
+                    ) / float(row[f"{reference}_{metric}"])
+                    for row in common_by_map[map_name]
+                    if abs(float(row[f"{reference}_{metric}"])) > 1e-12
+                ])
+                for map_name in sorted(common_by_map)
+            ])
+            difference_ci = _bootstrap_mean_ci(
+                map_differences, rng, bootstrap_samples
+            )
+            relative_ci = _bootstrap_mean_ci(
+                map_relative_changes[np.isfinite(map_relative_changes)],
+                rng,
+                bootstrap_samples,
+            )
+            entry[f"{metric}_difference_ci95_low"] = difference_ci[0]
+            entry[f"{metric}_difference_ci95_high"] = difference_ci[1]
+            entry[f"{metric}_relative_change_ci95_low"] = relative_ci[0]
+            entry[f"{metric}_relative_change_ci95_high"] = relative_ci[1]
+
+        success_by_map: dict[str, list[dict]] = defaultdict(list)
+        for row in rows:
+            if (
+                int(row.get(f"{planner}_attempts", 0)) > 0
+                and int(row.get(f"{reference}_attempts", 0)) > 0
+            ):
+                success_by_map[row["map"]].append(row)
+        success_differences = []
+        for map_name in sorted(success_by_map):
+            map_rows = success_by_map[map_name]
+            planner_attempts = sum(
+                int(row[f"{planner}_attempts"]) for row in map_rows
+            )
+            reference_attempts = sum(
+                int(row[f"{reference}_attempts"]) for row in map_rows
+            )
+            planner_rate = sum(
+                int(row[f"{planner}_successes"]) for row in map_rows
+            ) / planner_attempts
+            reference_rate = sum(
+                int(row[f"{reference}_successes"]) for row in map_rows
+            ) / reference_attempts
+            success_differences.append(planner_rate - reference_rate)
+        success_ci = _bootstrap_mean_ci(
+            np.asarray(success_differences), rng, bootstrap_samples
+        )
+        entry["success_rate_difference"] = (
+            float(np.mean(success_differences))
+            if success_differences else float("nan")
+        )
+        entry["success_rate_difference_ci95_low"] = success_ci[0]
+        entry["success_rate_difference_ci95_high"] = success_ci[1]
         output.append(entry)
     return output
 
@@ -610,19 +811,27 @@ def _resolve_planners(values: list[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
-def resolve_model_path(value: str, models_dir: str | Path = "models") -> Path:
+def resolve_model_path(
+    value: str,
+    models_dir: str | Path = "models",
+    required_masked_channels: tuple[str, ...] | None = None,
+) -> Path:
     """Resolve and validate a checkpoint for the current 12-channel contract.
 
-    ``auto`` scans newest-first and accepts only checkpoints that pass the same
-    strict loader used by CNNRRTStar3D.  A missing explicit path reports the
-    compatible candidates instead of failing with an obsolete default name.
+    ``auto`` prefers the manuscript's primary P9 checkpoint when compatible,
+    then scans remaining checkpoints newest-first.  A missing explicit path
+    reports compatible candidates instead of using an obsolete default name.
     """
     models_dir = Path(models_dir)
 
     def compatible(path: Path) -> bool:
         try:
-            load_patch_cnn_checkpoint(path, device="cpu")
-            return True
+            _, _, config = load_patch_cnn_checkpoint(path, device="cpu")
+            masked = tuple(config.get("masked_channels", ()))
+            return (
+                required_masked_channels is None
+                or masked == required_masked_channels
+            )
         except (KeyError, RuntimeError, TypeError, ValueError):
             return False
 
@@ -632,6 +841,9 @@ def resolve_model_path(value: str, models_dir: str | Path = "models") -> Path:
         reverse=True,
     )
     if value == "auto":
+        preferred = models_dir / "patch_cnn_3d_u258_quality_p9_seed42.pt"
+        if preferred in candidates and compatible(preferred):
+            return preferred
         for candidate in candidates:
             if compatible(candidate):
                 return candidate
@@ -646,7 +858,7 @@ def resolve_model_path(value: str, models_dir: str | Path = "models") -> Path:
         suggestions = ", ".join(str(path) for path in compatible_candidates) or "none"
         raise FileNotFoundError(
             f"CNN checkpoint does not exist: {requested}. Compatible candidates: "
-            f"{suggestions}. Use --model auto to select the newest one."
+            f"{suggestions}. Use --model auto to select the primary P9 model."
         )
     if not compatible(requested):
         compatible_candidates = [path for path in candidates if compatible(path)]
@@ -676,15 +888,125 @@ def _load_cases(args) -> list[tuple[Path, Path]]:
         geometry_candidates.values(), key=lambda path: path.stem
     )[: args.num_maps]
     cases: list[tuple[Path, Path]] = []
-    for geometry in geometries:
+    for geometry_index, geometry in enumerate(geometries):
         exact = Path(args.wind) / f"{geometry.stem}.npy"
         winds = ([exact] if exact.exists() else []) + sorted(
             Path(args.wind).glob(f"{geometry.stem}__*.npy")
         )
+        if args.one_wind_per_map:
+            target_speed = (2, 5, 8)[geometry_index % 3]
+            winds = [
+                wind for wind in winds
+                if wind.stem.endswith(f"__u{target_speed}")
+            ]
+            if not winds:
+                raise FileNotFoundError(
+                    f"No u{target_speed} wind field found for {geometry.stem}"
+                )
+        elif args.wind_speeds:
+            suffixes = {f"__u{speed}" for speed in args.wind_speeds}
+            winds = [wind for wind in winds if any(wind.stem.endswith(suffix) for suffix in suffixes)]
         cases.extend((geometry, wind) for wind in winds)
     if not cases:
         raise FileNotFoundError("No geometry/wind cases matched the requested split.")
     return cases
+
+
+def transform_wind_field(
+    wind: np.ndarray,
+    *,
+    scale: float = 1.0,
+    rotation_deg: float = 0.0,
+    noise_fraction: float = 0.0,
+    noise_correlation: float = 2.0,
+    seed: int = 42,
+) -> np.ndarray:
+    """Apply a reproducible stress transform to a dense vector wind field.
+
+    ``scale`` and ``rotation_deg`` define the physical environment.  A second
+    call with ``noise_fraction`` can create the wind estimate visible to the
+    planner while retaining the unperturbed field for final energy evaluation.
+    Noise magnitude is a fraction of the field RMS speed and is spatially
+    smoothed before being normalized.
+    """
+    transformed = np.asarray(wind, dtype=np.float64).copy()
+    transformed *= float(scale)
+    angle = math.radians(float(rotation_deg))
+    if abs(angle) > 1e-12:
+        cosine, sine = math.cos(angle), math.sin(angle)
+        x = transformed[..., 0].copy()
+        y = transformed[..., 1].copy()
+        transformed[..., 0] = cosine * x - sine * y
+        transformed[..., 1] = sine * x + cosine * y
+    if noise_fraction > 0:
+        rng = np.random.RandomState(seed)
+        noise = rng.normal(size=transformed.shape)
+        if noise_correlation > 0:
+            for component in range(3):
+                noise[..., component] = gaussian_filter(
+                    noise[..., component], sigma=noise_correlation, mode="reflect"
+                )
+        noise_sd = float(noise.std())
+        rms_speed = float(np.sqrt(np.mean(np.sum(transformed**2, axis=-1))))
+        if noise_sd > 0 and rms_speed > 0:
+            transformed += noise / noise_sd * (noise_fraction * rms_speed)
+    return transformed
+
+
+def generate_stress_sg_pair(map_: Grid, rng: np.random.RandomState, args) -> tuple | None:
+    """Generate endpoints under optional distance and altitude-difference limits."""
+    default_profile = (
+        args.endpoint_min_distance == 80.0
+        and args.endpoint_max_distance is None
+        and args.endpoint_min_height_delta == 0.0
+        and args.endpoint_max_height_delta is None
+    )
+    if default_profile:
+        return generate_sg_pair(map_, rng)
+
+    width, height, depth = map_.shape
+    edge = max(1, min(4, width // 10, height // 10))
+    x_low, x_high = (0, edge), (max(0, width - 1 - edge), width - 1)
+    y_low, y_high = (0, edge), (max(0, height - 1 - edge), height - 1)
+    directions = (
+        (x_low, (0, height - 1), x_high, (0, height - 1)),
+        (x_high, (0, height - 1), x_low, (0, height - 1)),
+        ((0, width - 1), y_low, (0, width - 1), y_high),
+        (x_low, y_low, x_high, y_high),
+        (x_high, y_high, x_low, y_low),
+    )
+    z_min = min(3, max(0, depth - 1))
+    z_max = max(z_min, depth - 2)
+    for _ in range(500):
+        sx_range, sy_range, gx_range, gy_range = directions[
+            rng.randint(0, len(directions))
+        ]
+        start = (
+            rng.randint(sx_range[0], sx_range[1] + 1),
+            rng.randint(sy_range[0], sy_range[1] + 1),
+            rng.randint(z_min, z_max + 1),
+        )
+        goal = (
+            rng.randint(gx_range[0], gx_range[1] + 1),
+            rng.randint(gy_range[0], gy_range[1] + 1),
+            rng.randint(z_min, z_max + 1),
+        )
+        distance = math.dist(start, goal)
+        height_delta = abs(start[2] - goal[2])
+        if distance < args.endpoint_min_distance:
+            continue
+        if args.endpoint_max_distance is not None and distance > args.endpoint_max_distance:
+            continue
+        if height_delta < args.endpoint_min_height_delta:
+            continue
+        if (
+            args.endpoint_max_height_delta is not None
+            and height_delta > args.endpoint_max_height_delta
+        ):
+            continue
+        if map_.is_expandable(start) and map_.is_expandable(goal):
+            return start, goal
+    return None
 
 
 def audit_planners(planners: list[str], args) -> int:
@@ -721,6 +1043,129 @@ def audit_planners(planners: list[str], args) -> int:
     return failures
 
 
+def _run_case(
+    case_index: int,
+    geometry_path: Path,
+    wind_path: Path,
+    planners: list[str],
+    args,
+) -> tuple[int, list[dict], list[dict], list[str]]:
+    """Run every endpoint pair and planner for one map in an isolated worker."""
+    try:
+        import torch
+
+        torch.set_num_threads(args.torch_threads)
+    except ImportError:
+        pass
+
+    with geometry_path.open(encoding="utf-8") as file:
+        buildings = json.load(file).get("buildings", [])
+    evaluation_map = build_map(buildings, wind_path)
+    base_wind = np.asarray(evaluation_map._dense_wind_3d, dtype=np.float64)
+    evaluation_wind = transform_wind_field(
+        base_wind,
+        scale=args.wind_scale,
+        rotation_deg=args.wind_rotation_deg,
+    )
+    evaluation_map.set_dense_wind_3d(evaluation_wind)
+    has_estimation_mismatch = (
+        args.wind_estimate_scale != 1.0
+        or args.wind_estimate_rotation_deg != 0.0
+        or args.wind_estimate_noise > 0.0
+    )
+    if has_estimation_mismatch:
+        planning_map = build_map(buildings, wind_path)
+        planning_wind = transform_wind_field(
+            evaluation_wind,
+            scale=args.wind_estimate_scale,
+            rotation_deg=args.wind_estimate_rotation_deg,
+            noise_fraction=args.wind_estimate_noise,
+            noise_correlation=args.wind_noise_correlation,
+            seed=args.seed + case_index * 1_000_003,
+        )
+        planning_map.set_dense_wind_3d(planning_wind)
+    else:
+        planning_map = evaluation_map
+    free_mask = evaluation_map.type_map.data == TYPES.FREE
+    clearance_field = distance_transform_edt(free_mask)
+    obstacle_density = float(
+        np.count_nonzero(evaluation_map.type_map.data == TYPES.OBSTACLE)
+        / evaluation_map.type_map.data.size
+    )
+    rng = np.random.RandomState(args.seed + case_index * 1_000_003)
+    rows: list[dict] = []
+    run_records: list[dict] = []
+    logs: list[str] = []
+
+    for pair_index in range(args.pairs_per_map):
+        endpoints = generate_stress_sg_pair(evaluation_map, rng, args)
+        if endpoints is None:
+            logs.append(f"  pair {pair_index}: endpoint generation failed")
+            continue
+        start, goal = endpoints
+        scenario = f"{geometry_path.stem}__{wind_path.stem}_pair_{pair_index:03d}"
+        scenario_seed = args.seed + case_index * 100_000 + pair_index * 100
+        row = {
+            "map": geometry_path.stem,
+            "wind": wind_path.stem,
+            "scenario": scenario,
+            "start": str(start),
+            "goal": str(goal),
+            "obstacle_density": obstacle_density,
+            "straight_distance": math.dist(start, goal),
+            "sample_steps": args.sample_steps,
+            "stop_policy": args.stop_policy,
+            "wind_scale": args.wind_scale,
+            "wind_rotation_deg": args.wind_rotation_deg,
+            "wind_estimate_scale": args.wind_estimate_scale,
+            "wind_estimate_rotation_deg": args.wind_estimate_rotation_deg,
+            "wind_estimate_noise": args.wind_estimate_noise,
+            "height_delta": abs(start[2] - goal[2]),
+        }
+
+        for planner_name in planners:
+            definition = PLANNERS[planner_name]
+            repeats = 1 if definition.deterministic else args.runs
+            current_records = [
+                run_planner(
+                    planner_name,
+                    lambda name=planner_name, seed=scenario_seed + run_index: make_planner(
+                        name, planning_map, start, goal, args, run_seed=seed
+                    ),
+                    evaluation_map,
+                    clearance_field,
+                    run_index,
+                    scenario_seed + run_index,
+                    args.fail_fast,
+                )
+                for run_index in range(repeats)
+            ]
+            for record in current_records:
+                record.update({
+                    "map": geometry_path.stem,
+                    "wind": wind_path.stem,
+                    "scenario": scenario,
+                    "start": str(start),
+                    "goal": str(goal),
+                    "obstacle_density": obstacle_density,
+                    "straight_distance": math.dist(start, goal),
+                })
+            run_records.extend(current_records)
+            aggregate = _aggregate_runs(current_records)
+            row.update({
+                f"{planner_name}_{key}": value
+                for key, value in aggregate.items()
+            })
+            status = "OK" if aggregate["ok"] else "FAIL"
+            energy = aggregate.get("energy")
+            logs.append(
+                f"  pair {pair_index} {definition.label:<23} {status:<4} "
+                + (f"E={energy:.2f}" if energy is not None else "")
+            )
+        rows.append(row)
+    return case_index, rows, run_records, logs
+
+
 def parse_args(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(
         description="Unified comparison of geometric, energy-aware, and CNN 3D planners."
@@ -737,9 +1182,35 @@ def parse_args(argv: list[str] | None = None):
     )
     parser.add_argument("--wind", default="3D/fluent_batch/wind_fields")
     parser.add_argument(
+        "--wind-speeds",
+        nargs="+",
+        type=int,
+        choices=(2, 5, 8),
+        help=(
+            "Restrict CFD cases to selected inlet speeds. Use '--wind-speeds 5' "
+            "with 30 geometries to obtain exactly 30 map cases."
+        ),
+    )
+    parser.add_argument(
+        "--one-wind-per-map",
+        action="store_true",
+        help=(
+            "Select one CFD wind case per geometry, cycling through u2/u5/u8 "
+            "to keep the selected cases balanced across wind speeds."
+        ),
+    )
+    parser.add_argument(
         "--model",
         default="auto",
         help="12-channel checkpoint path, or 'auto' to select the newest compatible model.",
+    )
+    parser.add_argument(
+        "--no-wind-model",
+        default="auto",
+        help=(
+            "Checkpoint trained with --no-wind-channels, or 'auto' to select "
+            "the newest compatible wind-masked model."
+        ),
     )
     parser.add_argument(
         "--map-list",
@@ -749,12 +1220,38 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--reference", default="cnn_rrt_star")
     parser.add_argument("--num-maps", type=int, default=30)
     parser.add_argument("--pairs-per-map", type=int, default=3)
-    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Map-level worker processes; use 1 for serial execution.",
+    )
+    parser.add_argument(
+        "--torch-threads",
+        type=int,
+        default=1,
+        help="PyTorch CPU threads used inside each map worker.",
+    )
+    parser.add_argument(
+        "--progress-interval",
+        type=float,
+        default=30.0,
+        help=(
+            "Seconds between parent-process heartbeat messages while map workers "
+            "are still running (default: 30)."
+        ),
+    )
     parser.add_argument("--sample-steps", type=int, default=3000)
     parser.add_argument("--stop-policy", choices=("first", "budget"), default="first")
     parser.add_argument("--max-dist", type=float, default=5.0)
     parser.add_argument("--goal-rate", type=float, default=0.05)
     parser.add_argument("--gamma", type=float, default=50.0)
+    parser.add_argument("--apf-rate", type=float, default=0.80)
+    parser.add_argument("--apf-step", type=float, default=5.0)
+    parser.add_argument("--apf-attraction", type=float, default=1.0)
+    parser.add_argument("--apf-repulsion", type=float, default=2.0)
+    parser.add_argument("--apf-radius", type=float, default=8.0)
     parser.add_argument("--cnn-rate", type=float, default=0.60)
     parser.add_argument("--frontier-rate", type=float, default=0.20)
     parser.add_argument("--global-rate", type=float, default=0.15)
@@ -762,9 +1259,43 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--queue-size", type=int, default=6)
     parser.add_argument("--stagnation-steps", type=int, default=100)
     parser.add_argument("--stagnation-global-rate", type=float, default=0.30)
+    parser.add_argument(
+        "--wind-scale", type=float, default=1.0,
+        help="Scale the physical wind used by both planning and evaluation.",
+    )
+    parser.add_argument(
+        "--wind-rotation-deg", type=float, default=0.0,
+        help="Rotate the physical horizontal wind vector in degrees.",
+    )
+    parser.add_argument(
+        "--wind-estimate-scale", type=float, default=1.0,
+        help="Additional scale applied only to the planner-visible wind estimate.",
+    )
+    parser.add_argument(
+        "--wind-estimate-rotation-deg", type=float, default=0.0,
+        help="Additional horizontal rotation applied only to the planner-visible wind.",
+    )
+    parser.add_argument(
+        "--wind-estimate-noise", type=float, default=0.0,
+        help="Spatially correlated wind-estimation noise as a fraction of RMS speed.",
+    )
+    parser.add_argument(
+        "--wind-noise-correlation", type=float, default=2.0,
+        help="Gaussian smoothing sigma in voxels for wind-estimation noise.",
+    )
+    parser.add_argument("--endpoint-min-distance", type=float, default=80.0)
+    parser.add_argument("--endpoint-max-distance", type=float)
+    parser.add_argument("--endpoint-min-height-delta", type=float, default=0.0)
+    parser.add_argument("--endpoint-max-height-delta", type=float)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--no-faiss", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--bootstrap-samples",
+        type=int,
+        default=10_000,
+        help="Map-cluster bootstrap replicates used for paired 95%% confidence intervals.",
+    )
     parser.add_argument("--fail-fast", action="store_true")
     parser.add_argument(
         "--list-planners", action="store_true", help="Print the planner registry and exit."
@@ -780,6 +1311,32 @@ def parse_args(argv: list[str] | None = None):
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.bootstrap_samples < 1:
+        raise ValueError("--bootstrap-samples must be positive")
+    if args.workers < 1 or args.torch_threads < 1:
+        raise ValueError("--workers and --torch-threads must be positive")
+    if args.progress_interval <= 0:
+        raise ValueError("--progress-interval must be positive")
+    if args.runs < 1 or args.pairs_per_map < 1:
+        raise ValueError("--runs and --pairs-per-map must be positive")
+    if args.wind_scale <= 0 or args.wind_estimate_scale <= 0:
+        raise ValueError("wind scale factors must be positive")
+    if args.wind_estimate_noise < 0 or args.wind_noise_correlation < 0:
+        raise ValueError("wind noise settings must be non-negative")
+    if args.endpoint_min_distance < 0 or args.endpoint_min_height_delta < 0:
+        raise ValueError("endpoint lower bounds must be non-negative")
+    if (
+        args.endpoint_max_distance is not None
+        and args.endpoint_max_distance < args.endpoint_min_distance
+    ):
+        raise ValueError("--endpoint-max-distance must not be below the minimum")
+    if (
+        args.endpoint_max_height_delta is not None
+        and args.endpoint_max_height_delta < args.endpoint_min_height_delta
+    ):
+        raise ValueError("--endpoint-max-height-delta must not be below the minimum")
+    if args.one_wind_per_map and args.wind_speeds:
+        raise ValueError("--one-wind-per-map and --wind-speeds are mutually exclusive")
     planners = _resolve_planners(args.planners)
     if args.list_planners:
         for name in planners:
@@ -789,9 +1346,22 @@ def main(argv: list[str] | None = None) -> int:
                 f"objective={definition.objective:<6} guidance={definition.guidance}"
             )
         return 0
-    if any(PLANNERS[name].requires_model for name in planners):
-        args.model = str(resolve_model_path(args.model))
-        print(f"CNN checkpoint: {args.model}")
+    full_model_planners = {
+        name
+        for name in planners
+        if PLANNERS[name].requires_model and name != "cnn_rrt_star_no_wind"
+    }
+    if full_model_planners:
+        args.model = str(resolve_model_path(args.model, required_masked_channels=()))
+        print(f"CNN checkpoint: {args.model}", flush=True)
+    if "cnn_rrt_star_no_wind" in planners:
+        args.no_wind_model = str(
+            resolve_model_path(
+                args.no_wind_model,
+                required_masked_channels=NO_WIND_CHANNELS,
+            )
+        )
+        print(f"No-wind CNN checkpoint: {args.no_wind_model}")
     if args.audit_only:
         return int(audit_planners(planners, args) > 0)
     if args.reference not in planners:
@@ -803,103 +1373,95 @@ def main(argv: list[str] | None = None) -> int:
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     runs_output = output.with_name(f"{output.stem}_runs{output.suffix}")
-    rng = np.random.RandomState(args.seed)
     rows: list[dict] = []
     run_records: list[dict] = []
 
-    print("Algorithms: " + ", ".join(PLANNERS[name].label for name in planners))
+    print(
+        "Algorithms: " + ", ".join(PLANNERS[name].label for name in planners),
+        flush=True,
+    )
     print(
         f"Cases={len(cases)}, endpoint pairs/case={args.pairs_per_map}, "
-        f"runs={args.runs}, steps={args.sample_steps}, stop={args.stop_policy}"
+        f"runs={args.runs}, workers={args.workers}, steps={args.sample_steps}, "
+        f"stop={args.stop_policy}",
+        flush=True,
     )
 
-    for case_index, (geometry_path, wind_path) in enumerate(cases):
-        with geometry_path.open(encoding="utf-8") as file:
-            buildings = json.load(file).get("buildings", [])
-        map_ = build_map(buildings, wind_path)
-        free_mask = map_.type_map.data == TYPES.FREE
-        clearance_field = distance_transform_edt(free_mask)
-        obstacle_density = float(
-            np.count_nonzero(map_.type_map.data == TYPES.OBSTACLE)
-            / map_.type_map.data.size
-        )
+    def collect_case(result) -> None:
+        case_index, case_rows, case_records, logs = result
+        geometry_path, wind_path = cases[case_index]
         print(
             f"[{case_index + 1}/{len(cases)}] "
             f"{geometry_path.stem}/{wind_path.stem}"
         )
+        for line in logs:
+            print(line)
+        rows.extend(case_rows)
+        run_records.extend(case_records)
+        rows.sort(key=lambda row: row["scenario"])
+        run_records.sort(
+            key=lambda row: (row["scenario"], row["planner"], row["run"])
+        )
+        _write_csv_records(output, rows)
+        _write_csv_records(runs_output, run_records)
 
-        for pair_index in range(args.pairs_per_map):
-            endpoints = generate_sg_pair(map_, rng)
-            if endpoints is None:
-                print(f"  pair {pair_index}: endpoint generation failed")
-                continue
-            start, goal = endpoints
-            scenario = (
-                f"{geometry_path.stem}__{wind_path.stem}_pair_{pair_index:03d}"
+    if args.workers == 1:
+        for case_index, (geometry_path, wind_path) in enumerate(cases):
+            collect_case(
+                _run_case(
+                    case_index, geometry_path, wind_path, planners, args
+                )
             )
-            scenario_seed = args.seed + case_index * 100_000 + pair_index * 100
-            row = {
-                "map": geometry_path.stem,
-                "wind": wind_path.stem,
-                "scenario": scenario,
-                "start": str(start),
-                "goal": str(goal),
-                "obstacle_density": obstacle_density,
-                "straight_distance": math.dist(start, goal),
-                "sample_steps": args.sample_steps,
-                "stop_policy": args.stop_policy,
-            }
-
-            for planner_name in planners:
-                definition = PLANNERS[planner_name]
-                repeats = 1 if definition.deterministic else args.runs
-                current_records = [
-                    run_planner(
-                        planner_name,
-                        lambda name=planner_name: make_planner(
-                            name, map_, start, goal, args
-                        ),
-                        map_,
-                        clearance_field,
-                        run_index,
-                        scenario_seed + run_index,
-                        args.fail_fast,
-                    )
-                    for run_index in range(repeats)
-                ]
-                for record in current_records:
-                    record.update(
-                        {
-                            "map": geometry_path.stem,
-                            "wind": wind_path.stem,
-                            "scenario": scenario,
-                            "start": str(start),
-                            "goal": str(goal),
-                            "obstacle_density": obstacle_density,
-                            "straight_distance": math.dist(start, goal),
-                        }
-                    )
-                run_records.extend(current_records)
-                aggregate = _aggregate_runs(current_records)
-                row.update(
-                    {
-                        f"{planner_name}_{key}": value
-                        for key, value in aggregate.items()
-                    }
+    else:
+        with ProcessPoolExecutor(max_workers=args.workers) as executor:
+            futures = [
+                executor.submit(
+                    _run_case,
+                    case_index,
+                    geometry_path,
+                    wind_path,
+                    planners,
+                    args,
                 )
-                status = "OK" if aggregate["ok"] else "FAIL"
-                energy = aggregate.get("energy")
-                print(
-                    f"  pair {pair_index} {definition.label:<23} {status:<4} "
-                    + (f"E={energy:.2f}" if energy is not None else "")
+                for case_index, (geometry_path, wind_path) in enumerate(cases)
+            ]
+            pending = set(futures)
+            completed = 0
+            started_at = time.monotonic()
+            print(
+                f"Workers started: {min(args.workers, len(cases))} active, "
+                f"{len(cases)} maps queued. A map reports only after all of its "
+                "planner runs finish.",
+                flush=True,
+            )
+            while pending:
+                done, pending = wait(
+                    pending,
+                    timeout=args.progress_interval,
+                    return_when=FIRST_COMPLETED,
                 )
-
-            rows.append(row)
-            _write_csv_records(output, rows)
-            _write_csv_records(runs_output, run_records)
+                if not done:
+                    elapsed = time.monotonic() - started_at
+                    active = min(args.workers, len(pending))
+                    print(
+                        f"[heartbeat {elapsed / 60.0:.1f} min] "
+                        f"maps completed={completed}/{len(cases)}, "
+                        f"workers active={active}, pending={len(pending)}",
+                        flush=True,
+                    )
+                    continue
+                for future in done:
+                    collect_case(future.result())
+                    completed += 1
 
     summary = build_summary(rows, planners)
-    pairwise = build_pairwise_table(rows, planners, args.reference)
+    pairwise = build_pairwise_table(
+        rows,
+        planners,
+        args.reference,
+        bootstrap_samples=args.bootstrap_samples,
+        bootstrap_seed=args.seed,
+    )
     tests = build_paired_tests(rows, planners, args.reference)
     outputs = {
         output: rows,
@@ -919,7 +1481,8 @@ def main(argv: list[str] | None = None) -> int:
         },
         "metric_note": (
             "Success uses all attempts; path metrics use successful runs. "
-            "Pairwise tables use the per-method intersection with the reference."
+            "Pairwise tables use each method's intersection with the reference. "
+            "Paired 95% confidence intervals resample maps as independent clusters."
         ),
     }
     metadata_path = output.with_name(f"{output.stem}_metadata.json")

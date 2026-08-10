@@ -1,0 +1,10 @@
+﻿metric,planner,reference,n_maps,n_scenarios,analysis_unit,mean_paired_difference,matched_rank_biserial,wilcoxon_statistic,p_raw,p_holm
+energy,RRT*,CNN-RRT*,30,90,map mean (paired),315.4004786864709,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+energy,Energy-RRT*,CNN-RRT*,30,90,map mean (paired),274.52100507121,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+energy,Energy-Frontier-RRT*,CNN-RRT*,30,90,map mean (paired),153.77351122760876,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+length,RRT*,CNN-RRT*,30,90,map mean (paired),12.812213014237784,0.9483870967741935,12.0,1.30385160446167e-07,1.30385160446167e-07
+length,Energy-RRT*,CNN-RRT*,30,90,map mean (paired),18.344256893802925,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+length,Energy-Frontier-RRT*,CNN-RRT*,30,90,map mean (paired),9.778545263425112,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+search_time,RRT*,CNN-RRT*,30,90,map mean (paired),-405.4100897746292,-1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+search_time,Energy-RRT*,CNN-RRT*,30,90,map mean (paired),-401.42279815518776,-1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+search_time,Energy-Frontier-RRT*,CNN-RRT*,30,90,map mean (paired),-382.2701449799972,-1.0,0.0,1.862645149230957e-09,5.587935447692871e-09

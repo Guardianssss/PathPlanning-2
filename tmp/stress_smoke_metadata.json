@@ -1,0 +1,67 @@
+{
+  "arguments": {
+    "geometry": [
+      "3D/fluent_batch/geometry_sparse",
+      "3D/fluent_batch/geometry_normal",
+      "3D/fluent_batch/geometry_dense"
+    ],
+    "wind": "3D/fluent_batch/wind_fields",
+    "wind_speeds": [
+      5
+    ],
+    "one_wind_per_map": false,
+    "model": "auto",
+    "no_wind_model": "auto",
+    "map_list": "3D/benchmark_results/test_maps_30.txt",
+    "planners": [
+      "rrt"
+    ],
+    "reference": "rrt",
+    "num_maps": 1,
+    "pairs_per_map": 1,
+    "runs": 1,
+    "workers": 1,
+    "torch_threads": 1,
+    "sample_steps": 80,
+    "stop_policy": "first",
+    "max_dist": 5.0,
+    "goal_rate": 0.05,
+    "gamma": 50.0,
+    "cnn_rate": 0.6,
+    "frontier_rate": 0.2,
+    "global_rate": 0.15,
+    "candidates": 30,
+    "queue_size": 6,
+    "stagnation_steps": 100,
+    "stagnation_global_rate": 0.3,
+    "wind_scale": 1.3,
+    "wind_rotation_deg": 0.0,
+    "wind_estimate_scale": 1.0,
+    "wind_estimate_rotation_deg": 30.0,
+    "wind_estimate_noise": 0.1,
+    "wind_noise_correlation": 2.0,
+    "endpoint_min_distance": 80.0,
+    "endpoint_max_distance": null,
+    "endpoint_min_height_delta": 0.0,
+    "endpoint_max_height_delta": null,
+    "device": "cpu",
+    "no_faiss": false,
+    "seed": 42,
+    "bootstrap_samples": 100,
+    "fail_fast": false,
+    "list_planners": false,
+    "audit_only": false,
+    "output": "tmp/stress_smoke.csv"
+  },
+  "planners": {
+    "rrt": {
+      "label": "RRT",
+      "family": "sampling",
+      "objective": "length",
+      "guidance": "uniform + goal",
+      "deterministic": false,
+      "requires_model": false
+    }
+  },
+  "metric_note": "Success uses all attempts; path metrics use successful runs. Pairwise tables use each method's intersection with the reference. Paired 95% confidence intervals resample maps as independent clusters."
+}

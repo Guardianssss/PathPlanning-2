@@ -19,7 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
-    CHANNEL_NAMES, FEATURE_VERSION, N_CHANNELS, PatchCNN3D,
+    CHANNEL_NAMES, FEATURE_VERSION, NO_WIND_CHANNELS, N_CHANNELS, PatchCNN3D,
 )
 
 
@@ -119,6 +119,7 @@ class StreamingShardDataset(IterableDataset):
         shuffle: bool,
         seed: int,
         quality_keep: tuple[float, float, float] | None = None,
+        masked_channels: tuple[int, ...] = (),
     ):
         super().__init__()
         if not paths:
@@ -128,6 +129,9 @@ class StreamingShardDataset(IterableDataset):
         self.shuffle = shuffle
         self.seed = int(seed)
         self.quality_keep = quality_keep
+        if any(index < 0 or index >= N_CHANNELS for index in masked_channels):
+            raise ValueError("masked channel indices are out of range")
+        self.masked_channels = tuple(sorted(set(masked_channels)))
         self.epoch = 0
 
     def set_epoch(self, epoch: int) -> None:
@@ -169,6 +173,10 @@ class StreamingShardDataset(IterableDataset):
                     patch = features[index]
                     if self.augment:
                         patch = augment_patch(patch, rng)
+                    elif self.masked_channels:
+                        patch = patch.copy()
+                    if self.masked_channels:
+                        patch[list(self.masked_channels)] = 0.0
                     yield (
                         torch.from_numpy(patch),
                         torch.tensor(labels[index], dtype=torch.float32),
@@ -254,6 +262,14 @@ def parse_args():
     )
     parser.add_argument("--log-every", type=int, default=200)
     parser.add_argument("--no-augment", action="store_true")
+    parser.add_argument(
+        "--no-wind-channels",
+        action="store_true",
+        help=(
+            "Ablation: zero wind_x, wind_y, wind_z, and wind_goal_alignment "
+            "during both training and validation while retaining the 12-channel architecture."
+        ),
+    )
     parser.add_argument("--seed", type=int, default=42)
     return parser.parse_args()
 
@@ -274,6 +290,10 @@ def main():
     if tuple(feature_config.get("channel_names", ())) != CHANNEL_NAMES:
         raise ValueError("Dataset channel order is incompatible with this trainer.")
     patch_size = int(feature_config["patch_size"])
+    masked_channel_names = NO_WIND_CHANNELS if args.no_wind_channels else ()
+    masked_channel_indices = tuple(
+        CHANNEL_NAMES.index(name) for name in masked_channel_names
+    )
     train_paths = sorted((root / "train").glob("shard-*.npz"))
     val_paths = sorted((root / "val").glob("shard-*.npz"))
     if not train_paths or not val_paths:
@@ -291,9 +311,14 @@ def main():
         shuffle=True,
         seed=args.seed,
         quality_keep=quality_keep,
+        masked_channels=masked_channel_indices,
     )
     val_set = StreamingShardDataset(
-        val_paths, augment=False, shuffle=False, seed=args.seed
+        val_paths,
+        augment=False,
+        shuffle=False,
+        seed=args.seed,
+        masked_channels=masked_channel_indices,
     )
     loader_options = {
         "batch_size": args.batch_size,
@@ -316,6 +341,8 @@ def main():
         f"streaming shards: train={len(train_paths)} ({train_stats.sample_count} samples), "
         f"val={len(val_paths)} ({val_stats.sample_count} samples), device={device}"
     )
+    if masked_channel_names:
+        print("ablation masked channels: " + ", ".join(masked_channel_names))
     if quality_keep is not None:
         print(
             "quality balancing: "
@@ -387,6 +414,7 @@ def main():
                     "patch_size": patch_size,
                     "wind_reference_speed": float(feature_config["wind_reference_speed"]),
                     "architecture": "center_context_patchcnn3d_v1",
+                    "masked_channels": list(masked_channel_names),
                 },
                 "training_config": vars(args), "best_epoch": epoch,
                 "best_val_pr_auc": pr_auc, "best_val_roc_auc": roc_auc,

@@ -18,6 +18,7 @@ from python_motion_planning.common.wind.uav_energy_3d import DEFAULT_UAV_ENERGY_
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
     CHANNEL_NAMES,
     FEATURE_VERSION,
+    NO_WIND_CHANNELS,
     N_CHANNELS,
     PatchCNN3D,
     PatchFeatureExtractor3D,
@@ -86,13 +87,41 @@ def test_12_channel_semantics_and_patch_shape():
     assert extractor.extract_patch(*point).shape == (12, 9, 9, 9)
 
 
-@pytest.mark.parametrize("patch_size", [9, 12, 15])
+def test_no_wind_extractor_masks_only_wind_channels():
+    map_ = make_map(9, wind=(15.0, 5.0, -2.0))
+    extractor = PatchFeatureExtractor3D(
+        patch_size=9,
+        wind_reference_speed=15.0,
+        masked_channels=NO_WIND_CHANNELS,
+    )
+    features = extractor.build_full_features(map_, (1, 4, 4), (8, 4, 4))
+    masked_indices = [CHANNEL_NAMES.index(name) for name in NO_WIND_CHANNELS]
+    assert np.all(features[masked_indices] == 0.0)
+    assert features[CHANNEL_NAMES.index("traversable"), 4, 4, 4] == 1.0
+    assert features[CHANNEL_NAMES.index("goal_dx"), 4, 4, 4] > 0.0
+    assert extractor.feature_config["masked_channels"] == list(NO_WIND_CHANNELS)
+
+
+@pytest.mark.parametrize("patch_size", [3, 6, 9, 12, 15])
 def test_model_accepts_all_supported_patch_sizes(patch_size):
     torch = pytest.importorskip("torch")
     model = PatchCNN3D(N_CHANNELS, patch_size).eval()
     with torch.inference_mode():
         output = model(torch.zeros(2, N_CHANNELS, patch_size, patch_size, patch_size))
     assert tuple(output.shape) == (2, 1)
+
+
+@pytest.mark.parametrize("patch_size", [3, 6])
+def test_small_patch_extractors_preserve_requested_shape(patch_size):
+    map_ = make_map(9)
+    extractor = PatchFeatureExtractor3D(patch_size=patch_size)
+    extractor.build_full_features(map_, (1, 1, 1), (7, 7, 7))
+    assert extractor.extract_patch(0, 0, 0).shape == (
+        N_CHANNELS,
+        patch_size,
+        patch_size,
+        patch_size,
+    )
 
 
 def test_rotation_augmentation_transforms_vector_channels(monkeypatch):
@@ -154,3 +183,28 @@ def test_checkpoint_initializes_energy_cnn_rrt_end_to_end(tmp_path):
     assert info["cost"] == pytest.approx(
         DEFAULT_UAV_ENERGY_MODEL_3D.path_energy(path, map_), rel=1e-9
     )
+
+
+def test_candidate_ranking_ablation_is_seeded_and_preserves_cnn_order(tmp_path):
+    torch = pytest.importorskip("torch")
+    model = PatchCNN3D(N_CHANNELS, 9)
+    checkpoint = tmp_path / "model.pt"
+    torch.save({
+        "state_dict": model.state_dict(),
+        "model_config": {
+            "feature_version": FEATURE_VERSION,
+            "channel_names": list(CHANNEL_NAMES), "in_channels": N_CHANNELS,
+            "patch_size": 9, "wind_reference_speed": 15.0,
+        },
+    }, checkpoint)
+    common = {
+        "model_path": checkpoint, "map_": make_map(9),
+        "start": (1, 1, 1), "goal": (7, 7, 7),
+        "max_sample_step": 2, "use_faiss": False,
+    }
+    logits = np.asarray([0.1, 0.9, 0.2, 0.4])
+    cnn = CNNRRTStar3D(**common, ranking_mode="cnn")
+    random_a = CNNRRTStar3D(**common, ranking_mode="random", ranking_seed=17)
+    random_b = CNNRRTStar3D(**common, ranking_mode="random", ranking_seed=17)
+    assert cnn._rank_candidate_indices(logits).tolist() == [1, 3, 2, 0]
+    assert random_a._rank_candidate_indices(logits).tolist() == random_b._rank_candidate_indices(logits).tolist()

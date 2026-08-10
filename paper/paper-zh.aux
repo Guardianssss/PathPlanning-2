@@ -29,20 +29,20 @@
 \newlabel{sec:related_cn}{{2}{2}{}{section.2}{}}
 \@writefile{toc}{\contentsline {subsection}{\numberline {2.1}采样式与飞行可行性规划}{2}{}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {2.2}群智能与元启发式规划}{2}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}风场感知与能耗感知规划}{2}{}\protected@file@percent }
 \citation{ref_neur}
 \citation{ref_narrt}
 \citation{ref_mpnrrt}
 \citation{ref_pqn}
 \citation{ref_mamba}
 \citation{ref_grpomdp}
-\@writefile{toc}{\contentsline {subsection}{\numberline {2.3}风场感知与能耗感知规划}{3}{}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {2.4}学习增强路径规划}{3}{}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {3}方法}{3}{}\protected@file@percent }
 \newlabel{sec:method}{{3}{3}{}{section.3}{}}
 \@writefile{toc}{\contentsline {subsection}{\numberline {3.1}问题定义与方法概述}{3}{}\protected@file@percent }
 \newlabel{sec:formulation_cn}{{3.1}{3}{}{subsection.3.1}{}}
 \newlabel{eq:path_objective_cn}{{1}{3}{}{equation.1}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}风场感知能量代价模型}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}风场感知能量代价模型}{3}{}\protected@file@percent }
 \newlabel{eq:wind_decomp_cn}{{2}{4}{}{equation.2}{}}
 \newlabel{eq:energy_cn}{{3}{4}{}{equation.3}{}}
 \@writefile{toc}{\contentsline {subsection}{\numberline {3.3}3D PatchCNN 采样引导}{4}{}\protected@file@percent }
@@ -50,13 +50,13 @@
 \@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces 目标条件化三维特征体的 12 个通道。}}{4}{}\protected@file@percent }
 \providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
 \newlabel{tab:features_cn}{{1}{4}{}{table.1}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.2}网络架构}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.2}网络架构}{4}{}\protected@file@percent }
 \@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces 3D PatchCNN 网络结构。}}{5}{}\protected@file@percent }
 \newlabel{tab:network_cn}{{2}{5}{}{table.2}{}}
 \@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.3}能量教师与数据集构建}{5}{}\protected@file@percent }
 \newlabel{eq:teacher_heuristic_cn}{{4}{5}{}{equation.4}{}}
 \newlabel{eq:training_loss_cn}{{5}{5}{}{equation.5}{}}
-\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.4}与 RRT* 的集成}{6}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {3.3.4}与 RRT* 的集成}{5}{}\protected@file@percent }
 \@writefile{toc}{\contentsline {subsection}{\numberline {3.4}总体算法}{6}{}\protected@file@percent }
 \@writefile{loa}{\contentsline {algocf}{\numberline {1}{\ignorespaces 保留探索能力的 CNNRRTStar3D}}{6}{}\protected@file@percent }
 \newlabel{alg:cnnrrt_cn}{{1}{6}{}{algocf.1}{}}
@@ -80,35 +80,43 @@
 \newlabel{tab:benchmark_cn}{{5}{9}{}{table.5}{}}
 \@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces 各对比算法相对 CNN-RRT* 的地图级配对 Wilcoxon 检验。差值定义为“对比算法减 CNN-RRT*”，$r_{\mathrm  {rb}}$ 为配对秩二列相关系数。每行的 270 个场景聚合为 30 个独立地图均值，$p_{\mathrm  {H}}$ 为每项指标内 6 次比较的 Holm 校正结果。}}{9}{}\protected@file@percent }
 \newlabel{tab:paired_tests_cn}{{6}{9}{}{table.6}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}建筑密度与风速泛化}{9}{}\protected@file@percent }
-\newlabel{sec:stratified_results_cn}{{4.4}{9}{}{subsection.4.4}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces 按建筑密度分层的结果。数值为共同成功场景均值；$\Delta $ 为 CNN-RRT* 相对 RRT* 的场景配对均值。}}{10}{}\protected@file@percent }
-\newlabel{tab:density_results_cn}{{7}{10}{}{table.7}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces 按入口参考风速分层的结果。R/C 表示标准 RRT*/CNN-RRT*；路径指标使用共同成功场景。}}{10}{}\protected@file@percent }
-\newlabel{tab:wind_results_cn}{{8}{10}{}{table.8}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}路径特征与能耗分解}{10}{}\protected@file@percent }
-\newlabel{sec:energy_decomposition_cn}{{4.5}{10}{}{subsection.4.5}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces 270 个共同成功场景中的配对路径特征均值。风暴露为沿航迹逆风或侧风幅值对飞行时间的积分。}}{10}{}\protected@file@percent }
-\newlabel{tab:energy_decomposition_cn}{{9}{10}{}{table.9}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}已完成控制实验与计划组件消融}{11}{}\protected@file@percent }
-\newlabel{sec:ablation_plan_cn}{{4.6}{11}{}{subsection.4.6}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {10}{\ignorespaces 已完成控制实验与剩余消融框架。尚未运行的结果单元标记为“待实验”。}}{11}{}\protected@file@percent }
-\newlabel{tab:ablation_plan_cn}{{10}{11}{}{table.10}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.7}计划开展的敏感性与压力测试}{11}{}\protected@file@percent }
-\newlabel{sec:stress_plan_cn}{{4.7}{11}{}{subsection.4.7}{}}
-\@writefile{toc}{\contentsline {subsection}{\numberline {4.8}本章小结}{11}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}与引导型 RRT* 基线的首次解比较}{9}{}\protected@file@percent }
+\newlabel{sec:guided_first_solution_cn}{{4.4}{9}{}{subsection.4.4}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces 90 个匹配场景上的首次可行解比较。成功率基于每种算法全部 270 次运行；路径指标为至少一次成功场景的场景均值 $\pm $ 标准差；采样数表示首次形成可行解的迭代次数。}}{10}{}\protected@file@percent }
+\newlabel{tab:guided_first_solution_cn}{{7}{10}{}{table.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.5}建筑密度与风速泛化}{10}{}\protected@file@percent }
+\newlabel{sec:stratified_results_cn}{{4.5}{10}{}{subsection.4.5}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces 按建筑密度分层的结果。数值为共同成功场景均值；$\Delta $ 为 CNN-RRT* 相对 RRT* 的场景配对均值。}}{10}{}\protected@file@percent }
+\newlabel{tab:density_results_cn}{{8}{10}{}{table.8}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces 按入口参考风速分层的结果。R/C 表示标准 RRT*/CNN-RRT*；路径指标使用共同成功场景。}}{11}{}\protected@file@percent }
+\newlabel{tab:wind_results_cn}{{9}{11}{}{table.9}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.6}路径特征与能耗分解}{11}{}\protected@file@percent }
+\newlabel{sec:energy_decomposition_cn}{{4.6}{11}{}{subsection.4.6}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {10}{\ignorespaces 270 个共同成功场景中的配对路径特征均值。风暴露为沿航迹逆风或侧风幅值对飞行时间的积分。}}{11}{}\protected@file@percent }
+\newlabel{tab:energy_decomposition_cn}{{10}{11}{}{table.10}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.7}控制实验与组件消融}{11}{}\protected@file@percent }
+\newlabel{sec:ablation_plan_cn}{{4.7}{11}{}{subsection.4.7}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {11}{\ignorespaces 控制实验与五项组件消融。能耗和搜索时间为成功场景上的均值 $\pm $ 标准差（Energy-RRT* 的 $n=88$，其余变体的 $n=90$）；成功率基于全部 90 次尝试。}}{12}{}\protected@file@percent }
+\newlabel{tab:ablation_plan_cn}{{11}{12}{}{table.11}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.8}Patch 尺寸敏感性}{12}{}\protected@file@percent }
+\newlabel{sec:patch_sensitivity_cn}{{4.8}{12}{}{subsection.4.8}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {12}{\ignorespaces 匹配的 Patch 尺寸敏感性。能耗、长度和搜索时间为 270 个场景的场景级均值 $\pm $ 标准差；验证 PR-AUC 仅作为模型选择诊断。$\Delta E$ 为场景级相对变化先在地图内平均、再跨 30 个地图汇总的配对估计，$p_{\mathrm  H,E}$ 基于地图均值；其余窗口均与预设主配置 $9^3$ 比较，四项计划对照在指标内采用 Holm 校正。}}{12}{}\protected@file@percent }
+\newlabel{tab:patch_sensitivity_cn}{{12}{12}{}{table.12}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.9}其余敏感性与压力测试}{13}{}\protected@file@percent }
+\newlabel{sec:stress_plan_cn}{{4.9}{13}{}{subsection.4.9}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.10}本章小结}{13}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}讨论}{13}{}\protected@file@percent }
+\newlabel{sec:discussion_cn}{{5}{13}{}{section.5}{}}
 \bibcite{ref3}{1}
 \bibcite{ref4}{2}
 \bibcite{ref5}{3}
 \bibcite{ref_beta}{4}
-\@writefile{toc}{\contentsline {section}{\numberline {5}讨论}{12}{}\protected@file@percent }
-\newlabel{sec:discussion_cn}{{5}{12}{}{section.5}{}}
-\@writefile{toc}{\contentsline {section}{\numberline {6}结论}{12}{}\protected@file@percent }
-\newlabel{sec:conclusion}{{6}{12}{}{section.6}{}}
 \bibcite{ref_errt}{5}
 \bibcite{ref_ocr}{6}
 \bibcite{ref_neur}{7}
 \bibcite{ref_fcrrt}{8}
+\@writefile{toc}{\contentsline {section}{\numberline {6}结论}{14}{}\protected@file@percent }
+\newlabel{sec:conclusion}{{6}{14}{}{section.6}{}}
 \bibcite{ref_biapf}{9}
 \bibcite{ref_abq}{10}
 \bibcite{ref_mscpso}{11}
@@ -130,4 +138,4 @@
 \bibcite{ref_bdiprrt}{27}
 \bibcite{ref_mpnrrt}{28}
 \bibcite{ref_grpomdp}{29}
-\gdef \@abspage@last{14}
+\gdef \@abspage@last{16}

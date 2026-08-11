@@ -1,0 +1,69 @@
+{
+  "paper": {
+    "title": "Neural RRT*: Learning-Based Optimal Path Planning",
+    "venue": "IEEE Transactions on Automation Science and Engineering 17(4), 2020",
+    "doi": "10.1109/TASE.2020.2976560",
+    "source_type": "pdf",
+    "language": "en",
+    "source_path": "C:/Users/15737/Zotero/storage/JJGD54YQ/Wang 等 - 2020 - Neural RRT learning-based optimal path planning.pdf"
+  },
+  "blocks": [
+    {"id":"S001","page":1,"type":"paragraph","order":1,"original_text":"RRT limitations and CNN-generated nonuniform sampling from A* cases.","translation":"RRT 初始解敏感、收敛慢；NRRT* 学习 A* 案例的非均匀采样分布。","bbox":null,"confidence":"high","refs":[],"insert_after":null},
+    {"id":"S002","page":2,"type":"paragraph","order":2,"original_text":"A*-RRT* preprocessing cost and clearance/step-size sensitivity.","translation":"A*-RRT* 的 A* 预处理昂贵，且路径随净空和步长改变。","bbox":null,"confidence":"high","refs":["F001","F002"],"insert_after":"S001"},
+    {"id":"S003","page":3,"type":"paragraph","order":3,"original_text":"Three stated contributions: conditional CNN, NRRT*, and theoretical guarantees.","translation":"三项贡献：条件化 CNN、NRRT*、概率完备性与渐近最优性论证。","bbox":null,"confidence":"high","refs":[],"insert_after":"S002"},
+    {"id":"S004","page":4,"type":"paragraph","order":4,"original_text":"Uniform RRT sampling, nearest, steer, collision checking, and insertion.","translation":"RRT 的均匀采样、最近节点、转向、碰撞检测与插入流程。","bbox":null,"confidence":"high","refs":["A001"],"insert_after":"S003"},
+    {"id":"S005","page":4,"type":"paragraph","order":5,"original_text":"RRT* ChooseParent and Rewire procedures.","translation":"RRT* 的最优父节点选择与邻域重连。","bbox":null,"confidence":"high","refs":["A001"],"insert_after":"S004"},
+    {"id":"S006","page":4,"type":"paragraph","order":6,"original_text":"Map/start/goal image encoding plus clearance and step-size conditions.","translation":"地图、起终点图像编码与净空、步长条件输入。","bbox":null,"confidence":"high","refs":["F003"],"insert_after":"S005"},
+    {"id":"S007","page":5,"type":"paragraph","order":7,"original_text":"ResNet50, ASPP, feature concatenation, and fully convolutional decoding.","translation":"ResNet50、ASPP、属性特征融合与全卷积解码。","bbox":null,"confidence":"high","refs":["F003"],"insert_after":"S006"},
+    {"id":"S008","page":5,"type":"paragraph","order":8,"original_text":"Pixelwise cross-entropy and reconstruction loss.","translation":"逐像素交叉熵与重建损失。","bbox":null,"confidence":"high","refs":[],"insert_after":"S007"},
+    {"id":"S009","page":5,"type":"paragraph","order":9,"original_text":"Uniform/nonuniform mixture with alpha=0.5.","translation":"均匀/非均匀混合采样，alpha 固定为 0.5。","bbox":null,"confidence":"high","refs":["A002"],"insert_after":"S008"},
+    {"id":"S010","page":6,"type":"paragraph","order":10,"original_text":"Reject predicted values below 0.5; Rand()>0.5 selects neural sampling.","translation":"预测值低于 0.5 时拒绝；Rand()>0.5 选择神经采样。","bbox":null,"confidence":"high","refs":["A002"],"insert_after":"S009"},
+    {"id":"S011","page":6,"type":"paragraph","order":11,"original_text":"Only the sampling technique differs from RRT*.","translation":"NRRT* 与 RRT* 的差别只有采样技术。","bbox":null,"confidence":"high","refs":["A002"],"insert_after":"S010"},
+    {"id":"S012","page":6,"type":"paragraph","order":12,"original_text":"Uniform component preserves coverage; RRT* operations preserve the asymptotic-optimality argument.","translation":"均匀分量保持覆盖，其余 RRT* 操作维持理论保证。","bbox":null,"confidence":"high","refs":[],"insert_after":"S011"},
+    {"id":"S013","page":6,"type":"paragraph","order":13,"original_text":"5576 maps, 16 parameter combinations, 12 pairs, 1,070,592 images.","translation":"5576 张地图、16 种参数组合、每组合 12 对起终点，共 1,070,592 张图。","bbox":null,"confidence":"high","refs":["T001"],"insert_after":"S012"},
+    {"id":"S014","page":6,"type":"paragraph","order":14,"original_text":"A* label widened to three pixels; approximately 50 ms inference.","translation":"A* 标签扩张至 3 像素宽；报告推理约 50 ms。","bbox":null,"confidence":"high","refs":["T001"],"insert_after":"S013"},
+    {"id":"S015","page":6,"type":"paragraph","order":15,"original_text":"Clearance experiment compares NRRT*, RRT*, and IRRT* on two maps.","translation":"净空实验在两张地图上比较 NRRT*、RRT* 和 IRRT*。","bbox":null,"confidence":"high","refs":["F004","F005","T002"],"insert_after":"S014"},
+    {"id":"S016","page":7,"type":"paragraph","order":16,"original_text":"Uniform samples bridge false-positive or disconnected neural regions.","translation":"均匀样本跨越神经预测中的误检和断裂区域。","bbox":null,"confidence":"high","refs":["F004"],"insert_after":"S015"},
+    {"id":"S017","page":7,"type":"paragraph","order":17,"original_text":"CPU+GPU time and node count are the evaluation metrics.","translation":"评价指标为 CPU+GPU 时间和节点数。","bbox":null,"confidence":"high","refs":["F005","T002"],"insert_after":"S016"},
+    {"id":"S018","page":8,"type":"paragraph","order":18,"original_text":"NRRT* usually performs best; disconnected predictions motivate adaptive alpha.","translation":"NRRT* 总体最佳；预测断裂暴露出自适应 alpha 的需要。","bbox":null,"confidence":"high","refs":["F005","T002","T003"],"insert_after":"S017"},
+    {"id":"S019","page":9,"type":"paragraph","order":19,"original_text":"Step size is the A* search range and changes training labels.","translation":"步长是 A* 搜索范围，会改变训练标签。","bbox":null,"confidence":"high","refs":["F006","F007"],"insert_after":"S018"},
+    {"id":"S020","page":9,"type":"paragraph","order":20,"original_text":"Matched NRRT* variants improve speed; mismatched NRRT*-1 can lose to IRRT*.","translation":"条件匹配的 NRRT* 更快；失配的 NRRT*-1 可能不如 IRRT*。","bbox":null,"confidence":"high","refs":["F007"],"insert_after":"S019"},
+    {"id":"S021","page":10,"type":"paragraph","order":21,"original_text":"Conclusion on conditional learned nonuniform sampling.","translation":"条件化学习非均匀采样的总结。","bbox":null,"confidence":"high","refs":[],"insert_after":"S020"},
+    {"id":"S022","page":10,"type":"note","order":22,"original_text":"Evidence-boundary synthesis.","translation":"未包含真实机器人、三维、关键消融或更广泛学习基线。","bbox":null,"confidence":"high","refs":[],"insert_after":"S021"}
+  ],
+  "pages": [
+    {"page":1,"block_ids":["S001"]},
+    {"page":2,"block_ids":["S002","F001","F002"]},
+    {"page":3,"block_ids":["S003","A001"]},
+    {"page":4,"block_ids":["S004","S005","S006","F003"]},
+    {"page":5,"block_ids":["S007","S008","S009","A002"]},
+    {"page":6,"block_ids":["S010","S011","S012","S013","S014","S015","T001"]},
+    {"page":7,"block_ids":["S016","S017","F004","T002"]},
+    {"page":8,"block_ids":["S018","F005","F006"]},
+    {"page":9,"block_ids":["S019","S020","F007","T003"]},
+    {"page":10,"block_ids":["S021","S022"]},
+    {"page":11,"block_ids":[]}
+  ],
+  "figures": [
+    {"id":"F001","page":2,"caption_id":"C001","image_path":"assets/fig1_astar_cost.png","bbox":[75,75,505,405],"placement_hint":"near_first_mention","placed_after":"S002","alt_text":"A* time cost versus step and map size"},
+    {"id":"F002","page":2,"caption_id":"C002","image_path":"assets/fig2_probability_constraints.png","bbox":[75,420,505,990],"placement_hint":"near_first_mention","placed_after":"S002","alt_text":"Optimal path distributions under clearance and step-size changes"},
+    {"id":"A001","page":3,"caption_id":null,"image_path":"assets/algorithm1_rrtstar.png","bbox":[510,85,945,420],"placement_hint":"near_method","placed_after":"S003","alt_text":"RRT star pseudocode"},
+    {"id":"F003","page":4,"caption_id":"C003","image_path":"assets/fig3_cnn_architecture.png","bbox":[75,85,950,435],"placement_hint":"near_first_mention","placed_after":"S006","alt_text":"CNN architecture fusing map, step size, and clearance"},
+    {"id":"A002","page":5,"caption_id":null,"image_path":"assets/algorithm2_nrrtstar.png","bbox":[510,85,945,520],"placement_hint":"near_method","placed_after":"S009","alt_text":"NRRT star pseudocode"},
+    {"id":"T001","page":6,"caption_id":null,"image_path":"assets/table1_training_dataset.png","bbox":[550,75,925,245],"placement_hint":"near_training","placed_after":"S013","alt_text":"Training dataset parameter combinations"},
+    {"id":"F004","page":7,"caption_id":"C004","image_path":"assets/fig4_clearance_predictions.png","bbox":[75,75,925,610],"placement_hint":"near_results","placed_after":"S015","alt_text":"Predicted regions under four clearance settings"},
+    {"id":"T002","page":7,"caption_id":null,"image_path":"assets/table2_performance_improvement.png","bbox":[545,610,925,850],"placement_hint":"near_results","placed_after":"S017","alt_text":"NRRT star percentage improvement over RRT star and IRRT star"},
+    {"id":"F005","page":8,"caption_id":"C005","image_path":"assets/fig5_clearance_results.png","bbox":[75,80,925,485],"placement_hint":"near_results","placed_after":"S017","alt_text":"Time and node results under clearance changes"},
+    {"id":"F006","page":8,"caption_id":"C006","image_path":"assets/fig6_stepsize_predictions.png","bbox":[75,480,925,1005],"placement_hint":"near_results","placed_after":"S019","alt_text":"Predicted regions under A star step-size changes"},
+    {"id":"F007","page":9,"caption_id":"C007","image_path":"assets/fig7_stepsize_results.png","bbox":[75,75,925,585],"placement_hint":"near_results","placed_after":"S019","alt_text":"Time and node results under step-size changes"},
+    {"id":"T003","page":9,"caption_id":null,"image_path":"assets/table3_initial_path_length.png","bbox":[90,595,505,830],"placement_hint":"near_results","placed_after":"S018","alt_text":"Initial path lengths for three algorithms"}
+  ],
+  "glossary": [
+    {"term":"Neural RRT* (NRRT*)","translation":"神经 RRT*","note":"CNN-guided mixed sampling RRT*"},
+    {"term":"nonuniform sampler","translation":"非均匀采样器","note":"Thresholded rejection sampling on CNN output"},
+    {"term":"clearance","translation":"净空/安全间隙","note":"CNN condition C"},
+    {"term":"step size","translation":"步长","note":"A* search range in the reported step-size experiments"},
+    {"term":"probabilistic completeness","translation":"概率完备性","note":"Preserved by nonzero uniform sampling"},
+    {"term":"asymptotic optimality","translation":"渐近最优性","note":"Inherited from unchanged RRT* extension and rewiring"}
+  ]
+}

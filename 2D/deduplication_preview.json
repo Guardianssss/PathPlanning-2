@@ -1,0 +1,15 @@
+{
+  "input": "D:\\UAV\\PathPlanning-2\\datasets\\fluent_slices_2d",
+  "mode": "dry_run",
+  "comparison": "exact obstacle_map equality within case_id",
+  "keep_policy": "lowest",
+  "scanned_files": 2099,
+  "valid_files": 2099,
+  "case_count": 500,
+  "duplicate_case_count": 0,
+  "duplicate_file_count": 0,
+  "remaining_file_count": 2099,
+  "manifest_updated": false,
+  "errors": [],
+  "duplicates": []
+}

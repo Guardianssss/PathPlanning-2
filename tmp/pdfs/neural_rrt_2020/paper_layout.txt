@@ -1,0 +1,679 @@
+1748                                                   IEEE TRANSACTIONS ON AUTOMATION SCIENCE AND ENGINEERING, VOL. 17, NO. 4, OCTOBER 2020
+
+
+
+
+                   Neural RRT*: Learning-Based Optimal
+                              Path Planning
+       Jiankun Wang , Wenzheng Chi, Chenming Li, Chaoqun Wang , and Max Q.-H. Meng , Fellow, IEEE
+
+
+   Abstract— Rapidly random-exploring tree (RRT) and its                                                    I. I NTRODUCTION
+variants are very popular due to their ability to quickly and
+efficiently explore the state space. However, they suffer sensitivity
+to the initial solution and slow convergence to the optimal
+solution, which means that they consume a lot of memory and
+time to find the optimal path. It is critical to quickly find a short
+                                                                                 R      OBOTIC path planning is to plan a collision-free path
+                                                                                        for some specific tasks among a number of static or
+                                                                                 moving obstacles [1]. Many well-established algorithms have
+path in many applications such as the autonomous vehicle with                    been proposed to solve the path planning problems. The
+limited power/fuel. To overcome these limitations, we propose a                  artificial potential field (APF) method [2] utilizes a potential
+novel optimal path planning algorithm based on the convolutional                 function over the whole configuration space to direct the
+neural network (CNN), namely the neural RRT* (NRRT*). The
+NRRT* utilizes a nonuniform sampling distribution generated                      movement of the robot. However, it often ends up in a local
+from a CNN model. The model is trained using quantities                          minimum. The grid-based algorithms including the A* [3]
+of successful path planning cases. In this article, we use the                   and D* [4] can guarantee finding an optimal path if it exists.
+A* algorithm to generate the training data set consisting of                     Here, the generated optimal path is called “resolution optimal”
+the map information and the optimal path. For a given task,                      because the map discretization under different resolutions
+the proposed CNN model can predict the probability distribution
+of the optimal path on the map, which is used to guide the                       will lead to different optimal paths. But their time cost and
+sampling process. The time cost and memory usage of the planned                  memory usage increase exponentially with the map size and
+path are selected as the metric to demonstrate the effectiveness                 the dimensionality of the state space. The sampling-based
+and efficiency of the NRRT*. The simulation results reveal that                  algorithms, such as probabilistic roadmap (PRM) [5] and
+the NRRT* can achieve convincing performance compared with                       rapidly random-exploring tree (RRT) [6], have become very
+the state-of-the-art path planning algorithms.
+                                                                                 popular for efficiently solving high-dimensional and mul-
+   Note to Practitioners—The motivation of this article stems from               ticonstrained path planning problems. It is noted that the
+the need to develop a fast and efficient path planning algorithm                 sampling-based algorithms only provide a weaker form of
+for practical applications such as autonomous driving, warehouse                 completeness (also called probabilistic completeness) and the
+robot, and countless others. Sampling-based algorithms are                       generated paths are often nonoptimal. An essential factor in
+widely used in these areas due to their good scalability and
+high efficiency. However, the quality of the initial path is not                 determining the performance of the sampling-based planner is
+guaranteed and it takes much time to converge to the optimal                     the sampling distribution because all sampling-based planners
+path. To quickly obtain a high-quality initial path and accelerate               iteratively construct trees to connect samples drawn from the
+the convergence speed, we propose the NRRT*. It utilizes a                       given sampling distributions. Usually, planners probabilisti-
+nonuniform sampling distribution and achieves better perfor-                     cally or deterministically draw random state samples from a
+mance. The NRRT* can be also applied to other sampling-based
+algorithms for improved results in different applications.                       uniform distribution. Such a sampling strategy can guarantee
+                                                                                 the probabilistic completeness and asymptotic optimality [7].
+  Index Terms— Convolutional neural network (CNN), optimal                       However, due to environment types, clearance requirements,
+path planning, sampling-based path planning.
+                                                                                 robot dynamics, and other constraints, robots often work in the
+                                                                                 small subsets of the state space and drawing state samples in
+   Manuscript received September 3, 2019; revised November 28, 2019 and
+January 20, 2020; accepted February 23, 2020. Date of publication March 16,      the other parts of the state space is not necessary. For example,
+2020; date of current version October 6, 2020. This article was recommended      in environments with sparse obstacles, it is reasonable to bias
+for publication by Associate Editor M. Marcos and Editor Y. Ding upon            the samples toward the goal region because the final path will
+evaluation of the reviewers’ comments. This work was supported in part by
+the Hong Kong Innovation and Technology Commission (ITC) Innovation              be relatively straight. Therefore, the placement of the samples
+and Technology Support Programme (ITSP) Tier2 under Grant ITS/105/18FP           in these promising regions is closely related to the performance
+and in part by the Hong Kong ITC Midstream Research Programme                    of the sampling-based path planners.
+for Universities (MRP) under Grant MRP/011/18. (Corresponding author:
+Max Q.-H. Meng.)                                                                    In [8], Brunner et al. propose the A*-RRT* algorithm,
+   Jiankun Wang, Chenming Li, Chaoqun Wang, and Max Q.-H. Meng                   where an initial path generated from the A* algorithm is
+are with the Department of Electronic Engineering, The Chinese Uni-              used to guide the sampling process of the RRT* planner.
+versity of Hong Kong, Hong Kong, China (e-mail: jkwang@cuhk.edu.hk;
+licmjy@link.cuhk.edu.hk; cqwang@cuhk.edu.hk; max.meng@cuhk.edu.hk).              The convergence speed can be accelerated significantly as
+   Wenzheng Chi is with the School of Mechanical and Electric Engineering,       the A* algorithm always provides an optimal path. However,
+Soochow University, Suzhou 215021, China (e-mail: wzchi@suda.edu.cn).            as the map size or step size used in the search process
+   Color versions of one or more of the figures in this article are available
+online at http://ieeexplore.ieee.org.                                            increases, the A* algorithm consumes much more time and
+   Digital Object Identifier 10.1109/TASE.2020.2976560                           memory to find the optimal path, as shown in Fig. 1. It affects
+                       1545-5955 © 2020 IEEE. Personal use is permitted, but republication/redistribution requires IEEE permission.
+                                     See https://www.ieee.org/publications/rights/index.html for more information.
+
+          Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+WANG et al.: NRRT*: LEARNING-BASED OPTIMAL PATH PLANNING                                                                                                 1749
+
+
+
+                                                                                   optimal path, which is used to guide the sampling process
+                                                                                   of the RRT* planner. In the A* algorithm, the generated path
+                                                                                   has little clearance to the obstacles so that it is dangerous for
+                                                                                   a robot to track due to the uncertainty in sensor measurement
+                                                                                   or robot dynamics [9]. It means that we will get different
+                                                                                   optimal paths if we set a different clearance value in the path
+                                                                                   planning problem. In addition, when the step size is different
+                                                                                   in the search process in the A* algorithm, the final optimal
+                                                                                   path is different for the same environment. Therefore, we take
+                                                                                   into account these two factors in the training process and
+                                                                                   our CNN model captures the differences so that it can output
+Fig. 1. Time cost of the A* algorithm on finding the optimal path under            different probability distributions of the optimal path for the
+different step size and map size. (a) Time cost of the A* algorithm increases      same environment with different parameter settings, as shown
+as the step size becomes larger. S2 means that the step size is 2. (b) Time cost   in Fig. 2. Then, the predicted sampling distribution is used
+of the A* algorithm increases significantly as the map size becomes double
+and triple.                                                                        to guide the sampling process. The other components of the
+                                                                                   Neural RRT*(NRRT*) are similar to those of the RRT* [7]
+                                                                                   algorithm.
+
+
+                                                                                   A. Related Work
+                                                                                      Recently, many researchers have proposed different heuris-
+                                                                                   tics to accelerate the convergence of the RRT algorithms to an
+                                                                                   optimal path.
+                                                                                      A common method is to combine the discrete search with a
+                                                                                   sampling-based path planner. Bekris and Kavraki [10] utilize
+                                                                                   the informed subdivision tree as a heuristic to guide the
+                                                                                   growth of the RRT tree. As a two-phase motion planner, the
+                                                                                   A*-RRT* algorithm uses a geometrically feasible path to bias
+                                                                                   the sampling process of the RRT*. Rickert et al. [11] propose
+                                                                                   the exploring/exploiting tree (EET) algorithm to utilize the
+                                                                                   workspace information to bias the tree growth, but the prob-
+                                                                                   abilistic completeness is not guaranteed. By using any-angle
+                                                                                   path biasing, Palmieri et al. [12] propose the Thete*-RRT*
+                                                                                   algorithm, which can find a shorter path faster than the RRT*
+                                                                                   and the A*-RRT* algorithms. However, these aforementioned
+                                                                                   methods become inefficient when the map size or the dimen-
+                                                                                   sionality of the state space increases.
+                                                                                      There are also other good heuristics used in the RRTs algo-
+                                                                                   rithms. For example, Qureshi and Ayaz [13] use the potential
+Fig. 2. Probability distribution of the optimal path given different clearance
+and step size. The red and green rectangles denote the start and goal              function as the sampling heuristic. In [14], Wang et al. imple-
+states, respectively. As the color changes from blue to magenta, the exis-         ment a 2-D Gaussian mixture model to find a high-quality
+tence probability of the optimal path in current region becomes larger             initial solution and adjust the sampling behavior of the RRT
+and larger. (a) Clearance = 1, Step size = 2. (b) Clearance = 6, Step
+size = 2. (c) Clearance = 1, Step size = 1. (d) Clearance = 1, Step                algorithms. Yershova et al. [15] present dynamic-domain RRT,
+size = 4.                                                                          which ignores the samples that are too far from the current
+                                                                                   tree. In [16], the obstacle boundary information is used to
+                                                                                   guide the sampling process. Gammell et al. [17] present
+the algorithm performance, especially in complex dynamic                           the informed RRT* (IRRT*) to accelerate the convergence
+environments. The test map is shown in Fig. 2(a), and the                          to an optimal path using an admissible ellipsoidal heuristic.
+resolution of map discretization is 1. In this article, it means                   Urmson and Simmons [18] compute a heuristic quality that
+that the minimum distance between two states is 1 pixel.                           is used to evaluate the quality of a path passing through the
+   In order to overcome the aforementioned limitations and                         node. The sampling process will focus on the regions con-
+further take advantage of the A* and the RRT* algorithms,                          taining high-quality nodes. By limiting the sampling region,
+in this article, we propose a novel optimal path planning                          the planner can avoid unnecessary exploration in these regions
+algorithm through learning from the A* algorithm. We train a                       where the feasible path probably does not exist and as a
+convolutional neural network (CNN) model by learning a large                       result, the performance becomes better. In [19], the generalized
+number of optimal paths generated from the A* algorithm.                           Voronoi graph and multiple potential functions are used to
+Given a new path planning problem, our trained model can                           achieve efficient path planning. While the previous work is
+rapidly provide a predicted probability distribution of the                        effective for robots in certain environments, they are not
+
+           Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+1750                                                  IEEE TRANSACTIONS ON AUTOMATION SCIENCE AND ENGINEERING, VOL. 17, NO. 4, OCTOBER 2020
+
+
+
+generally applicable. Sometimes the heuristic can increase the                    Algorithm 1 RRT*.
+planning time dramatically if it is not suited to the concerned                    Input : x init , G(x goal ) and Map
+environment.                                                                       Output: T
+   Recently, reinforcement learning and deep learning methods                    1 V ← x init , E ← ∅, T = (V, E);
+are widely used in sampling-based planners. Baldwin and                          2 for i = 1 . . . N do
+Newman [20] use semantic information to learn the sampling                       3    xrand ← UniformSample();
+distribution. Zucker et al. use the reinforcement learning                       4    x nearest ← Nearest(T , xrand );
+method to optimize the sampling process in the discretized                       5    x new ← Steer(x nearest , xrand );
+workspace. Another reinforcement learning technique called                       6    if ObstacleFree(x nearest , x new ) then
+value iteration networks (VIN) is shown capable of effec-                        7        T ← Extend(T , x new );
+tively finding near-optimal trajectories in 2-D mazes and 3-D                    8        Rewire();
+landscapes. However, VIN suffers from several disadvantages                      9        if x new ∈ G(x goal ) then
+such as the training instability and the random seed sen-                       10            Return(T );
+sitivity. Ichter et al. [21] propose a conditional variational
+autoencoder (CVAE) to learn explicit sampling distribution                      11 Return     f ailur e;
+for robot motion planning. In [22], Qureshi and Yip propose
+to use a contractive autoencoder to achieve deeply informed
+neural sampling. They take into consideration the workspace
+encoding, the initial and the goal states to generate an end-                   free space are denoted as Xobs and Xfree , respectively. Let x init
+to-end feasible path. Zhang et al. [23] present a policy-search                                              be the goal state. Usually, a goal
+                                                                                be the initial state and x goal
+based method as an adaptive way to learn implicit sampling                      region G(x goal ) = {x ∈ X  ||x − x goal || < r } is used. The aim
+distribution through a rejection sampling strategy. Li et al. [24]              is to compute a path σ : [0, T ] → Xfree such that σ (0) = x init
+utilize the neural network to predict the cost function in the                  and σ (T ) ∈ G(x goal ).
+RRT algorithm.                                                                     Let  be the set of all feasible paths. With a cost function,
+   Different from the previous work, our methodology does not                   c(σ ), by mapping each feasible path σ → Xfree to a positive
+propose a human-designed heuristic or require any discretiza-                   real number R, the optimal path planning problem is defined as
+tion of the state space. Moreover, it learns the probability                                  σ ∗ = arg min c (σ )
+                                                                                                           σ ∈
+distribution of the optimal path with different attributes and
+                                                                                                      s.t. σ (0) = x init
+can be easily combined with other sampling-based algorithms                                                                 
+to further improve the algorithm performance.                                                              σ (T ) ∈ G x goal
+                                                                                                           σ (t) ∈ Xfree (t) ∀t ∈ [0, T ] .            (1)
+B. Original Contributions
+                                                                                  In this article, the cost function between two states is defined
+   The contributions of this article are 1) to propose a
+                                                                                as follows:
+CNN model to predict a probability distribution of the opti-
+mal path for the environment with different parameter set-                                                                                 x−
+                                                                                                                                      v1 · −
+                                                                                                                                      →
+                                                                                                                                      −       →
+                                                                                                                                             1 x2
+                                                                                       c (x 1 , x 2 ) = α1 ||x 2 − x 1 || + α2 arccos −           (2)
+tings, 2) present a novel optimal path planning algorithm,                                                                            v ||−
+                                                                                                                                     |→    x−→
+                                                                                                                                           1  x |
+                                                                                                                                                1 2
+
+                                                                                where || · || is the Euclidean distance between x 1 and x 2 , − →
+the NRRT*, and 3) provide the proof of the probabilistic
+                                                                                                                                                v 1 is
+completeness and the asymptotic optimality of the NRRT*.                                                               − −→
+                                                                                the robot linear velocity at x 1 , and x 1 x 2 is the vector from x 1
+In fact, the predicted probability distribution helps the path
+                                                                                to x 2 . α1 and α2 are two parameters to balance the effect of the
+planner achieve nonuniform sampling in the current environ-
+                                                                                Euclidean distance and angle difference, respectively. So the
+ment. This method can be generalized to learn the probability
+                                                                                cost function c takes into account the Euclidean distance and
+distribution of the optimal path from the other path planners
+                                                                                angle difference between two states. For an arbitrary path σ ,
+with different constraints and it can be also easily applied to
+                                                                                a smaller value of c(σ ) means that the robot takes less time
+other sampling-based algorithms.
+                                                                                to move from the start position to the goal position.
+   The rest of this article is organized as follows. We first
+formulate the path planning problem in Section II and then
+explain the details of the proposed NRRT* algorithm in                          B. RRT and RRT*
+Section III. The simulation results are reported in Section IV.                    Generally, sampling-based path planners like the RRT and
+At last, we draw conclusions and discuss the future work in                     the PRM continuously draw samples x rand from the state
+Section V.                                                                      space using a uniform sampling distribution to construct the
+                                                                                feasible path σ ∗ in terms of a cost function c(σ ). The RRT
+                        II. P RELIMINARIES                                      algorithm aims at single-query application while the PRM
+   In this section, we first formulate the path planning algo-                  algorithm focuses on multiquery application. Although mul-
+rithm and then provide an overview of the RRT* algorithm.                       tiquery approaches are valuable in highly structured environ-
+                                                                                ments, most online planning problems do not require multiple
+A. Problem Formulation                                                          queries since the environment changes dynamically. Moreover,
+  The basic path planning problem can be defined as follows.                    in some applications, computing a roadmap for the PRM algo-
+Let X ∈ Rn be the state space. The obstacle space and the                       rithm is computationally challenging. However, incremental
+
+         Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+WANG et al.: NRRT*: LEARNING-BASED OPTIMAL PATH PLANNING                                                                                                 1751
+
+
+
+
+Fig. 3.   Illustration of the proposed CNN model.
+
+
+
+sampling-based algorithms such as RRTs have become popular                        Besides we also consider the robotic attributes like clearance
+and efficient approaches for many applications.                                   denoted as C and robot step size denoted as S.
+   The RRT algorithm is initialized with a tree including the                        The input I is fed into our neural network together with
+initial state as one vertex and no edges. At each iteration,                      these robotic attributes C and S. Our neural planning model
+the sampled state x rand from a uniform sampling distribution                     outputs the corresponding image denoted as O. Each pixel
+attempts to connect the nearest vertex x nearest in the tree. If                  receives a probability p̂ ∈ [0, 1] indicating the chance that it
+this connection is successful, x rand will be adjusted to x new                   will be used to construct the optimal path. It means that if the
+through a steering function. Then, x new is added to the vertex                   value of p̂ of a state is large, the optimal path probably goes
+set and (x nearest , x new ) is added to the edge set, respectively.              through this state.
+The algorithm will stop until the tree contains a state in the                       Our proposed model is shown in Fig. 3. It has an encoding
+goal region or the number of iterations reaches the threshold.                    and decoding stage with atrous convolution [25]. This type of
+   Compared with the RRT, the RRT*, as shown in Algo-                             deep convolutional networks has been widely used in artificial
+rithm 1, has two extra procedures, ChooseParent in the                            intelligence-related fields like computer vision and machine
+Extend(T , x new ) function and Rewire process. In the Choose-                    learning and gains great success.
+Parent procedure, when the RRT* tries to connect x new to                            During the encoding stage, 2-D residual convolution net-
+x nearest , the vertices around x new within a certain radius will                work [26], [27] is applied into the input I to extract features
+be searched to determine the optimal parent in terms of the                       of the input map in a hierarchical fashion.
+cost. After connecting x new to the tree, the RRT* will rewire                       Take an image Iuv with a size of (W, H, 3) as an example.
+the neighbor vertices to check if one path through x new has                      Each 2-D convolutional layer has its own small kernel K i j .
+a lower cost than the current path. The details of the RRT*                       The convolution operation is defined as follows:
+can be found in [7]. Therefore, the asymptotic optimality can
+be guaranteed as the number of iterations goes to infinity.                                                  
+                                                                                                             I 
+                                                                                                               J
+
+But it consumes much time and memory usage to reach the                                (I ∗ K ) (u, v) =                 I (u − i, v − j ) × K (i, j ) (3)
+optimal solution. In the real-world implementation, especially                                              i=−I j =−J
+
+for mobile robots or flying robots, it is necessary to compute
+high-quality paths efficiently.                                                   where I and J are the size of the convolutional kernel K .
+                                                                                     The convolution operation is applied to the whole image
+                      III. NRRT* A LGORITHM                                       and the output of the convolution operation is called the
+                                                                                  feature map. The feature map is fed into a higher convolution
+  In this section, we first describe the proposed CNN model                       layer to extract another feature map. Low-level feature maps
+formulation in Sections III-A and III-B. Then we introduce                        Fl and high level features maps Fh are convolution results
+the NRRT* and analyze its probabilistic completeness and                          at low convolutional layers and high convolutional layers,
+asymptotic optimality in Sections III-C and III-D.                                respectively. Low-level feature maps encode local information
+                                                                                  while high-level feature maps represent high-level description
+A. CNN Model                                                                      of the map.
+  In this section, we describe our model formulation. We use                         We adopt ResNet50 [26] as the backbone of our network
+2-D images to represent the 2-D state space, which is denoted                     encoder. We extract feature map C1 and C4 in ResNet50 as
+as I. Each pixel in the 2-D image has an assigned value.                          the low-level feature and high-level feature. Feature map C1
+0 means empty free space and 1 indicates occupied by the                          has a dimension of (W/8, H /8, 256), and feature map C4 has
+obstacles. 2 labels start position and 3 means goal position.                     a dimension (W/32, H /32, 2048).
+
+           Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+1752                                                  IEEE TRANSACTIONS ON AUTOMATION SCIENCE AND ENGINEERING, VOL. 17, NO. 4, OCTOBER 2020
+
+
+
+  Atrous convolution is a general form of convolution and is                      Algorithm 2 NRRT*.
+defined in the following way:                                                      Input : x init , G(x goal ), Map, S, C
+                        
+                        I 
+                          J                                                        Output: T
+(I ∗ K ) (u, v; r ) =                I (u −i × r, v− j × r ) × K (i, j )         1 V ← x init , E ← ∅, T = (V, E);
+                        i=−I j =−J                                               2 O ← NeuralModel(Map, S, C)
+                                                                         (4)     3 for i = 1 . . . N do
+                                                                                 4    if Rand() > 0.5 then
+where r is the dilated rate. Atrous convolution allows us to
+                                                                                 5       xrand ← NonuniformSample(O);
+explicitly control the resolution of feature maps computed
+by deep CNNs and adjust kernel’s field-of-view in order to                       6     else
+capture multiscale information. Atrous spatial pyramid pooling                   7        xrand ← UniformSample();
+(ASPP) [28] module is applied to the high-level features to                      8     x nearest ← Nearest(T , xrand );
+extract multiscale information in our network. The final feature                 9     x new ← Steer(x nearest , xrand );
+map Fh has a dimension of (W/32, H /32, 256).                                   10     if ObstacleFree(x nearest , x new ) then
+   On the other input branch, these input robotic attributes S                  11         T ← Extend(T , x new );
+and C are fed into fully connected neural networks. The actual                  12         Rewire();
+inputs of these attributes are float numbers. The correspond-                   13         if x new ∈ G(x goal ) then
+ing low-level and high-level feature maps are extracted and                     14             Return(T );
+denoted as Fla and Fha . Fla has a dimension of (1, 1, 32) and
+Fha has a dimension of (1, 1, 64).                                              15 Return     f ailur e;
+   Features of the map and features of these robotic attributes
+are concatenated together because we want our neural net-
+work model to be able to adjust the optimal path according
+to these robotic attributes. Note that feature maps at the                      C. Neural RRT*
+same level are concatenated together. Fha is repeated along                        In the NRRT*, the trained neural network model is used
+the image width and height axis by (W/32) and (H /32).                          to initialize the sampling process at first. The model outputs a
+The corresponding feature map is (W/32, H /32, 64) and is                       pretty sharp probability distribution of the optimal path for the
+concatenated along the third dimension element-wise. Low-                       current map. If we directly use this probability distribution,
+level feature concatenation follows the same principles. The                    the probability that quantities of states are selected in the
+low- and high-level feature maps after the concatenation                        sampling process will approach zero. Then the probability
+operation are denoted as Flc and Fhc , respectively. Flc has a                  of completeness of the algorithm is hardly guaranteed. In
+dimension of (W/8, H /8, 256 + 32) and Fhc has a dimension                      order to maintain the ability of the NRRT* to represent the
+of (W/32, H /32, 256 +64). The Fhc is linearly resized to have                  environment with arbitrarily high fidelity, and thus maintain
+a dimension of (W/8, H /8, 256+64) and is concatenated with                     the theoretical completeness guarantee, we also sample from
+Flc element-wise. The final encoding feature is denoted as F e                  a uniform sampler. So there are two samplers in the NRRT*,
+has a dimension of (W/8, H /8, 608).                                            a nonuniform sampler from the neural network model and a
+   In the decoding stage, the feature map F e is fed into the                   uniform sampler. We denote the fraction of uniform samples
+decoding convolutional network to get the final output O.                       as α, i.e., α N samples are generated from the uniform sampler
+The final output has a dimension of (W, H, 1) with the same                     and (1 − α)N from the nonuniform sampler. In fact, as shown
+resolution as the input I. Each pixel at (u, v) contains a                      in Section IV, sometimes the predicted probability distribution
+probability p̂ indicating the chance that the pixel is inside                   is not continuous. If we set α = 0 (i.e., all samples from
+the optimal path.                                                               the nonuniform sampler), the path planner will never find a
+   In our proposed neural network, the fully convolutional                      solution. In addition, if we set α = 1 (i.e., all samples from
+network fashion [29] is adopted to process the input I and                      the uniform sampler), the performance of the algorithm is the
+the output O. A fully convolutional network can handle input                    same as the conventional path planner. Through a number of
+I with different resolutions.                                                   simulations, we find that α = 0.5 offers the best balance
+                                                                                between ensuring full coverage of the environment and lever-
+B. Loss Function                                                                aging the learned sample regions. Generally, the nonuniform
+  We define the loss function as the cross-entropy of predicted                 sampler can quickly find a feasible path with a few samples.
+probability and ground truth binary labeling per pixel. The                     However, if the nonuniform sampler does not completely
+cross-entropy loss is summed among all possible locations on                    identify the solution region, the uniform sampler needs to
+the map                                                                         effectively fill in the gaps, i.e., the nonuniform sampler needs
+                                                                               many more samples so that it can find these regions.
+              L=        ce (O, G) + λce (I, R)              (5)
+                                                                                   The details of the NRRT* is shown in Algorithm 2. First,
+where λ is a parameter to weigh the loss of reconstruction. O                   We initialize a tree T = (V, E) consisting of a vertex set
+represents the predicted probability image, and G denotes the                   V ⊂ Xfree and edge set E ⊆ V × V . Then, in terms of the
+ground truth probability image. The generation procedure of                     current map and parameter settings, NeuralModel(Map, S, C)
+ground truth G is described in Section IV-A.                                    outputs the predicted sampling distribution O. We find that the
+
+         Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+WANG et al.: NRRT*: LEARNING-BASED OPTIMAL PATH PLANNING                                                                                               1753
+
+
+
+value of the state in the predicted sampling distribution O is                                                     TABLE I
+polarized, i.e., the value of the state located on the predicted                                         PATH P LANNING D ATA S ET
+optimal path approaches 1 while the value of the other states
+approaches 0. Therefore, a simple rejection sampling method
+is implemented where the value of the state less than 0.5 is
+rejected during the nonuniform sampling process. In the whole
+sampling process, a random number Rand() ∈ (0, 1) is used
+to determine which sampling method to use. If Rand() >
+0.5, the nonuniform sampler is used. Otherwise, the uniform
+                                                                                20 training pairs. The learning rate starts at       = 0.0001
+sampler will be used. The following procedure is similar to
+                                                                                and is consistent across the experiments. It is noted that
+the pipeline of the RRT* [7]. If the newest sample belongs to
+                                                                                the proposed neural network only takes 50 ms to output a
+the goal region, i.e., x new ∈ G(x goal ), the algorithm will return
+                                                                                predicted probability distribution of the optimal path whatever
+a tree T consisting of a feasible path σ connecting x init and
+                                                                                the map size, the clearance or the step size. It saves a lot of
+G(x goal ). Or the number of iterations reaches the threshold,
+                                                                                time cost compared with those which use the A* algorithm to
+the algorithm will return f ailur e.
+                                                                                find a prior heuristic path as we have mentioned in Fig. 1.
+   It is noted that the difference between the NRRT* and the
+                                                                                   To obtain a reasonable and generalized data set, we first
+RRT* is the sampling technique, which can be easily used in
+                                                                                generate 5576 different 2-D random maps. The size of each
+other sampling-based algorithms.
+                                                                                map is 201 × 201 pixels. As shown in Table I, for each
+                                                                                map with corresponding parameter settings (c1 means that
+D. Probabilistic Completeness and Asymptotic Optimality                         the clearance is 1 and s1 means that the step size is 1),
+   In the NRRT*, the nonuniform sampler samples states                          we randomly set 12 different start and goal states. So there
+from the promising region with the probability 1 − α while                      are 10 70 592 images in the training data set. We use the A*
+the uniform sampler samples states from the whole state                         algorithm [3] to find the optimal path.
+space with the probability α. It means that as the number of                       The width of the optimal path is one pixel. In order to make
+iterations goes to infinity, each state in the state space will be              the learning easier, we widen the optimal path by one pixel
+sampled. Therefore, the probabilistic completeness is naturally                 on each side, which means that the final width of the optimal
+guaranteed.                                                                     path is three pixels.
+   In reference to the theorem 38 in [7], the theoretical
+guarantee of the asymptotic optimality of the RRT* algorithm                    B. Path Planning Under Different Clearance
+holds if the following inequation holds:                                           In this section, we test the performance of three algorithms
+                                                                              on the path planning problem under different clearance. Four
+                                      μ (Xfree ) 1/d
+             γ > (2 (1 + 1/d))1/d                              (6)              kinds of clearance (1, 2, 4, 6) are used. The input of the step
+                                          ξd
+                                                                                size to the neural network is always 2. A larger clearance
+where γ represents the search radius in Extend(T , x new ), d                   means that the planned path is far away from the obstacles
+the dimensionality of the state space, μ(Xfree ) the Lebesgue                   while a smaller clearance means that the planned path is close
+measure of Xfree , and ξd the volume of unit ball in the                        to the obstacles. For the RRT* and the IRRT*, the clearance
+d-dimensional Euclidean space. As the same procedures hap-                      is a predefined parameter. However, in the NRRT*, the neural
+pen in the RRT*, it can be stated that the NRRT* is also                        network model outputs the corresponding sampling distribu-
+asymptotically optimal according to Lemma 56, 71, and 72                        tion to feed the nonuniform sampler according to different
+in [7].                                                                         clearance settings.
+                                                                                   Fig. 4(a)–(h) shows the illustrations of the predicted sam-
+                   IV. S IMULATION R ESULTS                                     pling distribution for two different maps [Fig. 4(a)–(d) for
+   In this section, we demonstrate the performance and gen-                     Map 1 and Fig. 4(e)–(h) for Map 2] under different clearance
+erality of the NRRT* through several numerical simulations.                     settings. The red and green rectangles denote the start and goal
+In Section IV-A, we describe the details of network training.                   states, respectively. The magenta indicates that the correspond-
+In the following, we compare the NRRT* with two state-of-                       ing region has a higher potential to contain the optimal path
+the-art algorithms, the RRT* and the IRRT* under different                      and the blue indicates a lower potential. It can be seen that
+clearance and different step sizes. Because the map size does                   the optimal path lies in the predicted probability distribution.
+not affect the distribution of the optimal path, the simulation                 Therefore, using the prediction from the neural network as a
+under different map size is not provided.                                       nonuniform sampler, the NRRT* can quickly find an initial
+                                                                                solution and converge to the optimal solution. However, it is
+                                                                                noted that some prediction results are not perfect. For example,
+A. Details of Network Training                                                  in Fig. 4(b) and (f), some regions where the optimal solution
+  The neural network experiments are conducted on NVIDIA                        cannot lie in are considered as part of the prediction result. In
+Quadro P5000 with TensorFlow. For training, we use the                          Fig. 4(c), (f), and (g), the predicted sampling regions are not
+Adam optimizer [30] with its suggested default parameters                       continuous. Through a series of simulations, we find that these
+of β1 = 0.9 and β2 = 0.999 along with a batch size of                           imperfect predictions have little effect on the performance
+
+         Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+1754                                                   IEEE TRANSACTIONS ON AUTOMATION SCIENCE AND ENGINEERING, VOL. 17, NO. 4, OCTOBER 2020
+
+
+
+
+Fig. 4. Predicted sampling distribution under different clearance settings. The magenta indicates that the corresponding region has a higher potential to
+contain the optimal path and the blue indicates a lower potential. (a) Map 1, C1. (b) Map 1, C2. (c) Map 1, C4. (d) Map 1, C6. (e) Map 2, C1. (f) Map 2,
+C2. (g) Map 2, C4. (h) Map 2, C6.
+
+
+
+of the algorithm. The reason is that RRTs algorithms have                                                       TABLE II
+the ability to explore the whole state space. For example,                                      C OMPARISON OF A LGORITHM P ERFORMANCE
+in Fig. 4(c), beginning from the start state, the tree grows to
+the end of the left part of the predicted probability distribution.
+When the state is sampled from the right part of the predicted
+probability distribution, the tree can gradually grow to the
+right. When the tree arrives at the right part of the predicted
+probability distribution, it can quickly grow toward the goal
+state. This is also the reason that we use both the uniform
+sampler and nonuniform sampler in the path planning process,
+as mentioned in Section III-C.
+   In addition, we can see that the prediction changes
+a lot for different clearance settings, especially from
+Fig. 4(b), (c), (f), and (g). The reason is that the optimal                     on finding the optimal path in Map 1 and Map 2, respectively.
+path actually changes under different clearance settings. When                   First, the NRRT* uses the least time cost and nodes to find
+the required clearance becomes larger, the feasible path will                    the optimal path. It means that the NRRT* can save a lot
+be far away from the obstacles and the optimal path changes                      of computation resources compared with the RRT* and the
+accordingly. So the predictions for different clearance settings                 IRRT*. A statistical result is provided in Table II to show the
+reveal that the proposed neural network is capable of dealing                    performance improvement compared with the RRT* and the
+with the clearance requirement in the path planning process.                     IRRT*. Second, the standard deviation of the time cost and
+   Two different maps (Map 1 and Map 2) are used to test                         nodes of the NRRT* are both much smaller, which reveals the
+the performance of the RRT*, the IRRT* and the NRRT*.                            better stability of the NRRT*. Third, as the clearance changes,
+The simulation results under different clearance settings are                    the RRT* and the IRRT* requires different time cost and nodes
+provided in Fig. 5. The “Time” denotes the sum of CPU                            to find the optimal path. But the time cost and nodes used
+time cost and GPU time cost in the path planning process                         in the NRRT* do not change a lot, which shows the good
+since the GPU is used to execute the CNN. The “Node”                             robustness of the NRRT*. The simulation results demonstrate
+denotes the number of the node when the optimal solution                         that the predicted sampling distribution significantly improves
+is found. The number of the node indicates the memory usage                      the algorithm performance. In fact, the nonuniform sampling
+in the path planning process because different algorithms use                    technique provides a strong bias to the optimal path and
+almost the same memory usage in other places. Fig. 5(a),                         the initial path generated by the NRRT* is very close to
+(b) and (c), (d) shows the performance of three algorithms                       the optimal path. Table III shows the length of the initial
+
+          Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+WANG et al.: NRRT*: LEARNING-BASED OPTIMAL PATH PLANNING                                                                                                1755
+
+
+
+
+Fig. 5. Simulation results under different clearance settings. (a), (b) and (c), (d) show the performance of three algorithms on finding the optimal path on
+two different maps, respectively. The time cost and the number of node are selected as the metric to evaluate the performance.
+
+
+
+
+Fig. 6. Predicted sampling distribution under different step size settings. The magenta indicates that the corresponding region has a higher potential to
+contain the optimal path and the blue indicates a lower potential. (a) Map 3, S1. (b) Map 3, S2. (c) Map 3, S4. (d) Map 3, S6. (e) Map 4, S1. (f) Map 4, S2.
+(g) Map 4, S4. (h) Map 4, S6.
+
+
+
+path generated from three algorithms. We can see that under                        In short, the NRRT* achieves better performance compared
+different clearance settings, the NRRT* always finds a good                      with the RRT* and the IRRT*. The reason is that the NRRT*
+initial path. It is noted that in Map 2, when the clearance is                   uses a nonuniform sampler to bias samples to the predicted
+set to 4, the algorithm performance is not very good because                     sampling region. This region generated from the neural net-
+there are many discontinuous parts in the predicted probability                  work contains the optimal path with a large probability, so such
+distribution of the optimal path. In this case, if the value                     a biased sampling process naturally achieves better results.
+of α mentioned in Section III-C increases, the performance
+will be better. So it is still an open problem to measure the                    C. Path Planning Under Different Step Size
+quality of the prediction result and choose the appropriate                        In this section, we test the performance of three algorithms
+parameter.                                                                       on the path planning problem under different step sizes.
+
+
+          Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+1756                                                   IEEE TRANSACTIONS ON AUTOMATION SCIENCE AND ENGINEERING, VOL. 17, NO. 4, OCTOBER 2020
+
+
+
+
+Fig. 7. Simulation results under different step size settings. (a), (b) and (c), (d) show the performance of three algorithms on finding the optimal path on
+two different maps, respectively. The time cost and the number of node are selected as the metric to evaluate the performance.
+
+
+
+                              TABLE III                                          the final path under a large step size setting. The following
+         I NITIAL PATH L ENGTH U NDER D IFFERENT C LEARANCE                      simulation results will also support this argument. However,
+                                                                                 if the step size is set to a large value, the time cost of the
+                                                                                 A* algorithm increases exponentially. But the NRRT* always
+                                                                                 quickly predicts the sampling distribution under different step
+                                                                                 size settings.
+                                                                                    The simulation results under different step size settings are
+                                                                                 provided in Fig. 7. The NRRT*-1 means that the NRRT* uses
+                                                                                 the predicted sampling distribution generated from the neural
+                                                                                 network under step size 1. For Fig. 6(a)–(d), the NRRT*-2,
+                                                                                 the NRRT*-4, and the NRRT*-6 use much less time cost
+Four kinds of step size (1, 2, 4, 6) are used. The input of the                  and nodes to find the optimal path because the generated
+clearance to the neural network is always 1. The step size                       initial path is already very close to the optimal path. However,
+means the search range in the A* algorithm; for example,                         the predicted sampling distribution of the NRRT*-1 does not
+step size 2 means that the A* planner will search two grids in                   contain the optimal path and the nonuniform sampler cannot
+each direction. Different step size settings in the A* algorithm                 contribute a lot to finding the optimal path. This is also
+lead to different optimal paths. Since the optimal paths used                    the big limitation of a series of algorithms that use the A*
+in the training data set are from the A* algorithm, the NRRT*                    algorithm to find a heuristic path. A large step size means
+is also sensitive to the step size.                                              that the preprocessing consumes a lot of time while a small
+   Fig. 6(a)–(h) shows the illustrations of the predicted sam-                   step size cannot guarantee a good heuristic path. However,
+pling distribution of two maps (Maps 3 and 4) under different                    in the NRRT*, we can set a larger step size to guarantee
+step size settings. The red and green rectangles denote the                      a good heuristic path without extra time cost. We can also
+start and goal states, respectively. The magenta indicates that                  find that the IRRT* performs better than the RRT* and the
+the corresponding region has a higher potential to contain                       NRRT*-1 on finding the optimal path in the Map 3. This is
+the optimal path and the blue indicates a lower potential.                       because the IRRT* uses an admissible ellipsoidal heuristic to
+Again, we find that the predicted region contains the optimal                    optimize the initial path. The details can be found in [17]. For
+path. It is noted that the prediction in Fig. 6(a) is obviously                  Fig. 6(e)–(h), the simulation results shown in Fig. 7(c) and (d)
+different from those in Fig. 6(b)–(d). It is because the optimal                 demonstrate that the NRRT* can quickly find the optimal
+path under step size 1 is different from those under step size                   path in a “trap” environment compared with the RRT* and
+2, 4, 6, which results in a different prediction result. This is                 the IRRT*.
+also a limitation of the A* algorithm. If the step size is set                      In summary, the NRRT* achieves convincing performance
+to a small value, the final path is not optimal compared with                    again under different step size settings.
+
+
+          Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+WANG et al.: NRRT*: LEARNING-BASED OPTIMAL PATH PLANNING                                                                                                   1757
+
+
+
+              V. C ONCLUSION AND F UTURE W ORK                                   [16] J. Wang, X. Li, and M. Q.-H. Meng, “An improved RRT algorithm
+                                                                                      incorporating obstacle boundary information,” in Proc. IEEE Int. Conf.
+   In this article, based on the CNN model and the RRT*                               Robot. Biomimetics (ROBIO), Dec. 2016, pp. 625–630.
+algorithm, we propose the NRRT* to achieve nonuniform                            [17] J. D. Gammell, S. S. Srinivasa, and T. D. Barfoot, “Informed RRT∗ :
+                                                                                      Optimal sampling-based path planning focused via direct sampling of
+sampling in the path planning process by learning quantities                          an admissible ellipsoidal heuristic,” in Proc. IEEE/RSJ Int. Conf. Intell.
+of successful planning cases from the A* algorithm. To satisfy                        Robots Syst., Sep. 2014, pp. 2997–3004.
+the different constraints in the path planning, the clearance and                [18] C. Urmson and R. Simmons, “Approaches for heuristically biasing RRT
+                                                                                      growth,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst. (IROS), vol. 2,
+step size are both considered in the designed CNN model. The                          Oct. 2003, pp. 1178–1183.
+simulation results show that the proposed algorithm performs                     [19] J. Wang and M. Q.-H. Meng, “Optimal path planning using generalized
+much better in comparison with conventional algorithms. In                            Voronoi graph and multiple potential functions,” IEEE Trans. Ind.
+                                                                                      Electron., to be published.
+fact, the proposed algorithm is a novel sampling technique and                   [20] I. Baldwin and P. Newman, “Non-parametric learning for natural plan
+can be readily applied to other sampling-based algorithms for                         generation,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst., Oct. 2010,
+improved results.                                                                     pp. 4311–4317.
+                                                                                 [21] B. Ichter, J. Harrison, and M. Pavone, “Learning sampling distributions
+   There are also many possible avenues for future work. First,                       for robot motion planning,” in Proc. IEEE Int. Conf. Robot. Autom.
+the semantic information of the environment can be taken                              (ICRA), May 2018, pp. 7087–7094.
+into account to better understand the task specification and                     [22] A. H. Qureshi and M. C. Yip, “Deeply informed neural sampling for
+                                                                                      robot motion planning,” in Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst.
+interact with humans, which is also called semantic-aware                             (IROS), Oct. 2018, pp. 6582–6588.
+path planning [31]. Second, a challenging extension is how to                    [23] C. Zhang, J. Huh, and D. D. Lee, “Learning implicit sampling distribu-
+directly encode the environment using raw point-cloud data. It                        tions for motion planning,” 2018, arXiv:1806.01968. [Online]. Available:
+                                                                                      http://arxiv.org/abs/1806.01968
+is crucial for achieving real-time optimal path planning while                   [24] Y. Li, R. Cui, Z. Li, and D. Xu, “Neural network approximation based
+satisfying kinodynamic constraints [24] in practice. Further-                         near-optimal motion planning with kinodynamic constraints using RRT,”
+more, an interesting topic is to achieve socially compliant path                      IEEE Trans. Ind. Electron., vol. 65, no. 11, pp. 8718–8729, Nov. 2018.
+                                                                                 [25] L.-C. Chen, Y. Zhu, G. Papandreou, F. Schroff, and H. Adam,
+planning [32] with a neural network model.                                            “Encoder-decoder with atrous separable convolution for semantic image
+                                                                                      segmentation,” in Proc. Eur. Conf. Comput. Vis. (ECCV), 2018,
+                                                                                      pp. 801–818.
+                              R EFERENCES                                        [26] K. He, X. Zhang, S. Ren, and J. Sun, “Deep residual learning for
+                                                                                      image recognition,” in Proc. IEEE Conf. Comput. Vis. Pattern Recognit.
+ [1] B. Siciliano and O. Khatib, Springer Handbook Robotics. Berlin,                  (CVPR), Jun. 2016, pp. 770–778.
+     Germany: Springer, 2016.                                                    [27] C. B. Choy, D. Xu, J. Gwak, K. Chen, and S. Savarese, “3D-R2N2: A
+ [2] O. Khatib, “Real-time obstacle avoidance for manipulators and mobile             unified approach for single and multi-view 3D object reconstruction,”
+     robots,” Int. J. Robot. Res., vol. 5, no. 1, pp. 90–98, 1986.                    in Proc. Eur. Conf. Comput. Vis. Cham, Switzerland: Springer, 2016,
+ [3] P. Hart, N. Nilsson, and B. Raphael, “A formal basis for the heuristic           pp. 628–644.
+     determination of minimum cost paths,” IEEE Trans. Syst. Sci. Cybern.,       [28] L.-C. Chen, G. Papandreou, F. Schroff, and H. Adam, “Rethink-
+     vol. 4, no. 2, pp. 100–107, Jul. 1968.                                           ing atrous convolution for semantic image segmentation,” 2017,
+ [4] A. Stentz, “Optimal and efficient path planning for partially known              arXiv:1706.05587. [Online]. Available: http://arxiv.org/abs/1706.05587
+     environments,” in Intelligent Unmanned Ground Vehicles. Boston, MA,         [29] J. Long, E. Shelhamer, and T. Darrell, “Fully convolutional networks
+     USA: Springer, 1997, pp. 203–220.                                                for semantic segmentation,” in Proc. IEEE Conf. Comput. Vis. Pattern
+ [5] L. Kavraki, P. Svestka, and M. H. Overmars, “Probabilistic roadmaps              Recognit. (CVPR), Jun. 2015, pp. 3431–3440.
+     for path planning high-dimensional configuration spaces,” IEEE Trans.       [30] D. Kingma and J. Ba, “Adam: A method for stochastic optimization,”
+     Robot. Autom., vol. 12, no. 4, pp. 566–580, Aug. 1996.                           in Proc. Int. Conf. Learn. Representations (ICLR), 2015, pp. 1–15.
+ [6] S. M. LaValle and J. J. Kuffner, “Randomized kinodynamic planning,”         [31] C. Wang, J. Cheng, W. Chi, T. Yan, and M. Q.-H. Meng, “Semantic-
+     Int. J. Robot. Res., vol. 20, no. 5, pp. 378–400, Jul. 2016.                     aware informative path planning for efficient object search using mobile
+ [7] S. Karaman and E. Frazzoli, “Sampling-based algorithms for optimal               robot,” IEEE Trans. Syst., Man, Cybern., Syst., to be published.
+     motion planning,” Int. J. Robot. Res., vol. 30, no. 7, pp. 846–894,         [32] J. Wang and M. Q.-H. Meng, “Socially compliant path planning for
+     Jun. 2011.                                                                       robotic autonomous luggage trolley collection at airports,” Sensors,
+ [8] M. Brunner, B. Bruggemann, and D. Schulz, “Hierarchical rough terrain            vol. 19, no. 12, p. 2759, Jun. 2019.
+     motion planning using an optimal sampling-based method,” in Proc.
+     IEEE Int. Conf. Robot. Autom., May 2013, pp. 5539–5544.
+ [9] S. Thrun, W. Burgard, and D. Fox, Probabilistic Robotics. Cambridge,
+     MA, USA: MIT Press, 2005.
+[10] K. Bekris and L. Kavraki, “Informed and probabilistically complete
+     search for motion planning under differential constraints,” in Proc. 1st
+     Int. Symp. Search Techn. Artif. Intell. Robot. (STAIR), Chicago, IL USA,
+     2008, pp. 1–8.
+[11] M. Rickert, A. Sieverling, and O. Brock, “Balancing exploration and
+     exploitation in sampling-based motion planning,” IEEE Trans. Robot.,
+     vol. 30, no. 6, pp. 1305–1317, Dec. 2014.
+[12] L. Palmieri, S. Koenig, and K. O. Arras, “RRT-based nonholonomic                                      Jiankun Wang received the B.E. degree in
+     motion planning using any-angle path biasing,” in Proc. IEEE Int. Conf.                               automation from Shandong University, Jinan, China,
+     Robot. Autom. (ICRA), May 2016, pp. 2775–2781.                                                        in 2015, and the Ph.D. degree from the Department
+[13] A. H. Qureshi and Y. Ayaz, “Potential functions based sampling heuristic                              of Electronic Engineering, The Chinese University
+     for optimal path planning,” Auton. Robots, vol. 40, no. 6, pp. 1079–1093,                             of Hong Kong, Hong Kong, in 2019.
+     Nov. 2015.                                                                                              During his Ph.D. degree, he spent six months
+[14] J. Wang, W. Chi, M. Shao, and M. Q.-H. Meng, “Finding a high-quality                                  with Stanford University, Stanford, CA, USA, as a
+     initial solution for the RRTs algorithms in 2D environments,” Robotica,                               Visiting Student Scholar supervised by Prof. Ous-
+     vol. 37, no. 10, pp. 1677–1694, Feb. 2019.                                                            sama Khatib. He is currently a Post-Doctoral Fel-
+[15] A. Yershova, L. Jaillet, T. Simeon, and S. M. LaValle, “Dynamic-                                      low with the Department of Electronic Engineering,
+     domain RRTs: Efficient exploration by controlling the sampling                                        The Chinese University of Hong Kong. His current
+     domain,” in Proc. IEEE Int. Conf. Robot. Autom., Apr. 2005,                 research interests include motion planning and control, human–robot interac-
+     pp. 3856–3861.                                                              tion, and machine learning in robotics.
+
+          Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+1758                                                   IEEE TRANSACTIONS ON AUTOMATION SCIENCE AND ENGINEERING, VOL. 17, NO. 4, OCTOBER 2020
+
+
+
+                         Wenzheng Chi received the B.E. degree in                                         Chaoqun Wang received the B.E. degree in
+                         automation from Shandong University, Jinan, China,                               automation from Shandong University, Jinan, China,
+                         in 2013, and the Ph.D. degree in biomedical engi-                                in 2014, and the Ph.D. degree from the Department
+                         neering from the Department of Electronic Engi-                                  of Electronic Engineering, The Chinese University
+                         neering, The Chinese University of Hong Kong,                                    of Hong Kong, Hong Kong, in 2019.
+                         Hong Kong, in 2017.                                                                He is currently a Post-Doctoral Fellow with the
+                           During her Ph.D. degree, she spent six months                                  Department of Electronic Engineering, The Chinese
+                         with The University of Tokyo, Tokyo, Japan, as a                                 University of Hong Kong. He was with The Univer-
+                         Visiting Student Scholar. She was a Post-Doctoral                                sity of British Columbia, Vancouver, BC, Canada,
+                         Fellow with the Department of Electronic Engineer-                               as a Visiting Scholar for six months. His current
+                         ing, The Chinese University of Hong Kong, from                                   research interests include autonomous exploration,
+2017 to 2018. She is currently an Associate Professor with the Robotics          active perception, and path planning.
+and Microsystems Center, School of Mechanical and Electric Engineering,
+Soochow University, Suzhou, China. Her research interests include human
+recognition, human–robot interaction, and human-friendly motion planning                                   Max Q.-H. Meng (Fellow, IEEE) received the Ph.D.
+for mobile service robots.                                                                                 degree in electrical and computer engineering from
+                                                                                                           the University of Victoria, Victoria, BC, Canada,
+                                                                                                           in 1992.
+                                                                                                             He has been a Professor of electronic engineer-
+                                                                                                           ing with the Chinese University of Hong Kong,
+                                                                                                           Hong Kong, since 2002, after working for ten years
+                                                                                                           with the Department of Electrical and Computer
+                                                                                                           Engineering, University of Alberta, Edmonton, AB,
+                                                                                                           Canada, as the Director of the Advanced Robot-
+                                                                                                           ics and Teleoperation Laboratory and holding the
+                                                                                 positions of an Assistant Professor in 1994, Associate Professor in 1998,
+                                                                                 and Professor in 2000. He holds honorary positions as a Distinguished
+                                                                                 Professor with the State Key Laboratory of Robotics and Systems, Harbin
+                        Chenming Li received the B.E. degree in petroleum        Institute of Technology, Harbin, China; a distinguished Provincial Professor
+                        engineering from the China University of Petroleum,      with the Henan University of Science and Technology, Luoyang, China;
+                        Qingdao, China, in 2017, and the M.Sc. degree in         and the Honorary Dean of the School of Control Science and Engineering,
+                        electronic engineering from The Chinese University       Shandong University, Jinan, China. He has published more than 500 journal
+                        of Hong Kong, Hong Kong, in 2018, where he               and conference papers and served on many editorial boards. His research
+                        is currently pursuing the Ph.D. degree with the          interests include robotics, perception and sensing, human–robot interaction,
+                        Department of Electronic Engineering, The Chinese        active medical devices, biosensors and sensor networks, and adaptive and
+                        University of Hong Kong.                                 intelligent systems.
+                          His current research interests include indoor local-     Dr. Meng is serving as an Elected Member of the Administrative Committee
+                        ization, and simultaneous localization and mapping.      of the IEEE Robotics and Automation Society. He received the IEEE Third
+                                                                                 Millennium Medal Award.
+
+
+
+
+          Authorized licensed use limited to: Xinjiang University. Downloaded on August 11,2026 at 06:04:03 UTC from IEEE Xplore. Restrictions apply.
+

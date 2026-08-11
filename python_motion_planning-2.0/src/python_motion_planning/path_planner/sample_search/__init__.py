@@ -9,3 +9,5 @@ from .rrt_star_2d_wind import *
 from .rrt_star_cnn import *
 from .rrt_star_cnn_3d import *
 from .rrt_star_guided_3d import *
+from .rrt_star_guided_2d import *
+from .rrt_star_cnn_2d_fluent import *

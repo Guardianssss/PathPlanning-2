@@ -1,0 +1,30 @@
+{
+  "rrt_star": {
+    "runs": 1220,
+    "success_rate": 1.0,
+    "mean_runtime_s": 0.6174726040166654,
+    "mean_path_energy_success": 125.3954554859117,
+    "mean_path_length_success": 72.93870005444299
+  },
+  "energy_rrt_star": {
+    "runs": 1220,
+    "success_rate": 1.0,
+    "mean_runtime_s": 0.9136302533606616,
+    "mean_path_energy_success": 115.20058170253455,
+    "mean_path_length_success": 75.56430116641265
+  },
+  "neural_rrt_star": {
+    "runs": 1220,
+    "success_rate": 1.0,
+    "mean_runtime_s": 0.8296052270491914,
+    "mean_path_energy_success": 99.43058672325914,
+    "mean_path_length_success": 67.9996080119829
+  },
+  "cnn_rrt_star": {
+    "runs": 1220,
+    "success_rate": 1.0,
+    "mean_runtime_s": 0.878266415081888,
+    "mean_path_energy_success": 98.53731384366006,
+    "mean_path_length_success": 68.34532072541849
+  }
+}

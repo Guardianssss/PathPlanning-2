@@ -133,6 +133,70 @@ path, info = planner.plan()
 `--quality-ratios`仅对训练集执行逐epoch轮换下采样，验证集保持自然分布；
 `--loader-workers 0`内存占用最低。每次验证PR-AUC刷新时立即保存最佳checkpoint。
 
+## PatchCNN3D V0–V4 网络结构消融
+
+五个版本严格复用同一份P9 Shard、场景级 train/val/test 划分、困难负样本、数据增强、
+损失函数和随机种子，只逐步改变网络结构：
+
+| 版本 | 唯一新增改动 |
+|---|---|
+| V0 | 原始PatchCNN3D，`9³ -> MaxPool -> 4³` |
+| V1 | 用步长卷积将`9³ -> 5³`，获得唯一中心；参数量与V0相同 |
+| V2 | V1普通细化卷积替换为带GRN的3D ConvNeXt-V2残差块 |
+| V3 | V2的平均上下文改为单中心查询注意力 |
+| V4 | V3改为显式`8通道空间张量 + 4维目标条件`，通过FiLM注入；12通道Shard由无参数适配层即时拆分 |
+
+本仓库已有的正式共享数据集可直接使用，无需重复提取：
+
+```powershell
+python 3D/run_patch_cnn_architecture_ablation_3d.py `
+  --stages prepare train compare `
+  --dataset datasets/shards_3d_all_u258_quality_seed42 `
+  --epochs 80 --batch-size 64 --loader-workers 0 --device auto
+```
+
+如果数据集不存在，`prepare`阶段会从`--scenarios`指定的教师场景生成一次共享P9数据集。
+程序按V0到V4依次训练，避免五个模型同时占用GPU显存；完成的模型自动跳过。中断后使用
+同一命令并增加`--resume`，程序会读取每个模型的`model.last.pt`继续训练。
+
+每个`V*`目录保存：
+
+- `model.pt`：验证集PR-AUC最佳的部署checkpoint；
+- `model.last.pt`：优化器、学习率调度器和当前epoch的续训状态；
+- `model.history.csv`：每轮训练损失、验证指标、学习率和耗时；
+- `model.results.json`：数据指纹、参数量、最佳epoch和独立测试集指标。
+
+模型横评输出为`model_comparison.csv/json`，并在`figures/`生成测试指标柱状图和训练曲线。
+只重新生成横评时使用：
+
+```powershell
+python 3D/run_patch_cnn_architecture_ablation_3d.py --stages compare
+```
+
+最终论文结论还应比较模型进入规划器后的表现。下面在同一保留地图、端点、种子和600次
+迭代预算下分别测试五个checkpoint，并使用6个地图级进程：
+
+```powershell
+python 3D/run_patch_cnn_architecture_ablation_3d.py `
+  --stages planner `
+  --planner-map-list 3D/benchmark_results/test_maps_30.txt `
+  --planner-num-maps 30 --planner-pairs-per-map 3 --planner-runs 3 `
+  --planner-sample-steps 600 --planner-workers 6
+```
+
+输出`planner_comparison.csv`，包含成功率、能耗、首次解迭代、扩展节点、总时间和CNN推理
+时间。模型测试PR-AUC只能说明候选分类能力，最终应以规划成功率、共同成功样本能耗和在线
+推理开销共同判断最佳版本。
+
+仅用于检查程序的快速模式如下；其结果带有`debug_run=true`，不能写入论文：
+
+```powershell
+python 3D/run_patch_cnn_architecture_ablation_3d.py `
+  --stages train compare --epochs 1 `
+  --max-train-batches 2 --max-eval-batches 2 `
+  --run-dir 3D/benchmark_results/patchcnn_architecture_smoke
+```
+
 ## 小窗口与 4.8 敏感性/压力测试
 
 12 通道提取器和 PatchCNN 支持 `3、6、9、12、15` 五种立方窗口。小窗口仍使用相同四层

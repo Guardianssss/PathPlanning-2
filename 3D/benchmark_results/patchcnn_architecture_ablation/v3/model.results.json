@@ -1,0 +1,29 @@
+{
+  "architecture": "v3",
+  "model_path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_architecture_ablation\\v3\\model.pt",
+  "history_path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_architecture_ablation\\v3\\model.history.csv",
+  "last_checkpoint_path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_architecture_ablation\\v3\\model.last.pt",
+  "dataset": "D:\\UAV\\PathPlanning-2\\datasets\\shards_3d_all_u258_quality_seed42",
+  "dataset_fingerprint": "dcdd5ca758ee5293f746c3ae9743d40ab62921adf61ed053567df1c960ba3b12",
+  "parameter_count": 60529,
+  "best_epoch": 34,
+  "validation": {
+    "pr_auc": 0.7079286043414783,
+    "roc_auc": 0.8973524932848644,
+    "ece": 0.1162679084533669
+  },
+  "test": {
+    "loss": 0.38383821607578195,
+    "roc_auc": 0.8980753460166284,
+    "pr_auc": 0.703019930598634,
+    "accuracy": 0.7686606208580398,
+    "ece": 0.10984468253025789,
+    "samples": 137616,
+    "batches": 2151,
+    "elapsed_seconds": 27.78901940000287
+  },
+  "debug_limits": {
+    "max_train_batches": 0,
+    "max_eval_batches": 0
+  }
+}

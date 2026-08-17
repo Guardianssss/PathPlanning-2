@@ -16,12 +16,14 @@ from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
 from python_motion_planning.common import Grid, TYPES
 from python_motion_planning.common.wind.uav_energy_3d import DEFAULT_UAV_ENERGY_MODEL_3D
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
+    ARCHITECTURE_NAMES,
     CHANNEL_NAMES,
     FEATURE_VERSION,
     NO_WIND_CHANNELS,
     N_CHANNELS,
     PatchCNN3D,
     PatchFeatureExtractor3D,
+    build_patch_cnn_3d,
     load_patch_cnn_checkpoint,
 )
 from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
@@ -109,6 +111,66 @@ def test_model_accepts_all_supported_patch_sizes(patch_size):
     with torch.inference_mode():
         output = model(torch.zeros(2, N_CHANNELS, patch_size, patch_size, patch_size))
     assert tuple(output.shape) == (2, 1)
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURE_NAMES)
+def test_architecture_ablation_models_accept_shared_p9_input(architecture):
+    torch = pytest.importorskip("torch")
+    model = build_patch_cnn_3d(architecture, N_CHANNELS, 9).eval()
+    with torch.inference_mode():
+        output = model(torch.zeros(2, N_CHANNELS, 9, 9, 9))
+    assert tuple(output.shape) == (2, 1)
+    assert model.architecture == architecture
+
+
+def test_v0_v1_match_parameter_budget_and_modern_models_are_lightweight():
+    pytest.importorskip("torch")
+    counts = {
+        name: sum(parameter.numel() for parameter in build_patch_cnn_3d(name).parameters())
+        for name in ARCHITECTURE_NAMES
+    }
+    assert counts["v0"] == counts["v1"]
+    assert all(count < 100_000 for count in counts.values())
+
+
+def test_odd_aligned_ablation_rejects_non_p9_input():
+    pytest.importorskip("torch")
+    with pytest.raises(ValueError, match="P9"):
+        build_patch_cnn_3d("v1", N_CHANNELS, 12)
+
+
+def test_v4_true_dual_input_matches_automatic_12_channel_adapter():
+    torch = pytest.importorskip("torch")
+    model = build_patch_cnn_3d("v4", N_CHANNELS, 9).eval()
+    patch = torch.randn(2, N_CHANNELS, 9, 9, 9)
+    environment, condition = model.split_patch(patch)
+    assert tuple(environment.shape) == (2, 8, 9, 9, 9)
+    assert tuple(condition.shape) == (2, 4)
+    assert model.features.stem[0].in_channels == 8
+    with torch.inference_mode():
+        automatic = model(patch)
+        explicit = model(environment, condition)
+    assert torch.equal(automatic, explicit)
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURE_NAMES)
+def test_architecture_checkpoints_round_trip(tmp_path, architecture):
+    torch = pytest.importorskip("torch")
+    model = build_patch_cnn_3d(architecture, N_CHANNELS, 9)
+    path = tmp_path / f"{architecture}.pt"
+    config = {
+        "feature_version": FEATURE_VERSION,
+        "channel_names": list(CHANNEL_NAMES),
+        "in_channels": N_CHANNELS,
+        "patch_size": 9,
+        "wind_reference_speed": 15.0,
+        "architecture": architecture,
+    }
+    torch.save({"state_dict": model.state_dict(), "model_config": config}, path)
+    loaded, extractor, loaded_config = load_patch_cnn_checkpoint(path)
+    assert loaded.architecture == architecture
+    assert extractor.patch_size == 9
+    assert loaded_config == config
 
 
 @pytest.mark.parametrize("patch_size", [3, 6])

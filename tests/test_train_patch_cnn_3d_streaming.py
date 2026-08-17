@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
+import pytest
 
 
 MODULE_PATH = Path(__file__).parents[1] / "3D" / "train_patch_cnn_3d.py"
@@ -65,3 +66,22 @@ def test_streaming_dataset_masks_wind_channels_without_mutating_others(tmp_path:
     patch, _label = next(iter(dataset))
     assert np.all(patch.numpy()[list(masked)] == 0.0)
     assert np.all(patch.numpy()[0] == 1.0)
+
+
+def test_binary_metrics_use_exact_tie_aware_linear_memory_ranks() -> None:
+    labels = np.asarray([0, 1, 0, 1], dtype=np.float32)
+    scores = np.asarray([0.1, 0.4, 0.4, 0.9], dtype=np.float32)
+    roc_auc, pr_auc, _accuracy, _ece = trainer.binary_metrics(labels, scores)
+    assert roc_auc == pytest.approx(0.875)
+    assert pr_auc == pytest.approx(5.0 / 6.0)
+
+
+def test_binary_metrics_handle_full_validation_scale_without_pair_matrix() -> None:
+    sample_count = 150_000
+    labels = np.zeros(sample_count, dtype=np.float32)
+    labels[::4] = 1.0
+    scores = np.linspace(0.0, 1.0, sample_count, dtype=np.float64)
+    roc_auc, pr_auc, accuracy, ece = trainer.binary_metrics(labels, scores)
+    assert all(np.isfinite(value) for value in (roc_auc, pr_auc, accuracy, ece))
+    assert 0.0 <= roc_auc <= 1.0
+    assert 0.0 <= pr_auc <= 1.0

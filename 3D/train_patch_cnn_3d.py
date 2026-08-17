@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import hashlib
 import json
 import random
 import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -19,8 +22,25 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
-    CHANNEL_NAMES, FEATURE_VERSION, NO_WIND_CHANNELS, N_CHANNELS, PatchCNN3D,
+    ARCHITECTURE_NAMES, CHANNEL_NAMES, FEATURE_VERSION, NO_WIND_CHANNELS,
+    N_CHANNELS, build_patch_cnn_3d,
 )
+
+try:
+    from tqdm.auto import tqdm
+except ImportError:  # pragma: no cover
+    class _PlainProgress:
+        def __init__(self, iterable):
+            self.iterable = iterable
+
+        def __iter__(self):
+            return iter(self.iterable)
+
+        def set_postfix(self, **_kwargs):
+            pass
+
+    def tqdm(iterable, **_kwargs):
+        return _PlainProgress(iterable)
 
 
 def augment_patch(patch, rng=None):
@@ -191,20 +211,50 @@ def ranking_loss(logits, labels):
 
 
 def binary_metrics(labels, scores):
-    order = np.argsort(scores)[::-1]
-    sorted_labels = labels[order]
-    positives = max(1, int(labels.sum()))
-    tp = np.cumsum(sorted_labels)
-    fp = np.cumsum(1 - sorted_labels)
-    recall = tp / positives
-    precision = tp / np.maximum(tp + fp, 1)
-    pr_auc = float(np.sum(precision * np.diff(np.concatenate(([0.0], recall)))))
-    try:
-        from sklearn.metrics import roc_auc_score
-        roc_auc = float(roc_auc_score(labels, scores))
-    except Exception:
-        positive_scores, negative_scores = scores[labels == 1], scores[labels == 0]
-        roc_auc = float(np.mean(positive_scores[:, None] > negative_scores[None, :]))
+    labels = np.asarray(labels) > 0.5
+    scores = np.asarray(scores, dtype=np.float64)
+    if labels.ndim != 1 or scores.ndim != 1 or len(labels) != len(scores):
+        raise ValueError("labels and scores must be equally sized 1D arrays")
+    if not len(labels) or not np.all(np.isfinite(scores)):
+        raise ValueError("metrics require non-empty finite scores")
+    positive_count = int(np.count_nonzero(labels))
+    negative_count = len(labels) - positive_count
+
+    # Average precision at distinct score thresholds. Grouping ties makes the
+    # result deterministic and matches the standard step-wise AP definition.
+    descending = np.argsort(-scores, kind="mergesort")
+    descending_scores = scores[descending]
+    descending_labels = labels[descending]
+    true_positives = np.cumsum(descending_labels, dtype=np.int64)
+    threshold_ends = np.flatnonzero(np.r_[
+        descending_scores[1:] != descending_scores[:-1], True
+    ])
+    if positive_count:
+        recall = true_positives[threshold_ends] / positive_count
+        precision = true_positives[threshold_ends] / (threshold_ends + 1)
+        pr_auc = float(
+            np.sum(precision * np.diff(np.concatenate(([0.0], recall))))
+        )
+    else:
+        pr_auc = 0.0
+
+    if not positive_count or not negative_count:
+        roc_auc = float("nan")
+    else:
+        # Mann-Whitney rank statistic computes the exact ROC-AUC in O(N log N)
+        # time and O(N) memory. Average ranks give tied scores half credit.
+        ascending = np.argsort(scores, kind="mergesort")
+        ascending_scores = scores[ascending]
+        group_starts = np.r_[
+            0, np.flatnonzero(ascending_scores[1:] != ascending_scores[:-1]) + 1
+        ]
+        group_ends = np.r_[group_starts[1:], len(scores)]
+        average_ranks = (group_starts + 1 + group_ends) / 2.0
+        sorted_ranks = np.repeat(average_ranks, group_ends - group_starts)
+        positive_rank_sum = float(sorted_ranks[labels[ascending]].sum())
+        roc_auc = (
+            positive_rank_sum - positive_count * (positive_count + 1) / 2.0
+        ) / (positive_count * negative_count)
     predictions = scores >= 0.5
     accuracy = float(np.mean(predictions == labels))
     ece = 0.0
@@ -214,6 +264,68 @@ def binary_metrics(labels, scores):
         if np.any(mask):
             ece += float(mask.mean()) * abs(float(scores[mask].mean()) - float(labels[mask].mean()))
     return roc_auc, pr_auc, accuracy, ece
+
+
+def evaluate_model(model, loader, device, max_batches=0, description="evaluate"):
+    model.eval()
+    total_loss = 0.0
+    batch_count = 0
+    scores = []
+    labels_all = []
+    started = time.perf_counter()
+    with torch.inference_mode():
+        progress = tqdm(loader, desc=description, leave=False, dynamic_ncols=True)
+        for batch_count, (features, labels) in enumerate(progress, 1):
+            features = features.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+            logits = model(features).squeeze(1)
+            total_loss += float(
+                F.binary_cross_entropy_with_logits(logits, labels).item()
+            )
+            scores.extend(torch.sigmoid(logits).cpu().numpy())
+            labels_all.extend(labels.cpu().numpy())
+            if max_batches and batch_count >= max_batches:
+                break
+    scores = np.asarray(scores, dtype=np.float64)
+    labels_array = np.asarray(labels_all, dtype=np.float64)
+    if not len(scores):
+        raise RuntimeError(f"{description} produced no samples")
+    roc_auc, pr_auc, accuracy, ece = binary_metrics(labels_array, scores)
+    return {
+        "loss": total_loss / max(1, batch_count),
+        "roc_auc": roc_auc,
+        "pr_auc": pr_auc,
+        "accuracy": accuracy,
+        "ece": ece,
+        "samples": int(len(scores)),
+        "batches": int(batch_count),
+        "elapsed_seconds": time.perf_counter() - started,
+    }
+
+
+HISTORY_FIELDS = (
+    "epoch", "train_loss", "val_loss", "val_roc_auc", "val_pr_auc",
+    "val_accuracy", "val_ece", "learning_rate", "epoch_seconds",
+    "train_batches", "val_batches",
+)
+
+
+def write_history(path: Path, rows: list[dict]) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", newline="", encoding="utf-8-sig") as stream:
+        writer = csv.DictWriter(stream, fieldnames=HISTORY_FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+    temporary.replace(path)
+
+
+def dataset_fingerprint(config_path: Path, split_paths: dict[str, list[Path]]) -> str:
+    digest = hashlib.sha256(config_path.read_bytes())
+    for split in sorted(split_paths):
+        for path in split_paths[split]:
+            stat = path.stat()
+            digest.update(f"{split}/{path.name}:{stat.st_size}".encode("utf-8"))
+    return digest.hexdigest()
 
 
 def expected_label_counts(
@@ -238,6 +350,10 @@ def parse_args():
     parser = argparse.ArgumentParser(description="Train 12-channel PatchCNN3D.")
     parser.add_argument("-d", "--dataset", required=True)
     parser.add_argument("-o", "--output", default="models/patch_cnn_3d_12ch.pt")
+    parser.add_argument(
+        "--architecture", choices=ARCHITECTURE_NAMES, default="v0",
+        help="Network ablation version; V1-V4 require the shared P9 dataset.",
+    )
     parser.add_argument("-e", "--epochs", type=int, default=80)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
@@ -271,6 +387,18 @@ def parse_args():
         ),
     )
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--resume", action="store_true",
+        help="Resume from the output-adjacent .last.pt training checkpoint.",
+    )
+    parser.add_argument(
+        "--max-train-batches", type=int, default=0,
+        help="Debug only: cap training batches per epoch; 0 means all.",
+    )
+    parser.add_argument(
+        "--max-eval-batches", type=int, default=0,
+        help="Debug only: cap validation/test batches; 0 means all.",
+    )
     return parser.parse_args()
 
 
@@ -284,20 +412,26 @@ def main():
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     root = Path(args.dataset)
-    feature_config = json.loads((root / "extract_config.json").read_text(encoding="utf-8"))
+    config_path = root / "extract_config.json"
+    feature_config = json.loads(config_path.read_text(encoding="utf-8"))
     if feature_config.get("feature_version") != FEATURE_VERSION:
         raise ValueError("Dataset feature version is incompatible with this trainer.")
     if tuple(feature_config.get("channel_names", ())) != CHANNEL_NAMES:
         raise ValueError("Dataset channel order is incompatible with this trainer.")
     patch_size = int(feature_config["patch_size"])
+    if args.architecture != "v0" and patch_size != 9:
+        raise ValueError(
+            f"Architecture {args.architecture} requires a P9 dataset, got P{patch_size}."
+        )
     masked_channel_names = NO_WIND_CHANNELS if args.no_wind_channels else ()
     masked_channel_indices = tuple(
         CHANNEL_NAMES.index(name) for name in masked_channel_names
     )
     train_paths = sorted((root / "train").glob("shard-*.npz"))
     val_paths = sorted((root / "val").glob("shard-*.npz"))
-    if not train_paths or not val_paths:
-        raise FileNotFoundError("Both train and val shard directories are required")
+    test_paths = sorted((root / "test").glob("shard-*.npz"))
+    if not train_paths or not val_paths or not test_paths:
+        raise FileNotFoundError("Train, val, and test shard directories are required")
     train_stats = inspect_split(train_paths)
     val_stats = inspect_split(val_paths)
     quality_keep = quality_keep_probabilities(
@@ -320,6 +454,13 @@ def main():
         seed=args.seed,
         masked_channels=masked_channel_indices,
     )
+    test_set = StreamingShardDataset(
+        test_paths,
+        augment=False,
+        shuffle=False,
+        seed=args.seed,
+        masked_channels=masked_channel_indices,
+    )
     loader_options = {
         "batch_size": args.batch_size,
         "num_workers": args.loader_workers,
@@ -329,6 +470,7 @@ def main():
         loader_options["prefetch_factor"] = 1
     train_loader = DataLoader(train_set, **loader_options)
     val_loader = DataLoader(val_set, **loader_options)
+    test_loader = DataLoader(test_set, **loader_options)
     if args.device == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("--device cuda requested but CUDA is unavailable")
     device_name = (
@@ -350,21 +492,50 @@ def main():
             f"keep_prob={dict(zip(QUALITY_NAMES, quality_keep, strict=True))}, "
             f"expected_train_samples/epoch={expected_train_samples}"
         )
-    model = PatchCNN3D(N_CHANNELS, patch_size).to(device)
+    model = build_patch_cnn_3d(args.architecture, N_CHANNELS, patch_size).to(device)
     pos_weight = pos_weight.to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    last_output = output.with_suffix(".last.pt")
+    history_output = output.with_suffix(".history.csv")
+    result_output = output.with_suffix(".results.json")
+    split_paths = {"train": train_paths, "val": val_paths, "test": test_paths}
+    fingerprint = dataset_fingerprint(config_path, split_paths)
     best_pr_auc = -1.0
     stale = 0
+    start_epoch = 1
+    history = []
+    if args.resume:
+        if not last_output.is_file():
+            raise FileNotFoundError(f"Resume checkpoint not found: {last_output}")
+        resume = torch.load(last_output, map_location=device, weights_only=False)
+        resume_config = resume.get("model_config", {})
+        if resume_config.get("architecture", "v0") != args.architecture:
+            raise ValueError("Resume checkpoint architecture does not match --architecture")
+        if resume.get("dataset_fingerprint") != fingerprint:
+            raise ValueError("Resume checkpoint was produced from a different dataset")
+        model.load_state_dict(resume["state_dict"])
+        optimizer.load_state_dict(resume["optimizer_state_dict"])
+        scheduler.load_state_dict(resume["scheduler_state_dict"])
+        start_epoch = int(resume["epoch"]) + 1
+        best_pr_auc = float(resume["best_pr_auc"])
+        stale = int(resume["stale"])
+        history = list(resume.get("history", []))
+        print(f"resumed {last_output} at epoch {start_epoch}")
 
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(start_epoch, args.epochs + 1):
+        epoch_started = time.perf_counter()
         train_set.set_epoch(epoch)
         model.train()
         train_loss = 0.0
         train_batches = 0
-        for train_batches, (features, labels) in enumerate(train_loader, 1):
+        progress = tqdm(
+            train_loader, desc=f"{args.architecture} epoch {epoch}/{args.epochs}",
+            leave=False, dynamic_ncols=True,
+        )
+        for train_batches, (features, labels) in enumerate(progress, 1):
             features = features.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
@@ -374,33 +545,42 @@ def main():
             loss.backward()
             optimizer.step()
             train_loss += float(loss.item())
+            progress.set_postfix(loss=f"{train_loss / train_batches:.4f}")
             if args.log_every and train_batches % args.log_every == 0:
                 print(
                     f"epoch={epoch:03d} batch={train_batches:05d} "
                     f"train_loss={train_loss / train_batches:.4f}",
                     flush=True,
                 )
+            if args.max_train_batches and train_batches >= args.max_train_batches:
+                break
         scheduler.step()
 
-        model.eval()
-        val_loss = 0.0
-        val_batches = 0
-        scores = []
-        labels_all = []
-        with torch.inference_mode():
-            for val_batches, (features, labels) in enumerate(val_loader, 1):
-                features = features.to(device, non_blocking=True)
-                labels = labels.to(device, non_blocking=True)
-                logits = model(features).squeeze(1)
-                val_loss += float(F.binary_cross_entropy_with_logits(logits, labels).item())
-                scores.extend(torch.sigmoid(logits).cpu().numpy())
-                labels_all.extend(labels.cpu().numpy())
-        scores = np.asarray(scores)
-        labels_array = np.asarray(labels_all)
-        roc_auc, pr_auc, accuracy, ece = binary_metrics(labels_array, scores)
+        val_metrics = evaluate_model(
+            model, val_loader, device, args.max_eval_batches,
+            description=f"{args.architecture} validation",
+        )
+        roc_auc = val_metrics["roc_auc"]
+        pr_auc = val_metrics["pr_auc"]
+        accuracy = val_metrics["accuracy"]
+        ece = val_metrics["ece"]
+        history.append({
+            "epoch": epoch,
+            "train_loss": train_loss / max(1, train_batches),
+            "val_loss": val_metrics["loss"],
+            "val_roc_auc": roc_auc,
+            "val_pr_auc": pr_auc,
+            "val_accuracy": accuracy,
+            "val_ece": ece,
+            "learning_rate": optimizer.param_groups[0]["lr"],
+            "epoch_seconds": time.perf_counter() - epoch_started,
+            "train_batches": train_batches,
+            "val_batches": val_metrics["batches"],
+        })
+        write_history(history_output, history)
         print(
             f"epoch={epoch:03d} train_loss={train_loss/max(1,train_batches):.4f} "
-            f"val_loss={val_loss/max(1,val_batches):.4f} ROC-AUC={roc_auc:.4f} "
+            f"val_loss={val_metrics['loss']:.4f} ROC-AUC={roc_auc:.4f} "
             f"PR-AUC={pr_auc:.4f} accuracy={accuracy:.4f} ECE={ece:.4f}"
         )
         if pr_auc > best_pr_auc + 1e-5:
@@ -413,7 +593,7 @@ def main():
                     "channel_names": list(CHANNEL_NAMES), "in_channels": N_CHANNELS,
                     "patch_size": patch_size,
                     "wind_reference_speed": float(feature_config["wind_reference_speed"]),
-                    "architecture": "center_context_patchcnn3d_v1",
+                    "architecture": args.architecture,
                     "masked_channels": list(masked_channel_names),
                 },
                 "training_config": vars(args), "best_epoch": epoch,
@@ -426,10 +606,62 @@ def main():
             stale += 1
             if stale >= args.early_stop:
                 print(f"early stopping after {stale} stale epoch(s)")
-                break
+        torch.save({
+            "state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": scheduler.state_dict(),
+            "model_config": {
+                "feature_version": FEATURE_VERSION,
+                "channel_names": list(CHANNEL_NAMES),
+                "in_channels": N_CHANNELS,
+                "patch_size": patch_size,
+                "wind_reference_speed": float(feature_config["wind_reference_speed"]),
+                "architecture": args.architecture,
+                "masked_channels": list(masked_channel_names),
+            },
+            "dataset_fingerprint": fingerprint,
+            "epoch": epoch,
+            "best_pr_auc": best_pr_auc,
+            "stale": stale,
+            "history": history,
+        }, last_output)
+        if stale >= args.early_stop:
+            break
     if best_pr_auc < 0 or not output.is_file():
         raise RuntimeError("Training did not produce a checkpoint.")
-    print(f"Saved {output}; best validation PR-AUC={best_pr_auc:.4f}")
+    best_checkpoint = torch.load(output, map_location=device, weights_only=False)
+    model.load_state_dict(best_checkpoint["state_dict"])
+    test_metrics = evaluate_model(
+        model, test_loader, device, args.max_eval_batches,
+        description=f"{args.architecture} test",
+    )
+    result = {
+        "architecture": args.architecture,
+        "model_path": str(output.resolve()),
+        "history_path": str(history_output.resolve()),
+        "last_checkpoint_path": str(last_output.resolve()),
+        "dataset": str(root.resolve()),
+        "dataset_fingerprint": fingerprint,
+        "parameter_count": sum(parameter.numel() for parameter in model.parameters()),
+        "best_epoch": int(best_checkpoint["best_epoch"]),
+        "validation": {
+            "pr_auc": float(best_checkpoint["best_val_pr_auc"]),
+            "roc_auc": float(best_checkpoint["best_val_roc_auc"]),
+            "ece": float(best_checkpoint["best_val_ece"]),
+        },
+        "test": test_metrics,
+        "debug_limits": {
+            "max_train_batches": args.max_train_batches,
+            "max_eval_batches": args.max_eval_batches,
+        },
+    }
+    result_output.write_text(
+        json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(
+        f"Saved {output}; best validation PR-AUC={best_pr_auc:.4f}; "
+        f"test PR-AUC={test_metrics['pr_auc']:.4f}; results={result_output}"
+    )
 
 
 if __name__ == "__main__":

@@ -33,18 +33,53 @@ DEFAULT_WIND_REFERENCE_SPEED = 15.0
 SUPPORTED_PATCH_SIZES = (3, 6, 9, 12, 15)
 
 
+ARCHITECTURE_NAMES = ("v0", "v1", "v2", "v3", "v4")
+ARCHITECTURE_DESCRIPTIONS = {
+    "v0": "original PatchCNN3D: max-pool 9^3 to 4^3",
+    "v1": "odd-aligned strided convolution: 9^3 to 5^3",
+    "v2": "V1 stem with 3D ConvNeXt-V2/GRN blocks",
+    "v3": "V2 with center-query attention readout",
+    "v4": "V3 with explicit 8-channel spatial input and 4D goal-condition FiLM",
+}
+
+
 if nn is not None:
-    class PatchCNN3D(nn.Module):
-        """Lightweight center-aware classifier for candidate-point ranking."""
+    def _validate_model_input(in_channels, patch_size, odd_aligned=False):
+        if in_channels != N_CHANNELS:
+            raise ValueError(
+                f"{FEATURE_VERSION} requires {N_CHANNELS} channels, got {in_channels}."
+            )
+        if patch_size not in SUPPORTED_PATCH_SIZES:
+            raise ValueError(f"patch_size must be one of {SUPPORTED_PATCH_SIZES}.")
+        if odd_aligned and patch_size != 9:
+            raise ValueError(
+                "V1-V4 are controlled P9 ablations: patch_size must be 9 so "
+                "the stride-2 convolution maps 9^3 to an odd 5^3 feature grid."
+            )
+
+
+    def _center_feature(features):
+        return features[
+            :, :, features.shape[2] // 2, features.shape[3] // 2,
+            features.shape[4] // 2,
+        ]
+
+
+    def _score_head():
+        return nn.Sequential(
+            nn.Linear(64, 32), nn.ReLU(inplace=True),
+            nn.Dropout(0.20), nn.Linear(32, 1),
+        )
+
+
+    class PatchCNN3DV0(nn.Module):
+        """Unchanged historical PatchCNN3D baseline."""
+
+        architecture = "v0"
 
         def __init__(self, in_channels=N_CHANNELS, patch_size=DEFAULT_PATCH_SIZE):
             super().__init__()
-            if in_channels != N_CHANNELS:
-                raise ValueError(f"{FEATURE_VERSION} requires {N_CHANNELS} channels, got {in_channels}.")
-            if patch_size not in SUPPORTED_PATCH_SIZES:
-                raise ValueError(
-                    f"patch_size must be one of {SUPPORTED_PATCH_SIZES}."
-                )
+            _validate_model_input(in_channels, patch_size)
             self.in_channels = int(in_channels)
             self.patch_size = int(patch_size)
             self.features = nn.Sequential(
@@ -58,21 +93,242 @@ if nn is not None:
                 nn.Conv3d(32, 32, 3, padding=1, bias=False),
                 nn.GroupNorm(8, 32), nn.ReLU(inplace=True),
             )
-            self.head = nn.Sequential(
-                nn.Linear(64, 32), nn.ReLU(inplace=True),
-                nn.Dropout(0.20), nn.Linear(32, 1),
-            )
+            self.head = _score_head()
 
         def forward(self, x):
             features = self.features(x)
-            center = features[
-                :, :, features.shape[2] // 2, features.shape[3] // 2,
-                features.shape[4] // 2,
-            ]
+            center = _center_feature(features)
             context = features.mean(dim=(2, 3, 4))
             return self.head(torch.cat((center, context), dim=1))
+
+
+    class PatchCNN3DV1(nn.Module):
+        """V0 with only the ambiguous 4^3 grid replaced by an aligned 5^3 grid."""
+
+        architecture = "v1"
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__()
+            _validate_model_input(in_channels, patch_size, odd_aligned=True)
+            self.in_channels = int(in_channels)
+            self.patch_size = int(patch_size)
+            self.features = nn.Sequential(
+                nn.Conv3d(in_channels, 24, 3, padding=1, bias=False),
+                nn.GroupNorm(6, 24), nn.ReLU(inplace=True),
+                nn.Conv3d(24, 32, 3, stride=2, padding=1, bias=False),
+                nn.GroupNorm(8, 32), nn.ReLU(inplace=True),
+                nn.Conv3d(32, 32, 3, padding=1, bias=False),
+                nn.GroupNorm(8, 32), nn.ReLU(inplace=True),
+                nn.Conv3d(32, 32, 3, padding=1, bias=False),
+                nn.GroupNorm(8, 32), nn.ReLU(inplace=True),
+            )
+            self.head = _score_head()
+
+        def forward(self, x):
+            features = self.features(x)
+            return self.head(torch.cat((
+                _center_feature(features), features.mean(dim=(2, 3, 4))
+            ), dim=1))
+
+
+    class GlobalResponseNorm3D(nn.Module):
+        """ConvNeXt-V2 GRN for channels-last 3D features (B,D,H,W,C)."""
+
+        def __init__(self, channels):
+            super().__init__()
+            self.gamma = nn.Parameter(torch.zeros(1, 1, 1, 1, channels))
+            self.beta = nn.Parameter(torch.zeros(1, 1, 1, 1, channels))
+
+        def forward(self, x):
+            response = torch.linalg.vector_norm(x, ord=2, dim=(1, 2, 3), keepdim=True)
+            normalized = response / (response.mean(dim=-1, keepdim=True) + 1e-6)
+            return x + self.gamma * (x * normalized) + self.beta
+
+
+    class ConvNeXtV2Block3D(nn.Module):
+        """Small 3D adaptation of a ConvNeXt-V2 residual block."""
+
+        def __init__(self, channels=32, expansion=4, kernel_size=5):
+            super().__init__()
+            hidden = channels * expansion
+            self.depthwise = nn.Conv3d(
+                channels, channels, kernel_size, padding=kernel_size // 2,
+                groups=channels,
+            )
+            self.norm = nn.LayerNorm(channels, eps=1e-6)
+            self.expand = nn.Linear(channels, hidden)
+            self.activation = nn.GELU()
+            self.grn = GlobalResponseNorm3D(hidden)
+            self.project = nn.Linear(hidden, channels)
+
+        def forward(self, x):
+            residual = x
+            x = self.depthwise(x).permute(0, 2, 3, 4, 1)
+            x = self.project(self.grn(self.activation(self.expand(self.norm(x)))))
+            return residual + x.permute(0, 4, 1, 2, 3)
+
+
+    class _ModernBackbone3D(nn.Module):
+        def __init__(self, in_channels=N_CHANNELS):
+            super().__init__()
+            self.stem = nn.Sequential(
+                nn.Conv3d(in_channels, 24, 3, padding=1, bias=False),
+                nn.GroupNorm(6, 24), nn.GELU(),
+                nn.Conv3d(24, 32, 3, stride=2, padding=1, bias=False),
+                nn.GroupNorm(8, 32), nn.GELU(),
+            )
+            self.blocks = nn.Sequential(
+                ConvNeXtV2Block3D(32), ConvNeXtV2Block3D(32),
+            )
+
+        def forward(self, x):
+            return self.blocks(self.stem(x))
+
+
+    class PatchCNN3DV2(nn.Module):
+        architecture = "v2"
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__()
+            _validate_model_input(in_channels, patch_size, odd_aligned=True)
+            self.in_channels = int(in_channels)
+            self.patch_size = int(patch_size)
+            self.features = _ModernBackbone3D(in_channels)
+            self.head = _score_head()
+
+        def forward(self, x):
+            features = self.features(x)
+            return self.head(torch.cat((
+                _center_feature(features), features.mean(dim=(2, 3, 4))
+            ), dim=1))
+
+
+    class CenterQueryAttention3D(nn.Module):
+        """One center query attends to all 125 positions on the 5^3 grid."""
+
+        def __init__(self, channels=32, heads=2, grid_size=5):
+            super().__init__()
+            axis = torch.linspace(-1.0, 1.0, grid_size)
+            coords = torch.stack(torch.meshgrid(axis, axis, axis, indexing="ij"), dim=-1)
+            self.register_buffer("relative_coordinates", coords.reshape(1, -1, 3))
+            self.position = nn.Linear(3, channels, bias=False)
+            self.attention = nn.MultiheadAttention(
+                channels, heads, dropout=0.0, batch_first=True,
+            )
+            self.norm = nn.LayerNorm(channels)
+
+        def forward(self, features):
+            tokens = features.flatten(2).transpose(1, 2)
+            tokens = tokens + self.position(self.relative_coordinates).to(tokens.dtype)
+            center = _center_feature(features).unsqueeze(1)
+            context, _ = self.attention(center, tokens, tokens, need_weights=False)
+            return self.norm(center + context).squeeze(1)
+
+
+    class PatchCNN3DV3(nn.Module):
+        architecture = "v3"
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__()
+            _validate_model_input(in_channels, patch_size, odd_aligned=True)
+            self.in_channels = int(in_channels)
+            self.patch_size = int(patch_size)
+            self.features = _ModernBackbone3D(in_channels)
+            self.context = CenterQueryAttention3D()
+            self.head = _score_head()
+
+        def forward(self, x):
+            features = self.features(x)
+            return self.head(torch.cat((
+                _center_feature(features), self.context(features)
+            ), dim=1))
+
+
+    class PatchCNN3DV4(nn.Module):
+        architecture = "v4"
+        spatial_channels = tuple(CHANNEL_NAMES.index(name) for name in (
+            "traversable", "clearance", "wind_x", "wind_y", "wind_z",
+            "wind_goal_alignment", "z_relative", "vertical_clearance",
+        ))
+        goal_channels = tuple(CHANNEL_NAMES.index(name) for name in (
+            "goal_dx", "goal_dy", "goal_dz", "goal_distance"
+        ))
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__()
+            _validate_model_input(in_channels, patch_size, odd_aligned=True)
+            self.in_channels = int(in_channels)
+            self.patch_size = int(patch_size)
+            self.spatial_in_channels = len(self.spatial_channels)
+            self.condition_features = len(self.goal_channels)
+            self.features = _ModernBackbone3D(self.spatial_in_channels)
+            self.condition = nn.Sequential(
+                nn.Linear(4, 32), nn.GELU(), nn.Linear(32, 64),
+            )
+            self.context = CenterQueryAttention3D()
+            self.head = _score_head()
+
+        def split_patch(self, patch):
+            """Adapt a legacy/shared 12-channel patch to the true dual input."""
+            if patch.ndim != 5 or patch.shape[1] != N_CHANNELS:
+                raise ValueError(
+                    f"Automatic V4 adaptation expects (B,{N_CHANNELS},P,P,P), "
+                    f"got {tuple(patch.shape)}."
+                )
+            input_center = self.patch_size // 2
+            environment = patch[:, self.spatial_channels]
+            goal_condition = patch[
+                :, self.goal_channels, input_center, input_center, input_center
+            ]
+            return environment, goal_condition
+
+        def forward(self, environment, goal_condition=None):
+            if goal_condition is None:
+                environment, goal_condition = self.split_patch(environment)
+            if environment.ndim != 5 or environment.shape[1] != self.spatial_in_channels:
+                raise ValueError(
+                    "Explicit V4 spatial input must have shape (B,8,P,P,P)."
+                )
+            if goal_condition.ndim != 2 or goal_condition.shape[1] != self.condition_features:
+                raise ValueError("Explicit V4 goal condition must have shape (B,4).")
+            if environment.shape[0] != goal_condition.shape[0]:
+                raise ValueError("V4 spatial and condition batch sizes must match.")
+            features = self.features.stem(environment)
+            gamma, beta = self.condition(goal_condition).chunk(2, dim=1)
+            features = features * (1.0 + gamma[:, :, None, None, None])
+            features = features + beta[:, :, None, None, None]
+            features = self.features.blocks(features)
+            return self.head(torch.cat((
+                _center_feature(features), self.context(features)
+            ), dim=1))
+
+
+    # Backward-compatible public name: old checkpoints without an architecture
+    # field must continue to instantiate the exact historical V0 network.
+    PatchCNN3D = PatchCNN3DV0
+
+
+    _ARCHITECTURE_CLASSES = {
+        "v0": PatchCNN3DV0,
+        "v1": PatchCNN3DV1,
+        "v2": PatchCNN3DV2,
+        "v3": PatchCNN3DV3,
+        "v4": PatchCNN3DV4,
+    }
+
+
+    def build_patch_cnn_3d(architecture="v0", in_channels=N_CHANNELS, patch_size=9):
+        architecture = str(architecture).lower()
+        if architecture not in _ARCHITECTURE_CLASSES:
+            raise ValueError(
+                f"Unknown architecture {architecture!r}; choose from {ARCHITECTURE_NAMES}."
+            )
+        return _ARCHITECTURE_CLASSES[architecture](in_channels, patch_size)
 else:
     PatchCNN3D = None  # type: ignore
+    PatchCNN3DV0 = PatchCNN3DV1 = PatchCNN3DV2 = None  # type: ignore
+    PatchCNN3DV3 = PatchCNN3DV4 = None  # type: ignore
+    build_patch_cnn_3d = None  # type: ignore
 
 
 class PatchFeatureExtractor3D:
@@ -217,7 +473,12 @@ def load_patch_cnn_checkpoint(model_path, device="cpu"):
         )
     if tuple(config.get("channel_names", ())) != CHANNEL_NAMES:
         raise ValueError("Checkpoint channel order does not match the runtime extractor.")
-    model = PatchCNN3D(
+    architecture = str(config.get("architecture", "v0")).lower()
+    legacy_architecture = "center_context_patchcnn3d_v1"
+    if architecture == legacy_architecture:
+        architecture = "v0"
+    model = build_patch_cnn_3d(
+        architecture=architecture,
         in_channels=int(config["in_channels"]), patch_size=int(config["patch_size"])
     )
     model.load_state_dict(checkpoint["state_dict"])
@@ -258,6 +519,8 @@ class PatchCNNSampler3D:
 
 __all__ = [
     "FEATURE_VERSION", "CHANNEL_NAMES", "NO_WIND_CHANNELS", "N_CHANNELS",
-    "SUPPORTED_PATCH_SIZES", "PatchCNN3D",
+    "SUPPORTED_PATCH_SIZES", "ARCHITECTURE_NAMES", "ARCHITECTURE_DESCRIPTIONS",
+    "PatchCNN3D", "PatchCNN3DV0", "PatchCNN3DV1", "PatchCNN3DV2",
+    "PatchCNN3DV3", "PatchCNN3DV4", "build_patch_cnn_3d",
     "PatchFeatureExtractor3D", "PatchCNNSampler3D", "load_patch_cnn_checkpoint",
 ]

@@ -23,6 +23,7 @@ BENCHMARK = ROOT / "3D" / "benchmark_planner_suite_3d.py"
 STRESS_PLANNERS = (
     "rrt_star",
     "energy_frontier_rrt_star",
+    "wind_cone_rrt_star",
     "cnn_rrt_star",
 )
 
@@ -230,7 +231,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--num-maps", type=int, default=30)
     parser.add_argument("--pairs-per-map", type=int, default=3)
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument(
+        "--workers", type=int, default=1,
+        help="Use 1 for deterministic paper reruns; parallel maps are optional.",
+    )
     parser.add_argument("--torch-threads", type=int, default=1)
     parser.add_argument("--bootstrap-samples", type=int, default=10_000)
     parser.add_argument("--seed", type=int, default=42)

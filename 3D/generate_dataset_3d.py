@@ -50,6 +50,12 @@ CASE_RE = re.compile(
     r"(?:__u(?P<speed>[-+]?\d+(?:\.\d+)?))?(?:__.*)?$"
 )
 FAMILIES = ("legacy", "sparse", "normal", "dense")
+SUMMARY_FIELDS = (
+    "map", "geometry_id", "mesh_family", "wind_speed_mps", "pair_id",
+    "label", "start", "goal", "teacher_energy", "distance_path_energy",
+    "energy_saving_ratio", "path_identical", "path_jaccard",
+    "path_max_deviation", "quality_class", "split",
+)
 
 
 @dataclass(frozen=True)
@@ -63,6 +69,59 @@ class DatasetCase:
     family: str
     index: int
     wind_speed: float | None
+
+
+def _scenario_summary_row(scenario: dict, case_id: str | None = None) -> dict:
+    """Reconstruct one summary row from the authoritative scenario payload."""
+    return {
+        "map": case_id or scenario["map_name"],
+        "geometry_id": scenario["geometry_id"],
+        "mesh_family": scenario["mesh_family"],
+        "wind_speed_mps": scenario["wind_speed_mps"],
+        "pair_id": scenario["pair_id"],
+        "label": scenario["label"],
+        "start": str(tuple(scenario["start"])),
+        "goal": str(tuple(scenario["goal"])),
+        "teacher_energy": f'{scenario["teacher_energy"]:.6f}',
+        "distance_path_energy": f'{scenario["distance_path_energy"]:.6f}',
+        "energy_saving_ratio": f'{scenario["energy_saving_ratio"]:.8f}',
+        "path_identical": scenario["path_identical"],
+        "path_jaccard": f'{scenario["path_jaccard"]:.8f}',
+        "path_max_deviation": f'{scenario["path_max_deviation"]:.6f}',
+        "quality_class": scenario["quality_class"],
+        "split": scenario["split"],
+    }
+
+
+def _summary_rows_from_scenario_file(
+    scenario_path: Path, expected_case_id: str | None = None
+) -> list[dict]:
+    """Load summary rows from a scenario file without trusting summary.csv."""
+    with np.load(scenario_path, allow_pickle=True) as payload:
+        if "scenarios" not in payload:
+            raise ValueError(f"{scenario_path} has no 'scenarios' array")
+        rows = []
+        for raw in payload["scenarios"]:
+            scenario = raw.item() if hasattr(raw, "item") else raw
+            if not isinstance(scenario, dict):
+                raise TypeError(f"Invalid scenario payload in {scenario_path}")
+            rows.append(
+                _scenario_summary_row(
+                    scenario, expected_case_id or scenario_path.stem
+                )
+            )
+    return rows
+
+
+def _write_summary_csv(summary_path: Path, rows: list[dict]) -> None:
+    """Write a deterministic summary atomically to survive interruptions."""
+    ordered = sorted(rows, key=lambda row: (str(row["map"]), str(row["pair_id"])))
+    temporary = summary_path.with_suffix(summary_path.suffix + ".tmp")
+    with temporary.open("w", newline="", encoding="utf-8-sig") as stream:
+        writer = csv.DictWriter(stream, fieldnames=SUMMARY_FIELDS)
+        writer.writeheader()
+        writer.writerows(ordered)
+    temporary.replace(summary_path)
 
 
 def _parse_wind_name(path: Path) -> tuple[str, str, int, float | None] | None:
@@ -641,24 +700,7 @@ def _process_geometry_group(
         rows = []
         for scenario in scenarios:
             counts[str(scenario["quality_class"])] += 1
-            rows.append({
-                "map": case_id,
-                "geometry_id": geometry_id,
-                "mesh_family": family,
-                "wind_speed_mps": scenario["wind_speed_mps"],
-                "pair_id": scenario["pair_id"],
-                "label": scenario["label"],
-                "start": str(tuple(scenario["start"])),
-                "goal": str(tuple(scenario["goal"])),
-                "teacher_energy": f'{scenario["teacher_energy"]:.6f}',
-                "distance_path_energy": f'{scenario["distance_path_energy"]:.6f}',
-                "energy_saving_ratio": f'{scenario["energy_saving_ratio"]:.8f}',
-                "path_identical": scenario["path_identical"],
-                "path_jaccard": f'{scenario["path_jaccard"]:.8f}',
-                "path_max_deviation": f'{scenario["path_max_deviation"]:.6f}',
-                "quality_class": scenario["quality_class"],
-                "split": split,
-            })
+            rows.append(_scenario_summary_row(scenario, case_id))
         rows_by_case[case_id] = rows
         quality_counts[case_id] = counts
         print(
@@ -952,11 +994,37 @@ def main() -> int:
     for case in cases:
         cases_by_geometry.setdefault(case.geometry_id, []).append(case)
     pending_case_ids: set[str] = set()
+    all_csv: list[dict] = []
     skipped = 0
     for case in cases:
         scenario_path = scenario_dir / f"{case.case_id}.npz"
         if args.skip_existing and scenario_path.is_file():
-            skipped += 1
+            try:
+                rows = _summary_rows_from_scenario_file(
+                    scenario_path, expected_case_id=case.case_id
+                )
+                if len(rows) != args.accepted_per_map:
+                    raise ValueError(
+                        f"expected {args.accepted_per_map} scenarios, found {len(rows)}"
+                    )
+                expected_split = split_for(case)
+                if any(
+                    row["geometry_id"] != case.geometry_id
+                    or row["mesh_family"] != case.family
+                    or (
+                        case.wind_speed is not None
+                        and float(row["wind_speed_mps"]) != float(case.wind_speed)
+                    )
+                    or row["split"] != expected_split
+                    for row in rows
+                ):
+                    raise ValueError("saved scenarios do not match the current manifest")
+            except Exception as exc:
+                print(f"  [{case.case_id}] existing file will be regenerated: {exc}")
+                pending_case_ids.add(case.case_id)
+            else:
+                all_csv.extend(rows)
+                skipped += 1
         else:
             pending_case_ids.add(case.case_id)
     pending_groups = [
@@ -971,11 +1039,7 @@ def main() -> int:
         f"pending cases={len(pending_case_ids)}, skipped_existing={skipped}"
     )
     started = time.time()
-    all_csv: list[dict] = []
     summary_path = out_dir / "summary.csv"
-    if args.skip_existing and summary_path.is_file():
-        with summary_path.open(newline="", encoding="utf-8-sig") as stream:
-            all_csv.extend(csv.DictReader(stream))
     generated_files: list[Path] = []
     generated_counts: list[int] = []
     failed: list[tuple[str, str]] = []
@@ -1046,13 +1110,7 @@ def main() -> int:
                     print(f"  [{geometry_id}] FAIL: {exc}")
 
     if all_csv:
-        fieldnames = list(dict.fromkeys(
-            key for row in all_csv for key in row
-        ))
-        with summary_path.open("w", newline="", encoding="utf-8-sig") as stream:
-            writer = csv.DictWriter(stream, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(all_csv)
+        _write_summary_csv(summary_path, all_csv)
 
     quality_distribution: dict[str, dict[str, int]] = {}
     for row in all_csv:

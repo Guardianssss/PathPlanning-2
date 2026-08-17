@@ -1,0 +1,59 @@
+[
+  {
+    "figure": 1,
+    "status": "complete",
+    "source": "method specification",
+    "layout": "two-band serpentine workflow with direct checkpoint handoff"
+  },
+  {
+    "figure": 2,
+    "status": "complete",
+    "source": "nn_sampling_patch_3d.py feature/model contract",
+    "layout": "urban CFD scene to grouped local tensor to center-context CNN"
+  },
+  {
+    "figure": "2a",
+    "status": "complete",
+    "source": "12-channel feature contract"
+  },
+  {
+    "figure": "2b",
+    "status": "complete",
+    "source": "frontier sampling implementation"
+  },
+  {
+    "figure": "2c",
+    "status": "complete",
+    "source": "PatchCNN3D implementation"
+  },
+  {
+    "figure": "2d",
+    "status": "complete",
+    "source": "RRT* parent/rewiring implementation"
+  },
+  {
+    "figure": 3,
+    "status": "complete",
+    "source": "planner_suite_summary.csv"
+  },
+  {
+    "figure": 4,
+    "status": "complete",
+    "source": "validated path_archive runs with path_json"
+  },
+  {
+    "figure": 5,
+    "status": "complete",
+    "source": "validated fixed-budget and optimality reruns"
+  },
+  {
+    "figure": 6,
+    "status": "complete",
+    "source": "density main tables; planner suite; ablation-90"
+  },
+  {
+    "figure": 7,
+    "status": "complete",
+    "source": "validated p3/p6/p9/p12/p15 reruns; 600 iterations; runs=1"
+  }
+]

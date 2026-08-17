@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import csv
 import json
 from pathlib import Path
 import sys
@@ -207,3 +208,61 @@ def test_quality_selector_keeps_endpoint_pairs_across_winds() -> None:
             for quality in generator.QUALITY_CLASSES
         }
         assert counts == {"neutral": 2, "weak": 2, "strong": 4}
+
+
+def _minimal_scenario(case_id: str, pair_id: str = "pair-0") -> dict:
+    return {
+        "map_name": case_id,
+        "geometry_id": "building_dense_0001",
+        "mesh_family": "dense",
+        "wind_speed_mps": 5.0,
+        "pair_id": pair_id,
+        "label": "diag",
+        "start": [1, 2, 3],
+        "goal": [4, 5, 6],
+        "teacher_energy": 12.3456789,
+        "distance_path_energy": 13.456789,
+        "energy_saving_ratio": 0.082568,
+        "path_identical": False,
+        "path_jaccard": 0.25,
+        "path_max_deviation": 4.5,
+        "quality_class": "strong",
+        "split": "train",
+    }
+
+
+def test_summary_is_rebuilt_from_existing_scenario_payload(tmp_path: Path) -> None:
+    scenario_path = tmp_path / "building_dense_0001__u5.npz"
+    np.savez_compressed(
+        scenario_path,
+        scenarios=np.asarray(
+            [_minimal_scenario(scenario_path.stem)], dtype=object
+        ),
+    )
+
+    rows = generator._summary_rows_from_scenario_file(
+        scenario_path, expected_case_id=scenario_path.stem
+    )
+
+    assert rows[0]["map"] == scenario_path.stem
+    assert rows[0]["mesh_family"] == "dense"
+    assert rows[0]["teacher_energy"] == "12.345679"
+
+
+def test_summary_writer_replaces_stale_csv_atomically(tmp_path: Path) -> None:
+    summary_path = tmp_path / "summary.csv"
+    summary_path.write_text("map,mesh_family\nstale,sparse\n", encoding="utf-8")
+    rows = [
+        generator._scenario_summary_row(
+            _minimal_scenario("building_dense_0001__u5", pair_id)
+        )
+        for pair_id in ("pair-1", "pair-0")
+    ]
+
+    generator._write_summary_csv(summary_path, rows)
+
+    with summary_path.open(newline="", encoding="utf-8-sig") as stream:
+        saved = list(csv.DictReader(stream))
+    assert [row["pair_id"] for row in saved] == ["pair-0", "pair-1"]
+    assert {row["mesh_family"] for row in saved} == {"dense"}
+    assert not summary_path.with_suffix(".csv.tmp").exists()

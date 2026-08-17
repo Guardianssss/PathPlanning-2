@@ -50,6 +50,7 @@ def test_registry_contains_geometric_physics_and_learned_controls():
         "rrt_star_tangent",
         "energy_rrt_star",
         "energy_frontier_rrt_star",
+        "wind_cone_rrt_star",
         "cnn_rrt_star",
         "cnn_rrt_star_random_rank",
         "cnn_rrt_star_no_queue",
@@ -222,7 +223,9 @@ def test_apf_repulsion_moves_sample_toward_higher_clearance():
     assert moved[0] < point[0]
 
 
-@pytest.mark.parametrize("name", ["informed_rrt_star", "apf_rrt_star"])
+@pytest.mark.parametrize(
+    "name", ["informed_rrt_star", "apf_rrt_star", "wind_cone_rrt_star"]
+)
 def test_new_non_neural_baselines_find_open_map_path(name):
     map_ = make_map(size=9, wind=(0.0, 0.0, 0.0))
     args = SUITE.parse_args([])
@@ -240,11 +243,16 @@ def test_new_non_neural_baselines_find_open_map_path(name):
 
 @pytest.mark.parametrize(
     "planner_class",
-    [SUITE.EnergyRRTStar3D, SUITE.EnergyFrontierRRTStar3D],
+    [
+        SUITE.EnergyRRTStar3D,
+        SUITE.EnergyFrontierRRTStar3D,
+        SUITE.WindConeRRTStar3D,
+    ],
 )
 def test_energy_controls_find_path_and_report_physical_cost(planner_class):
     map_ = make_map(wind=(0.0, 0.0, 0.0))
     np.random.seed(4)
+    extra = {"cone_rate": 0.4} if planner_class is SUITE.WindConeRRTStar3D else {}
     planner = planner_class(
         map_=map_,
         start=(1, 1, 1),
@@ -253,6 +261,7 @@ def test_energy_controls_find_path_and_report_physical_cost(planner_class):
         max_sample_step=40,
         max_dist=5.0,
         use_faiss=False,
+        **extra,
     )
     path, info = planner.plan()
     assert info["success"]

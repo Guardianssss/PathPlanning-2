@@ -197,7 +197,7 @@ python 3D/benchmark_planner_suite_3d.py `
   --map-list 3D/benchmark_results/test_maps_30.txt `
   --one-wind-per-map --num-maps 30 --pairs-per-map 3 --runs 3 `
   --planners rrt_star informed_rrt_star neural_rrt_star apf_rrt_star cnn_rrt_star `
-  --reference cnn_rrt_star --sample-steps 3000 --stop-policy budget `
+  --reference cnn_rrt_star --sample-steps 1000 --stop-policy budget `
   --workers 4 --torch-threads 1 `
   -o 3D/benchmark_results/guided_rrt_comparison.csv
 ```
@@ -206,3 +206,63 @@ With multiple workers, each worker processes a complete map before returning
 its detailed logs.  The parent process prints a heartbeat every 30 seconds so
 that a long first-map runtime is not mistaken for a hang.  Change the interval
 with `--progress-interval 10` if more frequent feedback is desired.
+
+### Wind-Cone-RRT* 与论文补实验
+
+`wind_cone_rrt_star` 是受 OCRRT* 方向锥思想启发的三维风场适配：它把目标方向、局部顺风方向和 ESDF 净空梯度合成解析方向锥，同时复用 Energy-RRT* 的能耗目标、碰撞检测、重布线和停止预算。它不是 OCRRT* 的逐行复现。
+
+```powershell
+python 3D/benchmark_planner_suite_3d.py `
+  --map-list 3D/benchmark_results/test_maps_30.txt --one-wind-per-map `
+  --planners energy_astar energy_rrt_star energy_frontier_rrt_star wind_cone_rrt_star cnn_rrt_star `
+  --reference cnn_rrt_star --sample-steps 1000 --stop-policy budget `
+  --runs 3 --workers 1 -o 3D/benchmark_results/paper_rerun_2026/optimality__energy_bound.csv
+```
+
+论文缺失实验的推荐入口依赖 `tqdm`（`pip install tqdm`），默认只打印命令和写入清单；添加 `--execute` 才实际运行：
+
+```powershell
+python 3D/run_paper_experiments_3d.py --families all
+python 3D/run_paper_experiments_3d.py --families optimality fixed_budget --execute
+python 3D/run_paper_experiments_3d.py --families patch_size --execute
+python 3D/run_paper_experiments_3d.py --families all --validate-only
+python paper/scripts/update_paper_results.py
+python paper/scripts/generate_paper_figures.py
+```
+
+建议先查看实验目录和基于本机历史 runs CSV 的预计时间，再按实验类型或子任务分批运行：
+
+```powershell
+# 列出四类实验、全部子任务、进程数和预计时间区间
+python 3D/run_paper_experiments_3d.py --list-experiments
+
+# 只估算，不创建结果目录
+python 3D/run_paper_experiments_3d.py --experiments fixed_budget --estimate-only
+
+# 运行一种实验
+python 3D/run_paper_experiments_3d.py --experiments optimality --execute
+
+# 只运行固定预算中的 b300/b600，稍后单独补 b1000
+python 3D/run_paper_experiments_3d.py --experiments fixed_budget --jobs b300 b600 --execute
+python 3D/run_paper_experiments_3d.py --experiments fixed_budget --jobs b1000 --execute
+
+# 五种 Patch 尺寸的快速筛选（30 张地图 × 3 对端点，每场景 1 次随机重复）
+python 3D/run_paper_experiments_3d.py --experiments patch_size --runs 1 --timing-workers 1 --execute
+
+# 单独运行一个 Patch 尺寸
+python 3D/run_paper_experiments_3d.py --experiments patch_size --jobs p9 --runs 1 --timing-workers 1 --execute
+
+# CNN 采样比例敏感性：30 张保留地图 × 3 个端点 × 3 次重复，固定 600 次迭代
+python 3D/run_paper_experiments_3d.py --experiments cnn_rate --workers 6 --runs 3 --execute
+
+# 四个比例完成后进行地图级配对统计并生成 PDF/SVG/PNG/TIFF 图
+python paper/scripts/analyze_cnn_rate_sensitivity.py
+```
+
+运行时有三级 `tqdm`：全体子任务、当前实验类型和当前子任务的地图进度。启动前的时间估计来自本机已有固定预算/尺寸实验的逐次中位耗时，并给出保守区间；完成首批地图后，以进度条根据实测速度计算的 ETA 为准。
+
+固定预算矩阵使用 300、600 和 1,000 次迭代，分别覆盖典型首解附近、中期优化和经验趋稳阶段；Energy A* 边界与代表路径实验的随机规划器上限为 1,000 次。Patch 尺寸敏感性用于比较五种窗口的相对能耗--时延折中，统一使用 600 次迭代；快速筛选可加 `--runs 1`，此时每个窗口包含 30 张地图 × 3 对端点 = 90 次规划。执行时通过 `tqdm` 显示总体任务和已完成地图两级进度；如需普通日志可加 `--no-progress`。
+
+默认并行策略为 `--workers 6 --timing-workers 1`：固定预算、Energy A* 边界和代表路径按地图使用 6 个独立进程；涉及 CNN 推理延迟结论的 Patch 尺寸实验保持单进程。每个地图进程内部的 Torch、OpenMP、MKL、OpenBLAS 和 NumExpr 线程均限制为 1，避免进程乘线程造成过度竞争。地图和重复试验使用与调度顺序无关的独立种子，因此并行不改变路径、能耗、长度或成功率的定义；但并行进程会竞争 CPU/内存，故其墙钟时间只作为运行日志，不作为论文时间证据。若机器内存不足，可改为 `--workers 3` 或 `--workers 2`；若要复核所有运行时间，则使用 `--workers 1 --timing-workers 1`。
+
+元数据包含 Git 状态、Python/依赖版本、关键源码 SHA-256、实际进程数和 `timing_evidence_valid` 标志；验证器拒绝缺失规划器、少于预期尝试或缺少源码指纹的输出。`--save-paths` 会把成功路径写入 runs CSV 的 `path_json` 字段，供代表路径图复现。

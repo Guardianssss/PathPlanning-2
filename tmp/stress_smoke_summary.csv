@@ -1,2 +1,0 @@
-﻿planner,algorithm,family,objective,guidance,n_scenarios,attempts,successes,success_rate
-rrt,RRT,sampling,length,uniform + goal,1,1,0,0.0

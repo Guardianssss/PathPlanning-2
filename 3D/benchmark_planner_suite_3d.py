@@ -31,9 +31,13 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import math
+import os
+import platform
 import random
+import subprocess
 import sys
 import time
 import traceback
@@ -94,6 +98,9 @@ from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d impo
 )
 from python_motion_planning.path_planner.sample_search.rrt_star_tangent3D import (  # noqa: E402
     RRTStarTangent3D,
+)
+from python_motion_planning.path_planner.sample_search.rrt_star_wind_cone_3d import (  # noqa: E402
+    WindConeRRTStar3D,
 )
 
 
@@ -281,6 +288,12 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "energy",
         "goal + frontier + global",
     ),
+    "wind_cone_rrt_star": PlannerDefinition(
+        "Wind-Cone-RRT*",
+        "sampling optimal",
+        "energy",
+        "analytical 3D goal + local wind + ESDF directional cone + global",
+    ),
     "cnn_rrt_star": PlannerDefinition(
         "CNN-RRT*",
         "sampling optimal",
@@ -403,6 +416,15 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
             **star,
             frontier_rate=args.frontier_rate,
         )
+    if name == "wind_cone_rrt_star":
+        return WindConeRRTStar3D(
+            **star,
+            cone_rate=args.wind_cone_rate,
+            cone_half_angle_deg=args.wind_cone_half_angle,
+            goal_weight=args.wind_cone_goal_weight,
+            wind_weight=args.wind_cone_wind_weight,
+            clearance_weight=args.wind_cone_clearance_weight,
+        )
     cnn_variants = {
         "neural_rrt_star",
         "cnn_rrt_star",
@@ -474,10 +496,21 @@ def run_planner(
     run_index: int,
     run_seed: int,
     fail_fast: bool = False,
+    save_path: bool = False,
 ) -> dict:
     """Run one planner once and return a schema-stable record."""
     random.seed(run_seed)
     np.random.seed(run_seed)
+    try:
+        import torch
+
+        torch.manual_seed(run_seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(run_seed)
+        if hasattr(torch, "use_deterministic_algorithms"):
+            torch.use_deterministic_algorithms(True, warn_only=True)
+    except ImportError:
+        pass
     init_start = time.perf_counter()
     try:
         planner = planner_factory()
@@ -513,6 +546,11 @@ def run_planner(
         }
         if record["success"]:
             record.update(_path_metrics(path, map_, clearance_field))
+            if save_path:
+                record["path_json"] = json.dumps(
+                    [list(map(float, point)) for point in path],
+                    separators=(",", ":"),
+                )
         return record
     except Exception as error:  # keep a long batch alive and expose the failure
         if fail_fast:
@@ -645,6 +683,15 @@ def build_pairwise_table(
             )
             entry[f"{metric}_paired_relative_change"] = float(
                 np.nanmean(relative)
+            )
+            comparator_denominator = np.divide(
+                reference_values - values,
+                values,
+                out=np.full_like(values, np.nan),
+                where=np.abs(values) > 1e-12,
+            )
+            entry[f"{metric}_reference_change_vs_planner"] = float(
+                np.nanmean(comparator_denominator)
             )
             map_differences = np.asarray([
                 np.mean([
@@ -809,6 +856,67 @@ def _resolve_planners(values: list[str]) -> list[str]:
             f"Unknown planners: {', '.join(unknown)}. Choices: {', '.join(PLANNERS)}"
         )
     return list(dict.fromkeys(values))
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _reproducibility_metadata() -> dict:
+    """Capture enough state to reject cross-version sensitivity comparisons."""
+    tracked = [
+        Path(__file__).resolve(),
+        PROJECT_ROOT
+        / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
+        "sample_search/rrt_star.py",
+        PROJECT_ROOT
+        / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
+        "sample_search/rrt_star_cnn_3d.py",
+        PROJECT_ROOT
+        / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
+        "sample_search/rrt_star_wind_cone_3d.py",
+        PROJECT_ROOT
+        / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
+        "sample_search/nn_sampling_patch_3d.py",
+        PROJECT_ROOT
+        / "python_motion_planning-2.0/src/python_motion_planning/common/wind/"
+        "uav_energy_3d.py",
+    ]
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, text=True
+        ).strip()
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain"], cwd=PROJECT_ROOT, text=True
+            ).strip()
+        )
+    except (OSError, subprocess.CalledProcessError):
+        commit, dirty = "unavailable", None
+    packages: dict[str, str] = {"numpy": np.__version__}
+    for module_name in ("scipy", "torch", "faiss"):
+        try:
+            module = __import__(module_name)
+            packages[module_name] = str(getattr(module, "__version__", "unknown"))
+        except ImportError:
+            packages[module_name] = "not installed"
+    return {
+        "git_commit": commit,
+        "git_dirty": dirty,
+        "python": sys.version,
+        "platform": platform.platform(),
+        "python_hash_seed": os.environ.get("PYTHONHASHSEED", "not set"),
+        "packages": packages,
+        "source_sha256": {
+            str(path.relative_to(PROJECT_ROOT)): _sha256(path)
+            for path in tracked
+            if path.is_file()
+        },
+    }
 
 
 def resolve_model_path(
@@ -1137,6 +1245,7 @@ def _run_case(
                     run_index,
                     scenario_seed + run_index,
                     args.fail_fast,
+                    args.save_paths,
                 )
                 for run_index in range(repeats)
             ]
@@ -1254,6 +1363,11 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--apf-radius", type=float, default=8.0)
     parser.add_argument("--cnn-rate", type=float, default=0.60)
     parser.add_argument("--frontier-rate", type=float, default=0.20)
+    parser.add_argument("--wind-cone-rate", type=float, default=0.80)
+    parser.add_argument("--wind-cone-half-angle", type=float, default=35.0)
+    parser.add_argument("--wind-cone-goal-weight", type=float, default=1.0)
+    parser.add_argument("--wind-cone-wind-weight", type=float, default=0.75)
+    parser.add_argument("--wind-cone-clearance-weight", type=float, default=0.50)
     parser.add_argument("--global-rate", type=float, default=0.15)
     parser.add_argument("--candidates", type=int, default=30)
     parser.add_argument("--queue-size", type=int, default=6)
@@ -1298,6 +1412,11 @@ def parse_args(argv: list[str] | None = None):
     )
     parser.add_argument("--fail-fast", action="store_true")
     parser.add_argument(
+        "--save-paths",
+        action="store_true",
+        help="Store successful waypoint sequences as path_json in the runs CSV.",
+    )
+    parser.add_argument(
         "--list-planners", action="store_true", help="Print the planner registry and exit."
     )
     parser.add_argument(
@@ -1321,6 +1440,10 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--runs and --pairs-per-map must be positive")
     if args.wind_scale <= 0 or args.wind_estimate_scale <= 0:
         raise ValueError("wind scale factors must be positive")
+    if not 0.0 <= args.wind_cone_rate <= 1.0 - args.goal_rate:
+        raise ValueError("--wind-cone-rate and --goal-rate must sum to at most 1")
+    if not 0.0 < args.wind_cone_half_angle < 90.0:
+        raise ValueError("--wind-cone-half-angle must be in (0, 90)")
     if args.wind_estimate_noise < 0 or args.wind_noise_correlation < 0:
         raise ValueError("wind noise settings must be non-negative")
     if args.endpoint_min_distance < 0 or args.endpoint_min_height_delta < 0:
@@ -1484,6 +1607,7 @@ def main(argv: list[str] | None = None) -> int:
             "Pairwise tables use each method's intersection with the reference. "
             "Paired 95% confidence intervals resample maps as independent clusters."
         ),
+        "reproducibility": _reproducibility_metadata(),
     }
     metadata_path = output.with_name(f"{output.stem}_metadata.json")
     metadata_path.write_text(

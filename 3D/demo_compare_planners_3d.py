@@ -30,6 +30,7 @@ from python_motion_planning.common import Grid, TYPES, Visualizer3D
 from python_motion_planning.path_planner.graph_search.a_star import AStar
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
 from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
+from python_motion_planning.path_planner.sample_search.rrt_star_wind_cone_3d import WindConeRRTStar3D
 from energy_dijkstra_teacher_3d import EnergyDijkstraTeacher3D
 from planning_common_3d import GRID_BOUNDS, GRID_RESOLUTION, compute_energy_3d
 
@@ -120,6 +121,18 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
         path = raw
         energy = compute_energy_3d(path, map_)
 
+    elif name == "WindCone_RRTStar":
+        planner = WindConeRRTStar3D(
+            map_=map_, start=start, goal=goal,
+            max_sample_step=opts.get("rrt_max_steps", 5000),
+        )
+        raw, info = planner.plan()
+        info = dict(info)
+        if not info.get("success"):
+            return None, float("inf"), time.time() - t0, False
+        path = raw
+        energy = compute_energy_3d(path, map_)
+
     else:
         raise ValueError(f"Unknown planner: {name}")
 
@@ -159,6 +172,7 @@ def visualize_all(map_: Grid, results: dict, start_w, goal_w,
         "EnergyDijkstra": "#13ae00",
         "RRTStar": "#1f77b4",
         "CNN_RRTStar": "#ff6600",
+        "WindCone_RRTStar": "#7b3294",
     }
 
     for name, (path, energy, t, ok) in results.items():
@@ -276,6 +290,11 @@ def main():
 
     print("\n[3/4] RRTStar (随机采样)...")
     results["RRTStar"] = run_planner("RRTStar", map_, start, goal, opts)
+
+    print("\n[4/5] Wind-Cone-RRT* (analytical wind cone)...")
+    results["WindCone_RRTStar"] = run_planner(
+        "WindCone_RRTStar", map_, start, goal, opts
+    )
 
     if not args.no_cnn and Path(args.model).exists():
         print("\n[4/4] CNN_RRTStar (CNN 引导采样)...")

@@ -1,0 +1,76 @@
+{
+  "created_at_unix": 1787082102.5785606,
+  "project_root": "D:\\UAV\\PathPlanning-2",
+  "python": "3.12.13 | packaged by Anaconda, Inc. | (main, Mar 19 2026, 20:16:45) [MSC v.1942 64 bit (AMD64)]",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "git_commit": "c1383238d6a993e001d6867054ff33f0dd376284",
+  "git_dirty": true,
+  "arguments": {
+    "experiments": [
+      "offline",
+      "planner"
+    ],
+    "scenarios": "datasets/scenarios_3d_all_u258_quality_seed42/scenarios",
+    "dataset": "datasets/shards_3d_v5_grouped_u258_seed42",
+    "run_dir": "3D/benchmark_results/patchcnn_v5_ablation",
+    "seeds": [
+      42
+    ],
+    "epochs": 80,
+    "batch_groups": 8,
+    "group_size": 8,
+    "groups_per_shard": 384,
+    "max_positives_per_scenario": 128,
+    "lr": 0.001,
+    "weight_decay": 0.0001,
+    "early_stop": 15,
+    "quality_ratios": [
+      0.25,
+      0.3,
+      0.45
+    ],
+    "binary_weight": 1.0,
+    "listwise_weight": 0.5,
+    "feasibility_weight": 0.25,
+    "energy_weight": 0.25,
+    "progress_weight": 0.1,
+    "ranking_temperature": 0.2,
+    "hard_fraction": 0.2,
+    "hard_replay_factor": 3,
+    "loader_workers": 0,
+    "device": "auto",
+    "resume": false,
+    "latency_repeats": 30,
+    "planner_map_list": "3D/benchmark_results/test_maps_30.txt",
+    "planner_num_maps": 30,
+    "planner_pairs_per_map": 3,
+    "planner_runs": 3,
+    "planner_workers": 6,
+    "planner_sample_steps": 600,
+    "planner_seed": 42,
+    "bootstrap_samples": 10000,
+    "max_train_batches": 0,
+    "max_eval_batches": 0,
+    "execute": true
+  },
+  "dataset": "D:\\UAV\\PathPlanning-2\\datasets\\shards_3d_v5_grouped_u258_seed42",
+  "architectures": [
+    "v1",
+    "v5a",
+    "v5b",
+    "v5c",
+    "v5d",
+    "v5e"
+  ],
+  "independent_offline_replicates": "none: one trained model per architecture",
+  "independent_online_inference_unit": "held-out map",
+  "planner_repeat_design": "3 stochastic planner repeats per endpoint and trained model",
+  "training_seconds_this_invocation": {
+    "v1/seed_42": 10136.863828599991,
+    "v5a/seed_42": 5109.220770399988,
+    "v5b/seed_42": 9210.292248700003,
+    "v5c/seed_42": 8551.632268500005,
+    "v5d/seed_42": 4829.922960199998,
+    "v5e/seed_42": 6543.507316400006
+  }
+}

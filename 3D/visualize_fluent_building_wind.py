@@ -24,6 +24,10 @@ Grid：100 × 100 × 100，1 cell = 1m，最大边界不作为格点采样
   # 新版：按工况名自动查找风场和元数据
   python 3D/visualize_fluent_building_wind.py --case building_sparse_0011__u8 --slice-z 20
 
+  # 二维切片改用风速热力图（默认 arrows 为箭头图）
+  # 导出图片仅包含 100×100 栅格区域，不含色条、坐标轴和标题
+  python 3D/visualize_fluent_building_wind.py --case building_sparse_0011__u8 --slice-z 20 --slice-wind-style heatmap --slice-output slice.png
+
   # 旧版兼容：直接指定文件
   python 3D/visualize_fluent_building_wind.py \\
       --dsco 3D/fluent_batch/geometry/building_0000.dsco \\
@@ -48,9 +52,11 @@ from pathlib import Path
 from typing import cast
 
 import matplotlib.pyplot as plt
-from matplotlib.colors import ListedColormap
+from matplotlib.colors import ListedColormap, Normalize
 import numpy as np
 import pyvista as pv
+
+plt.rcParams.update({"svg.fonttype": "none", "pdf.fonttype": 42})
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
@@ -703,6 +709,7 @@ def plot_2d_slice(  # pragma: no cover
     output_path: Path | None = None,
     show: bool = True,
     show_wind: bool = True,
+    wind_style: str = "arrows",
     title_font_size: float = 10.0,
 ) -> None:
     """绘制垂直于 Grid Z 轴的 2D 风场切片。
@@ -714,9 +721,14 @@ def plot_2d_slice(  # pragma: no cover
         arrow_scale: 箭头长度占一个栅格边长的比例，必须小于 1。
         cmap: 风速颜色映射。
         title: 图像标题。
-        output_path: 保存路径，为 None 则不保存。
+        output_path: 纯栅格区域图片的保存路径，为 None 则不保存。
         show: 是否显示图像窗口。
+        show_wind: 是否显示风场。
+        wind_style: 风场显示形式，``arrows`` 为箭头图，``heatmap`` 为热力图。
     """
+    if wind_style not in {"arrows", "heatmap"}:
+        raise ValueError("wind_style必须为'arrows'或'heatmap'")
+
     nx, ny, nz = grid_map.shape
 
     k = int(np.floor((z - grid_map.bounds[2][0]) / GRID_RESOLUTION))
@@ -731,6 +743,17 @@ def plot_2d_slice(  # pragma: no cover
     speed = np.where(obstacle_mask, np.nan, speed)
     vx = np.where(obstacle_mask, np.nan, vx)
     vy = np.where(obstacle_mask, np.nan, vy)
+
+    # 两种显示形式共享颜色范围，确保同一风速在切换前后颜色一致。
+    finite_speed = speed[np.isfinite(speed)]
+    if finite_speed.size:
+        speed_min = float(finite_speed.min())
+        speed_max = float(finite_speed.max())
+        if np.isclose(speed_min, speed_max):
+            speed_max = speed_min + max(1e-6, abs(speed_min) * 1e-6)
+    else:
+        speed_min, speed_max = 0.0, 1.0
+    speed_norm = Normalize(vmin=speed_min, vmax=speed_max)
 
     h_speed = np.hypot(vx, vy)
     h_speed_safe = np.where(h_speed > 1e-6, h_speed, 1.0)
@@ -763,7 +786,23 @@ def plot_2d_slice(  # pragma: no cover
         alpha=0.9,
     )
 
-    if show_wind:
+    if show_wind and wind_style == "heatmap":
+        # 与箭头图相同：直接将完整三维风速模长映射为颜色。
+        heatmap = ax.imshow(
+            np.ma.masked_invalid(speed.T),
+            origin="lower",
+            extent=extent,
+            cmap=cmap,
+            norm=speed_norm,
+            interpolation="nearest",
+        )
+        plt.colorbar(heatmap, ax=ax, label="Wind Speed (m/s)")
+        n_cells = int(np.isfinite(speed).sum())
+        print(
+            f"[2D slice] z={z_actual:.1f}m, 风速热力图，"
+            f"有效栅格数={n_cells}"
+        )
+    elif show_wind:
         # 每个非障碍栅格绘制一个等长箭头；风速只映射为箭头颜色。
         arrow_length = arrow_scale * GRID_RESOLUTION
         valid = (
@@ -779,15 +818,16 @@ def plot_2d_slice(  # pragma: no cover
             uy[valid] * arrow_length,
             speed[valid],
             cmap=cmap,
+            norm=speed_norm,
             angles="xy",
             scale_units="xy",
             scale=1.0,
-            width=0.0022,
+            width=0.0025,
             edgecolors="#222222",
-            linewidths=0.08,
-            headwidth=3,
-            headlength=4,
-            headaxislength=3.5,
+            linewidths=0.2,
+            headwidth=2.0,
+            headlength=2.5,
+            headaxislength=2.0,
             minlength=0,
             pivot="mid",
         )
@@ -798,7 +838,7 @@ def plot_2d_slice(  # pragma: no cover
             f"长度={arrow_length:.2f}m，箭头数={n_arrows}"
         )
     else:
-        print(f"[2D slice] z={z_actual:.1f}m, 风场箭头已关闭")
+        print(f"[2D slice] z={z_actual:.1f}m, 风场可视化已关闭")
 
     ax.set_xlabel("model X (m)")
     ax.set_ylabel("model Z (m)")
@@ -811,8 +851,25 @@ def plot_2d_slice(  # pragma: no cover
 
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(output_path, dpi=150, bbox_inches="tight")
-        print(f"2D 切片已保存: {output_path}")
+
+        # 交互视图保留色条、坐标轴和标题；导出时只截取地图数据对应的
+        # 100×100 栅格绘图区。色条位于此边界之外，因此不会进入图片。
+        original_title = ax.get_title()
+        axes_was_visible = ax.axison
+        ax.set_title("")
+        ax.set_axis_off()
+        fig.canvas.draw()
+        grid_bbox = ax.get_window_extent().transformed(fig.dpi_scale_trans.inverted())
+        fig.savefig(
+            output_path,
+            dpi=600,
+            bbox_inches=grid_bbox,
+            pad_inches=0,
+        )
+        if axes_was_visible:
+            ax.set_axis_on()
+        ax.set_title(original_title, fontsize=title_font_size)
+        print(f"2D 纯栅格图片已保存: {output_path}")
 
     if show:
         plt.show()
@@ -904,7 +961,21 @@ def _parse_args() -> argparse.Namespace:
         default=0.7,
         help="2D切片箭头长度占栅格边长的比例，必须位于(0,1)",
     )
-    p.add_argument("--slice-output", type=str, default=None, help="2D 切片保存路径")
+    p.add_argument(
+        "--slice-wind-style",
+        choices=("arrows", "heatmap"),
+        default="arrows",
+        help="2D切片风场显示形式：arrows（箭头图，默认）或heatmap（热力图）",
+    )
+    p.add_argument(
+        "--slice-output",
+        type=str,
+        default=None,
+        help=(
+            "导出仅含100×100栅格区域的2D图片（无色条、坐标轴和标题；"
+            "支持 .png / .tiff / .svg / .pdf）"
+        ),
+    )
     return p.parse_args()
 
 
@@ -1015,6 +1086,7 @@ def main() -> None:  # pragma: no cover
             output_path=slice_output,
             show=not args.off_screen,
             show_wind=args.show_wind,
+            wind_style=args.slice_wind_style,
             title_font_size=args.title_font_size,
         )
 

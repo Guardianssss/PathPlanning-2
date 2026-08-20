@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare matched P9/P12/P15 CNN-RRT* benchmark outputs at map level."""
+"""Compare matched PatchCNN window benchmarks at map level."""
 
 from __future__ import annotations
 
@@ -58,13 +58,14 @@ def write_csv(path: Path, rows: list[dict]) -> None:
 
 
 def load_inputs(
-    input_dir: Path, windows: tuple[str, ...]
+    input_dir: Path, windows: tuple[str, ...], stem_template: str
 ) -> tuple[dict[str, pd.DataFrame], dict[str, dict]]:
     frames: dict[str, pd.DataFrame] = {}
     metadata: dict[str, dict] = {}
     for window in windows:
-        csv_path = input_dir / f"patch_size_{window}.csv"
-        metadata_path = input_dir / f"patch_size_{window}_metadata.json"
+        stem = stem_template.format(window=window)
+        csv_path = input_dir / f"{stem}.csv"
+        metadata_path = input_dir / f"{stem}_metadata.json"
         if not csv_path.is_file() or not metadata_path.is_file():
             raise FileNotFoundError(f"Missing benchmark output for {window}")
         frames[window] = pd.read_csv(csv_path)
@@ -146,8 +147,16 @@ def build_tests(
 
     for metric in METRICS:
         column = f"cnn_rrt_star_{metric}"
+        omnibus_mask = np.logical_and.reduce(
+            [frames[window][column].notna().to_numpy() for window in windows]
+        )
         map_values[metric] = {
-            window: frames[window].groupby("map")[column].mean().sort_index()
+            window: (
+                frames[window].loc[omnibus_mask, ["map", column]]
+                .groupby("map")[column]
+                .mean()
+                .sort_index()
+            )
             for window in windows
         }
         statistic, p_value = friedmanchisquare(
@@ -158,6 +167,7 @@ def build_tests(
                 "metric": metric,
                 "test": "Friedman",
                 "n_maps": len(map_values[metric][windows[0]]),
+                "n_scenarios": int(omnibus_mask.sum()),
                 "statistic": float(statistic),
                 "p_value": float(p_value),
             }
@@ -165,8 +175,29 @@ def build_tests(
 
         family: list[dict] = []
         for model, reference in pairwise:
-            model_maps = map_values[metric][model].to_numpy()
-            reference_maps = map_values[metric][reference].to_numpy()
+            pair_mask = (
+                frames[model][column].notna().to_numpy()
+                & frames[reference][column].notna().to_numpy()
+            )
+            pair_maps = frames[model].loc[pair_mask, "map"]
+            model_scenarios = frames[model].loc[pair_mask, column].to_numpy(float)
+            reference_scenarios = frames[reference].loc[
+                pair_mask, column
+            ].to_numpy(float)
+            model_maps = (
+                pd.DataFrame({"map": pair_maps, "value": model_scenarios})
+                .groupby("map")["value"]
+                .mean()
+                .sort_index()
+                .to_numpy()
+            )
+            reference_maps = (
+                pd.DataFrame({"map": pair_maps, "value": reference_scenarios})
+                .groupby("map")["value"]
+                .mean()
+                .sort_index()
+                .to_numpy()
+            )
             differences = model_maps - reference_maps
             nonzero = differences[np.abs(differences) > 1e-12]
             if nonzero.size:
@@ -181,10 +212,6 @@ def build_tests(
             else:
                 rank_biserial, statistic, p_value = 0.0, 0.0, 1.0
 
-            model_scenarios = frames[model][f"cnn_rrt_star_{metric}"].to_numpy(float)
-            reference_scenarios = frames[reference][
-                f"cnn_rrt_star_{metric}"
-            ].to_numpy(float)
             relative = np.divide(
                 model_scenarios - reference_scenarios,
                 reference_scenarios,
@@ -193,7 +220,7 @@ def build_tests(
             )
             relative_by_map = (
                 pd.DataFrame(
-                    {"map": frames[model]["map"], "relative": relative}
+                    {"map": pair_maps, "relative": relative}
                 )
                 .groupby("map")["relative"]
                 .mean()
@@ -214,7 +241,7 @@ def build_tests(
                     "model": model.upper(),
                     "reference": reference.upper(),
                     "n_maps": len(model_maps),
-                    "n_scenarios": len(model_scenarios),
+                    "n_scenarios": int(pair_mask.sum()),
                     "model_mean": float(model_scenarios.mean()),
                     "reference_mean": float(reference_scenarios.mean()),
                     "mean_paired_difference": float(differences.mean()),
@@ -244,6 +271,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--windows", nargs="+", default=list(WINDOWS),
         help="Benchmark suffixes, for example: p3 p6 p9",
+    )
+    parser.add_argument(
+        "--input-stem-template",
+        default="patch_size_{window}",
+        help=(
+            "Input filename stem template. The literal '{window}' is replaced "
+            "by each value from --windows (default: patch_size_{window})."
+        ),
     )
     parser.add_argument(
         "--reference-window",
@@ -281,7 +316,9 @@ def main() -> None:
             for left, right in combinations(range(len(windows)), 2)
         )
     )
-    frames, metadata = load_inputs(args.input_dir, windows)
+    if "{window}" not in args.input_stem_template:
+        raise ValueError("--input-stem-template must contain '{window}'")
+    frames, metadata = load_inputs(args.input_dir, windows, args.input_stem_template)
     summary = build_summary(frames, metadata, windows)
     omnibus, paired = build_tests(
         frames, windows, pairwise, args.bootstrap_samples, args.seed
@@ -296,7 +333,9 @@ def main() -> None:
         "reference_window": args.reference_window,
         "analysis_unit": "map mean (paired)",
         "scenario_aggregation": "mean over successful repeated runs",
-        "multiple_comparisons": "Holm within each metric across three pairwise window comparisons",
+        "multiple_comparisons": (
+            f"Holm within each metric across {len(pairwise)} pairwise window comparisons"
+        ),
         "bootstrap": {
             "unit": "map",
             "samples": args.bootstrap_samples,

@@ -4,7 +4,7 @@
 The independent unit is the held-out building map. Energy and search-quality
 metrics use only run identities that succeeded at all four CNN rates, avoiding
 composition changes caused by different success rates. Parallel wall-clock
-times are retained in raw files but intentionally excluded from inference.
+times are summarized descriptively but intentionally excluded from inference.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ COMMON_METRICS = (
     "energy", "length", "expanded_nodes", "first_success_step",
     "cnn_inference_calls",
 )
+DESCRIPTIVE_ALL_ATTEMPT_METRICS = ("search_time",)
 
 
 def holm_adjust(p_values: list[float]) -> list[float]:
@@ -128,6 +129,18 @@ def analyze(
                 "configuration": label, "cnn_rate": rate, "map": map_name,
                 "cohort": "all_attempts", "metric": "success_rate", "value": value,
             })
+        for metric in DESCRIPTIVE_ALL_ATTEMPT_METRICS:
+            series = frame.groupby("map")[metric].mean().sort_index()
+            ci = bootstrap_mean_ci(series.to_numpy(), bootstrap_samples, rng)
+            row[f"{metric}_mean"] = float(frame[metric].mean())
+            row[f"{metric}_map_ci95_low"] = ci[0]
+            row[f"{metric}_map_ci95_high"] = ci[1]
+            for map_name, value in series.items():
+                source_rows.append({
+                    "configuration": label, "cnn_rate": rate, "map": map_name,
+                    "cohort": "all_attempts_descriptive_only", "metric": metric,
+                    "value": value,
+                })
         for metric in COMMON_METRICS:
             series = common.groupby("map")[metric].mean().sort_index()
             map_values[label][metric] = series
@@ -206,6 +219,7 @@ def analyze(
         "multiple_comparisons": "Holm within each metric across three contrasts",
         "confidence_interval": f"map bootstrap, {bootstrap_samples} samples",
         "wall_clock_inference": "excluded because maps were run in parallel",
+        "search_time_summary": "descriptive map means over all 270 attempts per rate",
         "missing_data": "failed runs excluded only from the predeclared four-rate common-success path cohort",
     }
     return (
@@ -224,7 +238,7 @@ def plot(summary: pd.DataFrame, source: pd.DataFrame, figure_stem: Path) -> None
         "legend.frameon": False, "pdf.fonttype": 42, "svg.fonttype": "none",
     })
     panels = (
-        ("success_rate", "Success rate", 100.0, "%"),
+        ("search_time", "Planning time", 1.0, "s"),
         ("energy", "Modelled energy", 1.0, "J"),
         ("first_success_step", "First-solution iteration", 1.0, "iterations"),
     )

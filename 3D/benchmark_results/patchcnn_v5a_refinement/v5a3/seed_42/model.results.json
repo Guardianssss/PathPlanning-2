@@ -1,0 +1,157 @@
+{
+  "architecture": "v5a3",
+  "seed": 42,
+  "model_path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a3\\seed_42\\model.pt",
+  "dataset": "D:\\UAV\\PathPlanning-2\\datasets\\shards_3d_v5_grouped_u258_seed42",
+  "dataset_fingerprint": "4bebb0305f0b325c45ff26305250959993b419c94e7b9d05edf7f74cd1e8b4d6",
+  "best_epoch": 43,
+  "selection_metric": "offline_composite",
+  "validation": {
+    "loss": 0.6502214267902576,
+    "roc_auc": 0.9014908783908386,
+    "pr_auc": 0.5363590356205495,
+    "accuracy": 0.76333858311229,
+    "ece": 0.158493749665798,
+    "samples": 289536,
+    "groups": 36192,
+    "batches": 283,
+    "group_top1": 0.6356653404067197,
+    "group_ndcg": 0.8554505113719914,
+    "energy_mae": null
+  },
+  "test": {
+    "loss": 0.636690552903817,
+    "roc_auc": 0.9042445317399691,
+    "pr_auc": 0.5456408423114679,
+    "accuracy": 0.7714800604580863,
+    "ece": 0.1554313494145278,
+    "samples": 275232,
+    "groups": 34404,
+    "batches": 269,
+    "group_top1": 0.6391117311940472,
+    "group_ndcg": 0.8584897652032687,
+    "energy_mae": null
+  },
+  "parameter_count": 84164,
+  "training_config": {
+    "dataset": "D:\\UAV\\PathPlanning-2\\datasets\\shards_3d_v5_grouped_u258_seed42",
+    "output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a3\\seed_42\\model.pt",
+    "architecture": "v5a3",
+    "epochs": 60,
+    "batch_groups": 192,
+    "eval_batch_groups": 128,
+    "lr": 0.003,
+    "weight_decay": 0.0001,
+    "early_stop": 10,
+    "quality_ratios": [
+      0.25,
+      0.3,
+      0.45
+    ],
+    "binary_weight": 1.0,
+    "listwise_weight": 0.5,
+    "feasibility_weight": 0.25,
+    "energy_weight": 0.25,
+    "progress_weight": 0.1,
+    "ranking_temperature": 0.2,
+    "hard_example_manifest": null,
+    "hard_replay_factor": 3,
+    "loader_workers": 2,
+    "prefetch_factor": 1,
+    "persistent_workers": false,
+    "amp": true,
+    "tf32": true,
+    "channels_last": true,
+    "gpu_augment": true,
+    "compile": false,
+    "top_k_checkpoints": 3,
+    "offline_selection_weights": [
+      0.4,
+      0.3,
+      0.3
+    ],
+    "skip_test": true,
+    "device": "cuda",
+    "seed": 42,
+    "resume": false,
+    "no_augment": false,
+    "max_train_batches": 0,
+    "max_eval_batches": 0
+  },
+  "offline_candidates": [
+    {
+      "epoch": 45,
+      "score": 0.6624259390216598,
+      "path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a3\\seed_42\\candidates\\epoch_045.pt",
+      "validation": {
+        "loss": 0.6501838422706187,
+        "roc_auc": 0.9007573469377933,
+        "pr_auc": 0.5373519113437499,
+        "accuracy": 0.7508876270999116,
+        "ece": 0.16577419643656774,
+        "samples": 289536,
+        "groups": 36192,
+        "batches": 283,
+        "group_top1": 0.635554818744474,
+        "group_ndcg": 0.8560624295360589,
+        "energy_mae": null
+      }
+    },
+    {
+      "epoch": 43,
+      "score": 0.6618783697818331,
+      "path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a3\\seed_42\\candidates\\epoch_043.pt",
+      "validation": {
+        "loss": 0.6502214267902576,
+        "roc_auc": 0.9014908783908386,
+        "pr_auc": 0.5363590356205495,
+        "accuracy": 0.76333858311229,
+        "ece": 0.158493749665798,
+        "samples": 289536,
+        "groups": 36192,
+        "batches": 283,
+        "group_top1": 0.6356653404067197,
+        "group_ndcg": 0.8554505113719914,
+        "energy_mae": null
+      }
+    },
+    {
+      "epoch": 37,
+      "score": 0.6607659343218812,
+      "path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a3\\seed_42\\candidates\\epoch_037.pt",
+      "validation": {
+        "loss": 0.6484004888854684,
+        "roc_auc": 0.8984648164781831,
+        "pr_auc": 0.536630105815006,
+        "accuracy": 0.735079575596817,
+        "ece": 0.181592288997912,
+        "samples": 289536,
+        "groups": 36192,
+        "batches": 283,
+        "group_top1": 0.63243258178603,
+        "group_ndcg": 0.8546137248668996,
+        "energy_mae": null
+      }
+    }
+  ],
+  "performance_options": {
+    "batch_groups": 192,
+    "eval_batch_groups": 128,
+    "loader_workers": 2,
+    "prefetch_factor": 1,
+    "persistent_workers": false,
+    "amp": true,
+    "tf32": true,
+    "channels_last": true,
+    "gpu_augment": true
+  },
+  "hard_example_manifest": null,
+  "hard_group_count": 0,
+  "hard_replay_factor": 3,
+  "debug_limits": {
+    "max_train_batches": 0,
+    "max_eval_batches": 0
+  },
+  "calibration": null,
+  "test_evaluated_after_model_selection": true
+}

@@ -8,6 +8,16 @@
 - `train_patch_cnn_3d.py`：中心/上下文双分支分类器，按验证集 PR-AUC 选模型。
 - `rrt_star_cnn_3d.py`：加载严格版本化 checkpoint，并用共享能耗模型重布线。
 
+Fluent 风场二维切片由 `visualize_fluent_building_wind.py` 生成。默认显示等长箭头，
+也可通过 `--slice-wind-style heatmap` 切换为使用相同风速颜色映射的热力图。
+指定 `--slice-output` 时，图片只导出 100×100 栅格绘图区，不包含风速色条、
+坐标轴或标题；交互窗口仍保留这些辅助元素。输出支持 `.png`、`.tiff`、
+`.svg` 和 `.pdf`，栅格格式以 600 dpi 保存：
+
+```powershell
+python 3D/visualize_fluent_building_wind.py --case building_sparse_0011__u8 --slice-z 20 --slice-wind-style heatmap --slice-output slice.png
+```
+
 共享边代价单位为 J：沿边以 1 m 间隔平均采样风场，阻力推进能耗采用
 `0.5*rho*Cd*A/eta * airspeed^3 * flight_time`，爬升附加能耗采用
 `m*g*max(dz,0)/climb_efficiency`。下降不假设能量回收，因而没有负能耗。
@@ -330,3 +340,34 @@ python paper/scripts/analyze_cnn_rate_sensitivity.py
 默认并行策略为 `--workers 6 --timing-workers 1`：固定预算、Energy A* 边界和代表路径按地图使用 6 个独立进程；涉及 CNN 推理延迟结论的 Patch 尺寸实验保持单进程。每个地图进程内部的 Torch、OpenMP、MKL、OpenBLAS 和 NumExpr 线程均限制为 1，避免进程乘线程造成过度竞争。地图和重复试验使用与调度顺序无关的独立种子，因此并行不改变路径、能耗、长度或成功率的定义；但并行进程会竞争 CPU/内存，故其墙钟时间只作为运行日志，不作为论文时间证据。若机器内存不足，可改为 `--workers 3` 或 `--workers 2`；若要复核所有运行时间，则使用 `--workers 1 --timing-workers 1`。
 
 元数据包含 Git 状态、Python/依赖版本、关键源码 SHA-256、实际进程数和 `timing_evidence_valid` 标志；验证器拒绝缺失规划器、少于预期尝试或缺少源码指纹的输出。`--save-paths` 会把成功路径写入 runs CSV 的 `path_json` 字段，供代表路径图复现。
+## V5-A refinement ablation
+
+The accelerated A0--A5 structural ablation, validation-map checkpoint
+selection, and held-out planner evaluation are documented in
+`3D/PATCHCNN_V5A_REFINEMENT_EXPERIMENTS.md`.  The complete pipeline is:
+
+```powershell
+python 3D/run_patch_cnn_v5a_refinement_3d.py `
+  --stages prepare train select test compare `
+  --device cuda --planner-workers 6 --execute
+```
+
+## V6 two-stage candidate-set ablation
+
+The V6 planner keeps V5-A as a 30-candidate batch prefilter, projects only the
+top eight candidates against the live tree, and optionally applies tree-state,
+physics-residual, and candidate-set ranking. The corresponding benchmark CLI
+options are `--cnn-prefilter-model` and `--cnn-two-stage-top-k`; zero disables
+the two-stage path and preserves the historical behaviour.
+
+```powershell
+python 3D/run_v6_candidate_set_ablation_3d.py `
+  --dataset-workers 6 --planner-workers 6 --device auto --execute
+```
+
+The full V6-0--V6-5 definition, resume command, and isolated smoke-test command
+are documented in `3D/V6_CANDIDATE_SET_ABLATION.md`.
+Use `--test-stop-policy first --test-runs 1` for inexpensive first-solution
+screening, then `--variants v60 BEST_VARIANT --test-stop-policy budget` for the
+formal fixed-600 confirmation. Screening and confirmation outputs are isolated
+by stop policy and budget.

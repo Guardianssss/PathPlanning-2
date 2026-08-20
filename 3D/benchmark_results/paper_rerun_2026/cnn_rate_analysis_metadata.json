@@ -1,0 +1,24 @@
+{
+  "rates": [
+    0.3,
+    0.45,
+    0.6,
+    0.75
+  ],
+  "reference_rate": 0.6,
+  "budget": 600,
+  "independent_unit": "held-out building map",
+  "attempts_per_rate": 270,
+  "design": "30 maps x 3 endpoint scenarios x 3 stochastic repeats",
+  "common_success_runs": 267,
+  "success_cohort": "all attempts",
+  "path_metric_cohort": "same run identities successful at all four rates",
+  "omnibus_test": "Friedman on map means",
+  "planned_contrasts": "each non-reference rate versus 0.60",
+  "pairwise_test": "two-sided Wilcoxon signed-rank on map means",
+  "multiple_comparisons": "Holm within each metric across three contrasts",
+  "confidence_interval": "map bootstrap, 10000 samples",
+  "wall_clock_inference": "excluded because maps were run in parallel",
+  "search_time_summary": "descriptive map means over all 270 attempts per rate",
+  "missing_data": "failed runs excluded only from the predeclared four-rate common-success path cohort"
+}

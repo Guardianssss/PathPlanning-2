@@ -22,7 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
-    ARCHITECTURE_NAMES, CHANNEL_NAMES, FEATURE_VERSION, NO_WIND_CHANNELS,
+    LEGACY_ARCHITECTURE_NAMES, CHANNEL_NAMES, FEATURE_VERSION, NO_WIND_CHANNELS,
     N_CHANNELS, build_patch_cnn_3d,
 )
 
@@ -351,7 +351,7 @@ def parse_args():
     parser.add_argument("-d", "--dataset", required=True)
     parser.add_argument("-o", "--output", default="models/patch_cnn_3d_12ch.pt")
     parser.add_argument(
-        "--architecture", choices=ARCHITECTURE_NAMES, default="v0",
+        "--architecture", choices=LEGACY_ARCHITECTURE_NAMES, default="v0",
         help="Network ablation version; V1-V4 require the shared P9 dataset.",
     )
     parser.add_argument("-e", "--epochs", type=int, default=80)

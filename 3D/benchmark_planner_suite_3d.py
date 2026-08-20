@@ -96,6 +96,9 @@ from python_motion_planning.path_planner.sample_search.rrt_star_guided_3d import
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
     NO_WIND_CHANNELS, load_patch_cnn_checkpoint,
 )
+from python_motion_planning.path_planner.sample_search.energy_candidate_ranker_3d import (  # noqa: E402
+    load_energy_candidate_checkpoint,
+)
 from python_motion_planning.path_planner.sample_search.rrt_star_tangent3D import (  # noqa: E402
     RRTStarTangent3D,
 )
@@ -471,9 +474,17 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
                 else args.stagnation_global_rate
             ),
             ranking_mode=(
-                "random" if name == "cnn_rrt_star_random_rank" else "cnn"
+                "random" if name == "cnn_rrt_star_random_rank"
+                else args.cnn_ranking_mode
             ),
             ranking_seed=run_seed,
+            frontier_mode=args.cnn_frontier_mode,
+            score_location=args.cnn_score_location,
+            phase_aware=args.cnn_phase_aware,
+            prefilter_model_path=(
+                args.cnn_prefilter_model or None
+            ),
+            two_stage_top_k=args.cnn_two_stage_top_k,
         )
     if name == "energy_astar":
         return EnergyAStarTeacher3D(**common, diagonal=True)
@@ -536,6 +547,12 @@ def run_planner(
             "cnn_inference_time": getattr(planner, "cnn_inference_time", 0.0),
             "feature_extraction_time": getattr(
                 planner, "feature_extraction_time", 0.0
+            ),
+            "prefilter_inference_time": getattr(
+                planner, "prefilter_inference_time", 0.0
+            ),
+            "candidate_projection_count": getattr(
+                planner, "candidate_projection_count", 0
             ),
             "stagnation_event_count": getattr(
                 planner, "stagnation_event_count", 0
@@ -883,6 +900,9 @@ def _reproducibility_metadata() -> dict:
         / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
         "sample_search/nn_sampling_patch_3d.py",
         PROJECT_ROOT
+        / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
+        "sample_search/energy_candidate_ranker_3d.py",
+        PROJECT_ROOT
         / "python_motion_planning-2.0/src/python_motion_planning/common/wind/"
         "uav_energy_3d.py",
     ]
@@ -934,7 +954,10 @@ def resolve_model_path(
 
     def compatible(path: Path) -> bool:
         try:
-            _, _, config = load_patch_cnn_checkpoint(path, device="cpu")
+            try:
+                _, _, config = load_energy_candidate_checkpoint(path, device="cpu")
+            except ValueError:
+                _, _, config = load_patch_cnn_checkpoint(path, device="cpu")
             masked = tuple(config.get("masked_channels", ()))
             return (
                 required_masked_channels is None
@@ -1362,6 +1385,33 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--apf-repulsion", type=float, default=2.0)
     parser.add_argument("--apf-radius", type=float, default=8.0)
     parser.add_argument("--cnn-rate", type=float, default=0.60)
+    parser.add_argument(
+        "--cnn-frontier-mode", choices=("euclidean", "energy"), default="euclidean",
+        help="Select tree-frontier anchors by goal distance or accumulated-plus-tail energy.",
+    )
+    parser.add_argument(
+        "--cnn-score-location", choices=("candidate", "steered"), default="candidate",
+        help="Score the requested sample or the actual max-dist-limited extension.",
+    )
+    parser.add_argument(
+        "--cnn-phase-aware", action="store_true",
+        help="After the first path, shift sampling mass from goal/frontier to energy ranking.",
+    )
+    parser.add_argument(
+        "--cnn-prefilter-model", default="",
+        help="V5-A checkpoint used to pre-rank all candidates in V6 two-stage mode.",
+    )
+    parser.add_argument(
+        "--cnn-two-stage-top-k", type=int, default=0,
+        help="Project and refine only this many pre-ranked candidates; 0 disables two-stage mode.",
+    )
+    parser.add_argument(
+        "--cnn-ranking-mode", choices=("cnn", "calibrated"), default="cnn",
+        help=(
+            "Deterministic score sorting, or calibrated Gumbel-top-k sampling. "
+            "Use calibrated only with a temperature-calibrated checkpoint."
+        ),
+    )
     parser.add_argument("--frontier-rate", type=float, default=0.20)
     parser.add_argument("--wind-cone-rate", type=float, default=0.80)
     parser.add_argument("--wind-cone-half-angle", type=float, default=35.0)
@@ -1477,6 +1527,11 @@ def main(argv: list[str] | None = None) -> int:
     if full_model_planners:
         args.model = str(resolve_model_path(args.model, required_masked_channels=()))
         print(f"CNN checkpoint: {args.model}", flush=True)
+        if args.cnn_prefilter_model:
+            args.cnn_prefilter_model = str(resolve_model_path(
+                args.cnn_prefilter_model, required_masked_channels=(),
+            ))
+            print(f"CNN prefilter checkpoint: {args.cnn_prefilter_model}", flush=True)
     if "cnn_rrt_star_no_wind" in planners:
         args.no_wind_model = str(
             resolve_model_path(

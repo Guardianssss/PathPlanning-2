@@ -13,9 +13,11 @@ from python_motion_planning.common import Grid, TYPES
 try:
     import torch
     import torch.nn as nn
+    import torch.nn.functional as F
 except ImportError:  # pragma: no cover
     torch = None
     nn = None
+    F = None
 
 
 FEATURE_VERSION = "uav_energy_12ch_v1"
@@ -33,13 +35,32 @@ DEFAULT_WIND_REFERENCE_SPEED = 15.0
 SUPPORTED_PATCH_SIZES = (3, 6, 9, 12, 15)
 
 
-ARCHITECTURE_NAMES = ("v0", "v1", "v2", "v3", "v4")
+LEGACY_ARCHITECTURE_NAMES = ("v0", "v1", "v2", "v3", "v4")
+V5_ARCHITECTURE_NAMES = ("v5a", "v5b", "v5c", "v5d", "v5e")
+V5A_REFINEMENT_ARCHITECTURE_NAMES = (
+    "v5a0", "v5a1", "v5a2", "v5a3", "v5a4", "v5a5",
+)
+ARCHITECTURE_NAMES = (
+    LEGACY_ARCHITECTURE_NAMES + V5_ARCHITECTURE_NAMES
+    + V5A_REFINEMENT_ARCHITECTURE_NAMES
+)
 ARCHITECTURE_DESCRIPTIONS = {
     "v0": "original PatchCNN3D: max-pool 9^3 to 4^3",
     "v1": "odd-aligned strided convolution: 9^3 to 5^3",
     "v2": "V1 stem with 3D ConvNeXt-V2/GRN blocks",
     "v3": "V2 with center-query attention readout",
     "v4": "V3 with explicit 8-channel spatial input and 4D goal-condition FiLM",
+    "v5a": "V1-aligned 8-channel backbone with a separate 4D goal embedding",
+    "v5b": "V5-A with goal-conditioned spatial attention",
+    "v5c": "V5-B trained with within-state candidate-list ranking",
+    "v5d": "V5-C with feasibility, energy-to-go, and progress auxiliary heads",
+    "v5e": "V5-D trained with model-in-the-loop hard-example replay",
+    "v5a0": "exact V5-A baseline under the accelerated training pipeline",
+    "v5a1": "V5-A with separate unit-direction and distance encoders",
+    "v5a2": "V5-A1 with zero-initialised local 3^3 residual context",
+    "v5a3": "V5-A2 with deterministic goal-directional context pooling",
+    "v5a4": "V5-A3 with zero-initialised late residual FiLM",
+    "v5a5": "post-hoc temperature-calibrated V5-A4 deployment model",
 }
 
 
@@ -53,7 +74,7 @@ if nn is not None:
             raise ValueError(f"patch_size must be one of {SUPPORTED_PATCH_SIZES}.")
         if odd_aligned and patch_size != 9:
             raise ValueError(
-                "V1-V4 are controlled P9 ablations: patch_size must be 9 so "
+                "V1-V5 are controlled P9 ablations: patch_size must be 9 so "
                 "the stride-2 convolution maps 9^3 to an odd 5^3 feature grid."
             )
 
@@ -303,6 +324,327 @@ if nn is not None:
             ), dim=1))
 
 
+    class _DualInputPatchCNN3D(nn.Module):
+        """Shared input adapter for the V5 controlled ablation family."""
+
+        spatial_channels = PatchCNN3DV4.spatial_channels
+        goal_channels = PatchCNN3DV4.goal_channels
+
+        def _init_input_contract(self, in_channels, patch_size):
+            _validate_model_input(in_channels, patch_size, odd_aligned=True)
+            self.in_channels = int(in_channels)
+            self.patch_size = int(patch_size)
+            self.spatial_in_channels = len(self.spatial_channels)
+            self.condition_features = len(self.goal_channels)
+
+        def split_patch(self, patch):
+            if patch.ndim != 5 or patch.shape[1] != N_CHANNELS:
+                raise ValueError(
+                    f"Automatic V5 adaptation expects (B,{N_CHANNELS},P,P,P), "
+                    f"got {tuple(patch.shape)}."
+                )
+            center = self.patch_size // 2
+            return (
+                patch[:, self.spatial_channels],
+                patch[:, self.goal_channels, center, center, center],
+            )
+
+        def _adapt_inputs(self, environment, goal_condition):
+            if goal_condition is None:
+                environment, goal_condition = self.split_patch(environment)
+            if environment.ndim != 5 or environment.shape[1] != self.spatial_in_channels:
+                raise ValueError("Explicit V5 spatial input must have shape (B,8,P,P,P).")
+            if goal_condition.ndim != 2 or goal_condition.shape[1] != 4:
+                raise ValueError("Explicit V5 goal condition must have shape (B,4).")
+            if environment.shape[0] != goal_condition.shape[0]:
+                raise ValueError("V5 spatial and goal-condition batch sizes must match.")
+            return environment, goal_condition
+
+
+    class _V5AlignedEnvironmentBackbone(nn.Module):
+        """The effective V1 odd-aligned backbone, restricted to environment channels."""
+
+        def __init__(self, in_channels=8):
+            super().__init__()
+            self.features = nn.Sequential(
+                nn.Conv3d(in_channels, 24, 3, padding=1, bias=False),
+                nn.GroupNorm(6, 24), nn.GELU(),
+                nn.Conv3d(24, 32, 3, stride=2, padding=1, bias=False),
+                nn.GroupNorm(8, 32), nn.GELU(),
+                nn.Conv3d(32, 32, 3, padding=1, bias=False),
+                nn.GroupNorm(8, 32), nn.GELU(),
+                nn.Conv3d(32, 32, 3, padding=1, bias=False),
+                nn.GroupNorm(8, 32), nn.GELU(),
+            )
+
+        def forward(self, x):
+            return self.features(x)
+
+
+    class GoalConditionedAttention3D(nn.Module):
+        """Use the goal embedding to select spatial evidence from the aligned 5^3 grid."""
+
+        def __init__(self, channels=32, goal_features=16, heads=2, grid_size=5):
+            super().__init__()
+            axis = torch.linspace(-1.0, 1.0, grid_size)
+            coords = torch.stack(torch.meshgrid(axis, axis, axis, indexing="ij"), dim=-1)
+            self.register_buffer("relative_coordinates", coords.reshape(1, -1, 3))
+            self.position = nn.Linear(3, channels, bias=False)
+            self.goal_query = nn.Linear(goal_features, channels, bias=False)
+            self.center_query = nn.Linear(channels, channels, bias=False)
+            self.attention = nn.MultiheadAttention(
+                channels, heads, dropout=0.0, batch_first=True,
+            )
+            self.norm = nn.LayerNorm(channels)
+
+        def forward(self, features, goal_embedding):
+            tokens = features.flatten(2).transpose(1, 2)
+            tokens = tokens + self.position(self.relative_coordinates).to(tokens.dtype)
+            center = _center_feature(features)
+            query = (
+                self.center_query(center) + self.goal_query(goal_embedding)
+            ).unsqueeze(1)
+            context, _ = self.attention(query, tokens, tokens, need_weights=False)
+            return self.norm(query + context).squeeze(1)
+
+
+    class PatchCNN3DV5A(_DualInputPatchCNN3D):
+        architecture = "v5a"
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__()
+            self._init_input_contract(in_channels, patch_size)
+            self.backbone = _V5AlignedEnvironmentBackbone(self.spatial_in_channels)
+            self.goal_encoder = nn.Sequential(
+                nn.Linear(4, 16), nn.GELU(), nn.LayerNorm(16),
+            )
+            self.head = nn.Sequential(
+                nn.Linear(80, 32), nn.ReLU(inplace=True),
+                nn.Dropout(0.20), nn.Linear(32, 1),
+            )
+
+        def forward(self, environment, goal_condition=None):
+            environment, goal_condition = self._adapt_inputs(environment, goal_condition)
+            features = self.backbone(environment)
+            goal = self.goal_encoder(goal_condition)
+            representation = torch.cat((
+                _center_feature(features), features.mean(dim=(2, 3, 4)), goal,
+            ), dim=1)
+            return self.head(representation)
+
+
+    class PatchCNN3DV5B(_DualInputPatchCNN3D):
+        architecture = "v5b"
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__()
+            self._init_input_contract(in_channels, patch_size)
+            self.backbone = _V5AlignedEnvironmentBackbone(self.spatial_in_channels)
+            self.goal_encoder = nn.Sequential(
+                nn.Linear(4, 16), nn.GELU(), nn.LayerNorm(16),
+            )
+            self.context = GoalConditionedAttention3D(goal_features=16)
+            self.head = nn.Sequential(
+                nn.Linear(80, 32), nn.ReLU(inplace=True),
+                nn.Dropout(0.20), nn.Linear(32, 1),
+            )
+
+        def representation(self, environment, goal_condition=None):
+            environment, goal_condition = self._adapt_inputs(environment, goal_condition)
+            features = self.backbone(environment)
+            goal = self.goal_encoder(goal_condition)
+            return torch.cat((
+                _center_feature(features), self.context(features, goal), goal,
+            ), dim=1)
+
+        def forward(self, environment, goal_condition=None):
+            return self.head(self.representation(environment, goal_condition))
+
+
+    class PatchCNN3DV5C(PatchCNN3DV5B):
+        architecture = "v5c"
+
+
+    class PatchCNN3DV5D(PatchCNN3DV5B):
+        architecture = "v5d"
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__(in_channels, patch_size)
+            self.ranking_head = self.head
+            del self.head
+            self.feasibility_head = nn.Linear(80, 1)
+            self.energy_head = nn.Sequential(nn.Linear(80, 32), nn.GELU(), nn.Linear(32, 1))
+            self.progress_head = nn.Sequential(nn.Linear(80, 16), nn.GELU(), nn.Linear(16, 1))
+
+        def forward_outputs(self, environment, goal_condition=None):
+            representation = self.representation(environment, goal_condition)
+            ranking_logit = self.ranking_head(representation)
+            feasibility_logit = self.feasibility_head(representation)
+            energy = torch.sigmoid(self.energy_head(representation))
+            progress = torch.sigmoid(self.progress_head(representation))
+            # Interpretable online fusion: infeasibility and energy penalise a
+            # candidate while goal progress rewards it.  Auxiliary heads remain
+            # separately supervised and available for diagnostics.
+            score_logit = (
+                ranking_logit + 0.25 * F.logsigmoid(feasibility_logit)
+                - 0.25 * energy + 0.10 * progress
+            )
+            return {
+                "score_logit": score_logit, "ranking_logit": ranking_logit,
+                "feasibility_logit": feasibility_logit,
+                "energy": energy, "progress": progress,
+            }
+
+        def forward(self, environment, goal_condition=None):
+            # Runtime samplers retain the historical scalar-logit interface.
+            return self.forward_outputs(environment, goal_condition)["score_logit"]
+
+
+    class PatchCNN3DV5E(PatchCNN3DV5D):
+        architecture = "v5e"
+
+
+    class _SplitGoalEncoder3D(nn.Module):
+        """Encode goal direction and remaining distance on separate scales."""
+
+        def __init__(self):
+            super().__init__()
+            self.direction = nn.Sequential(
+                nn.Linear(3, 8), nn.GELU(), nn.LayerNorm(8),
+            )
+            self.distance = nn.Sequential(
+                nn.Linear(1, 8), nn.GELU(), nn.LayerNorm(8),
+            )
+
+        def forward(self, condition):
+            delta = condition[:, :3]
+            unit_direction = F.normalize(delta, dim=1, eps=1e-6)
+            return torch.cat((
+                self.direction(unit_direction), self.distance(condition[:, 3:4]),
+            ), dim=1)
+
+
+    class _V5ARefinementBase(_DualInputPatchCNN3D):
+        """Controlled V5-A refinements with an invariant 80D score-head input."""
+
+        use_split_goal = False
+        use_local_context = False
+        use_directional_context = False
+        use_residual_film = False
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__()
+            self._init_input_contract(in_channels, patch_size)
+            self.backbone = _V5AlignedEnvironmentBackbone(self.spatial_in_channels)
+            self.goal_encoder = (
+                _SplitGoalEncoder3D() if self.use_split_goal else
+                nn.Sequential(nn.Linear(4, 16), nn.GELU(), nn.LayerNorm(16))
+            )
+            if self.use_local_context:
+                self.local_gate = nn.Parameter(torch.zeros(()))
+            if self.use_directional_context:
+                axis = torch.linspace(-1.0, 1.0, 5)
+                coordinates = torch.stack(
+                    torch.meshgrid(axis, axis, axis, indexing="ij"), dim=-1,
+                ).reshape(1, -1, 3)
+                self.register_buffer("relative_coordinates", coordinates)
+                self.direction_gate = nn.Parameter(torch.zeros(()))
+                self.direction_log_scale = nn.Parameter(torch.tensor(math.log(2.0)))
+            if self.use_residual_film:
+                self.film = nn.Linear(16, 64)
+                # Exact V5-A3 behaviour at initialisation while retaining a
+                # non-zero gradient for the final FiLM projection.
+                nn.init.zeros_(self.film.weight)
+                nn.init.zeros_(self.film.bias)
+            self.head = nn.Sequential(
+                nn.Linear(80, 32), nn.ReLU(inplace=True),
+                nn.Dropout(0.20), nn.Linear(32, 1),
+            )
+
+        @staticmethod
+        def _unit_goal_direction(goal_condition):
+            return F.normalize(goal_condition[:, :3], dim=1, eps=1e-6)
+
+        def _condition_features(self, features, goal, goal_condition):
+            if not self.use_residual_film:
+                return features
+            gamma, beta = self.film(goal).chunk(2, dim=1)
+            return features + gamma[:, :, None, None, None] * features + beta[:, :, None, None, None]
+
+        def _context(self, features, goal_condition):
+            global_context = features.mean(dim=(2, 3, 4))
+            context = global_context
+            if self.use_local_context:
+                local_context = features[:, :, 1:4, 1:4, 1:4].mean(dim=(2, 3, 4))
+                context = context + torch.tanh(self.local_gate) * (
+                    local_context - global_context
+                )
+            if self.use_directional_context:
+                direction = self._unit_goal_direction(goal_condition)
+                coordinates = self.relative_coordinates.to(
+                    device=features.device, dtype=features.dtype,
+                )
+                alignment = torch.sum(coordinates * direction[:, None, :], dim=-1)
+                scale = torch.exp(self.direction_log_scale).clamp(0.25, 8.0)
+                weights = torch.softmax(scale * alignment, dim=1)
+                tokens = features.flatten(2).transpose(1, 2)
+                directional = torch.sum(tokens * weights[:, :, None], dim=1)
+                context = context + torch.tanh(self.direction_gate) * (
+                    directional - global_context
+                )
+            return context
+
+        def representation(self, environment, goal_condition=None):
+            environment, goal_condition = self._adapt_inputs(environment, goal_condition)
+            features = self.backbone(environment)
+            goal = self.goal_encoder(goal_condition)
+            features = self._condition_features(features, goal, goal_condition)
+            return torch.cat((
+                _center_feature(features), self._context(features, goal_condition), goal,
+            ), dim=1)
+
+        def forward(self, environment, goal_condition=None):
+            return self.head(self.representation(environment, goal_condition))
+
+
+    class PatchCNN3DV5A0(_V5ARefinementBase):
+        architecture = "v5a0"
+
+
+    class PatchCNN3DV5A1(_V5ARefinementBase):
+        architecture = "v5a1"
+        use_split_goal = True
+
+
+    class PatchCNN3DV5A2(PatchCNN3DV5A1):
+        architecture = "v5a2"
+        use_local_context = True
+
+
+    class PatchCNN3DV5A3(PatchCNN3DV5A2):
+        architecture = "v5a3"
+        use_directional_context = True
+
+
+    class PatchCNN3DV5A4(PatchCNN3DV5A3):
+        architecture = "v5a4"
+        use_residual_film = True
+
+
+    class PatchCNN3DV5A5(PatchCNN3DV5A4):
+        """A4 weights with post-hoc temperature stored in model_config."""
+
+        architecture = "v5a5"
+
+        def __init__(self, in_channels=N_CHANNELS, patch_size=9):
+            super().__init__(in_channels, patch_size)
+            self.register_buffer("score_temperature", torch.ones(()))
+
+        def forward(self, environment, goal_condition=None):
+            temperature = self.score_temperature.clamp_min(1e-3)
+            return super().forward(environment, goal_condition) / temperature
+
+
     # Backward-compatible public name: old checkpoints without an architecture
     # field must continue to instantiate the exact historical V0 network.
     PatchCNN3D = PatchCNN3DV0
@@ -314,6 +656,17 @@ if nn is not None:
         "v2": PatchCNN3DV2,
         "v3": PatchCNN3DV3,
         "v4": PatchCNN3DV4,
+        "v5a": PatchCNN3DV5A,
+        "v5b": PatchCNN3DV5B,
+        "v5c": PatchCNN3DV5C,
+        "v5d": PatchCNN3DV5D,
+        "v5e": PatchCNN3DV5E,
+        "v5a0": PatchCNN3DV5A0,
+        "v5a1": PatchCNN3DV5A1,
+        "v5a2": PatchCNN3DV5A2,
+        "v5a3": PatchCNN3DV5A3,
+        "v5a4": PatchCNN3DV5A4,
+        "v5a5": PatchCNN3DV5A5,
     }
 
 
@@ -328,6 +681,10 @@ else:
     PatchCNN3D = None  # type: ignore
     PatchCNN3DV0 = PatchCNN3DV1 = PatchCNN3DV2 = None  # type: ignore
     PatchCNN3DV3 = PatchCNN3DV4 = None  # type: ignore
+    PatchCNN3DV5A = PatchCNN3DV5B = PatchCNN3DV5C = None  # type: ignore
+    PatchCNN3DV5D = PatchCNN3DV5E = None  # type: ignore
+    PatchCNN3DV5A0 = PatchCNN3DV5A1 = PatchCNN3DV5A2 = None  # type: ignore
+    PatchCNN3DV5A3 = PatchCNN3DV5A4 = PatchCNN3DV5A5 = None  # type: ignore
     build_patch_cnn_3d = None  # type: ignore
 
 
@@ -519,8 +876,13 @@ class PatchCNNSampler3D:
 
 __all__ = [
     "FEATURE_VERSION", "CHANNEL_NAMES", "NO_WIND_CHANNELS", "N_CHANNELS",
-    "SUPPORTED_PATCH_SIZES", "ARCHITECTURE_NAMES", "ARCHITECTURE_DESCRIPTIONS",
+    "SUPPORTED_PATCH_SIZES", "ARCHITECTURE_NAMES", "LEGACY_ARCHITECTURE_NAMES",
+    "V5_ARCHITECTURE_NAMES", "V5A_REFINEMENT_ARCHITECTURE_NAMES",
+    "ARCHITECTURE_DESCRIPTIONS",
     "PatchCNN3D", "PatchCNN3DV0", "PatchCNN3DV1", "PatchCNN3DV2",
-    "PatchCNN3DV3", "PatchCNN3DV4", "build_patch_cnn_3d",
+    "PatchCNN3DV3", "PatchCNN3DV4", "PatchCNN3DV5A", "PatchCNN3DV5B",
+    "PatchCNN3DV5C", "PatchCNN3DV5D", "PatchCNN3DV5E", "build_patch_cnn_3d",
+    "PatchCNN3DV5A0", "PatchCNN3DV5A1", "PatchCNN3DV5A2",
+    "PatchCNN3DV5A3", "PatchCNN3DV5A4", "PatchCNN3DV5A5",
     "PatchFeatureExtractor3D", "PatchCNNSampler3D", "load_patch_cnn_checkpoint",
 ]

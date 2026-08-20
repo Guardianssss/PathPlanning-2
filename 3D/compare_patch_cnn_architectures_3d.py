@@ -18,7 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
-    ARCHITECTURE_NAMES, load_patch_cnn_checkpoint,
+    ARCHITECTURE_NAMES, LEGACY_ARCHITECTURE_NAMES, load_patch_cnn_checkpoint,
 )
 
 
@@ -41,6 +41,11 @@ def parse_args():
     parser.add_argument("--latency-batch-size", type=int, default=30)
     parser.add_argument("--latency-repeats", type=int, default=30)
     parser.add_argument("--allow-partial", action="store_true")
+    parser.add_argument(
+        "--architectures", nargs="+", choices=ARCHITECTURE_NAMES,
+        default=LEGACY_ARCHITECTURE_NAMES,
+        help="Defaults to the historical V0-V4 comparison for backward compatibility.",
+    )
     return parser.parse_args()
 
 
@@ -139,7 +144,7 @@ def main():
     rows = []
     fingerprints = set()
     missing = []
-    for architecture in ARCHITECTURE_NAMES:
+    for architecture in args.architectures:
         result_path = run_dir / architecture / "model.results.json"
         model_path = run_dir / architecture / "model.pt"
         if not result_path.is_file() or not model_path.is_file():

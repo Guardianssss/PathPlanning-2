@@ -101,6 +101,7 @@ PATH_METRICS = (
     "headwind_exposure", "crosswind_exposure", "raw_waypoints", "simplified_waypoints",
     "first_success_step", "total_steps", "init_time", "total_time",
     "cnn_inference_calls", "cnn_inference_time", "feature_extraction_time",
+    "prefilter_inference_time", "candidate_projection_count",
     "stagnation_event_count", "stagnation_active_steps",
 )
 

@@ -1,0 +1,98 @@
+{
+  "arguments": {
+    "geometry": [
+      "3D/fluent_batch/geometry_sparse",
+      "3D/fluent_batch/geometry_normal",
+      "3D/fluent_batch/geometry_dense"
+    ],
+    "wind": "3D/fluent_batch/wind_fields",
+    "wind_speeds": null,
+    "one_wind_per_map": true,
+    "model": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5_ablation\\v5e\\seed_42\\model.pt",
+    "no_wind_model": "auto",
+    "map_list": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\test_maps_30.txt",
+    "planners": [
+      "cnn_rrt_star"
+    ],
+    "reference": "cnn_rrt_star",
+    "num_maps": 30,
+    "pairs_per_map": 3,
+    "runs": 3,
+    "workers": 6,
+    "torch_threads": 1,
+    "progress_interval": 30.0,
+    "sample_steps": 600,
+    "stop_policy": "budget",
+    "max_dist": 5.0,
+    "goal_rate": 0.05,
+    "gamma": 50.0,
+    "apf_rate": 0.8,
+    "apf_step": 5.0,
+    "apf_attraction": 1.0,
+    "apf_repulsion": 2.0,
+    "apf_radius": 8.0,
+    "cnn_rate": 0.6,
+    "frontier_rate": 0.2,
+    "wind_cone_rate": 0.8,
+    "wind_cone_half_angle": 35.0,
+    "wind_cone_goal_weight": 1.0,
+    "wind_cone_wind_weight": 0.75,
+    "wind_cone_clearance_weight": 0.5,
+    "global_rate": 0.15,
+    "candidates": 30,
+    "queue_size": 6,
+    "stagnation_steps": 100,
+    "stagnation_global_rate": 0.3,
+    "wind_scale": 1.0,
+    "wind_rotation_deg": 0.0,
+    "wind_estimate_scale": 1.0,
+    "wind_estimate_rotation_deg": 0.0,
+    "wind_estimate_noise": 0.0,
+    "wind_noise_correlation": 2.0,
+    "endpoint_min_distance": 80.0,
+    "endpoint_max_distance": null,
+    "endpoint_min_height_delta": 0.0,
+    "endpoint_max_height_delta": null,
+    "device": "cpu",
+    "no_faiss": false,
+    "seed": 42,
+    "bootstrap_samples": 10000,
+    "fail_fast": false,
+    "save_paths": false,
+    "list_planners": false,
+    "audit_only": false,
+    "output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5_ablation\\planner\\v5e\\seed_42.csv"
+  },
+  "planners": {
+    "cnn_rrt_star": {
+      "label": "CNN-RRT*",
+      "family": "sampling optimal",
+      "objective": "energy",
+      "guidance": "CNN + goal + frontier + global",
+      "deterministic": false,
+      "requires_model": true
+    }
+  },
+  "metric_note": "Success uses all attempts; path metrics use successful runs. Pairwise tables use each method's intersection with the reference. Paired 95% confidence intervals resample maps as independent clusters.",
+  "reproducibility": {
+    "git_commit": "c1383238d6a993e001d6867054ff33f0dd376284",
+    "git_dirty": true,
+    "python": "3.12.13 | packaged by Anaconda, Inc. | (main, Mar 19 2026, 20:16:45) [MSC v.1942 64 bit (AMD64)]",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "python_hash_seed": "not set",
+    "packages": {
+      "numpy": "2.4.3",
+      "scipy": "1.17.1",
+      "torch": "2.5.1",
+      "faiss": "1.13.2"
+    },
+    "source_sha256": {
+      "3D\\benchmark_planner_suite_3d.py": "fd0208f75af7cb0bdf55137fc03a2a881779bb9672d0935f3300bd81b0b0d804",
+      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star.py": "ede9ddda8f6e3c8ec00e59b2b44d14573dc25123a951d2d8c8af74ef4bd45f54",
+      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_cnn_3d.py": "3e3ee4db2d3d5eb1f1b06696067f4e74d6c9a1bbdf6900904a5a90c2872ef15c",
+      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_wind_cone_3d.py": "4761b1915b32d0c7f2d9aa9ac524ff50e63c93cb3c96acf93da9ae2f24aff4db",
+      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\nn_sampling_patch_3d.py": "de9edcdef2df799c56ab549baf5a4e98148c8e82b8308eb3d7a7fd9498f08274",
+      "python_motion_planning-2.0\\src\\python_motion_planning\\common\\wind\\uav_energy_3d.py": "aa0e5c7a484fec324d1b2e6293f932a503384911dc4384d3905ebfef02921aa9"
+    }
+  }
+}

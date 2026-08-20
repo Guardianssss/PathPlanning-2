@@ -15,7 +15,10 @@ from python_motion_planning.common.wind.uav_energy_3d import (
 )
 from python_motion_planning.common.utils.child_tree import ChildTree
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (
-    PatchCNN3D, load_patch_cnn_checkpoint,
+    PatchCNN3D, PatchFeatureExtractor3D, load_patch_cnn_checkpoint,
+)
+from python_motion_planning.path_planner.sample_search.energy_candidate_ranker_3d import (
+    extract_coarse_patch, load_energy_candidate_checkpoint,
 )
 from python_motion_planning.path_planner.sample_search.rrt_star import RRTStar
 
@@ -41,7 +44,7 @@ class CNNRRTStar3D(RRTStar):
 
     def __init__(
         self,
-        model_path: str | Path,
+        model_path: str | Path | None,
         n_candidates: int = 30,
         cnn_rate: float = 0.60,
         frontier_rate: float = 0.20,
@@ -57,6 +60,12 @@ class CNNRRTStar3D(RRTStar):
         vertical_sigma: float = 4.0,
         device: str = "cpu",
         energy_model: UAV3DEnergyModel | None = None,
+        frontier_mode: str = "euclidean",
+        score_location: str = "candidate",
+        phase_aware: bool = False,
+        prefilter_model_path: str | Path | None = None,
+        two_stage_top_k: int = 0,
+        candidate_observer=None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -73,12 +82,22 @@ class CNNRRTStar3D(RRTStar):
             raise ValueError("candidate_min_separation must be non-negative.")
         if stagnation_steps < 1 or not global_rate <= stagnation_global_rate <= 1.0:
             raise ValueError("stagnation settings are invalid.")
-        if ranking_mode not in ("cnn", "random"):
-            raise ValueError("ranking_mode must be 'cnn' or 'random'.")
+        if ranking_mode not in ("cnn", "calibrated", "random"):
+            raise ValueError("ranking_mode must be 'cnn', 'calibrated', or 'random'.")
         if torch is None or PatchCNN3D is None:
             raise ImportError("PyTorch is required for CNNRRTStar3D.")
 
-        self.model_path = str(model_path)
+        if frontier_mode not in ("euclidean", "energy"):
+            raise ValueError("frontier_mode must be 'euclidean' or 'energy'")
+        if score_location not in ("candidate", "steered"):
+            raise ValueError("score_location must be 'candidate' or 'steered'")
+        if two_stage_top_k < 0 or two_stage_top_k > n_candidates:
+            raise ValueError("two_stage_top_k must be between 0 and n_candidates")
+        if two_stage_top_k and two_stage_top_k < candidate_queue_size:
+            raise ValueError("two_stage_top_k must be at least candidate_queue_size")
+        if model_path is None and ranking_mode != "random":
+            raise ValueError("model_path may be omitted only for random ranking")
+        self.model_path = None if model_path is None else str(model_path)
         self.n_candidates = int(n_candidates)
         self.cnn_rate = float(cnn_rate)
         self.frontier_rate = float(frontier_rate)
@@ -95,9 +114,40 @@ class CNNRRTStar3D(RRTStar):
         self.vertical_sigma = float(vertical_sigma)
         self.device = device
         self.energy_model = energy_model or DEFAULT_UAV_ENERGY_MODEL_3D
-        self._model, self._extractor, self.model_config = load_patch_cnn_checkpoint(
-            self.model_path, device,
+        self.frontier_mode = frontier_mode
+        self.score_location = score_location
+        self.phase_aware = bool(phase_aware)
+        self.prefilter_model_path = (
+            None if prefilter_model_path is None else str(prefilter_model_path)
         )
+        self.two_stage_top_k = int(two_stage_top_k)
+        self.candidate_observer = candidate_observer
+        self._energy_ranker = False
+        if self.model_path is None:
+            self._model = None
+            self._extractor = PatchFeatureExtractor3D(patch_size=9)
+            self.model_config = {"architecture": "random", "use_state": False, "use_global": False}
+        else:
+            try:
+                self._model, self._extractor, self.model_config = load_energy_candidate_checkpoint(
+                    self.model_path, device,
+                )
+                self._energy_ranker = True
+            except ValueError:
+                self._model, self._extractor, self.model_config = load_patch_cnn_checkpoint(
+                    self.model_path, device,
+                )
+        self._prefilter_model = None
+        if self.prefilter_model_path is not None:
+            self._prefilter_model, prefilter_extractor, prefilter_config = load_patch_cnn_checkpoint(
+                self.prefilter_model_path, device,
+            )
+            if prefilter_extractor.patch_size != self._extractor.patch_size:
+                raise ValueError("V6 prefilter and ranker patch sizes must match")
+            if prefilter_config.get("masked_channels", ()):
+                raise ValueError("V6 prefilter must use the full wind-aware channel set")
+        if self.two_stage_top_k and self._energy_ranker and self._prefilter_model is None:
+            raise ValueError("An energy ranker requires prefilter_model_path in two-stage mode")
         self._feature_start = None
         self._feature_goal = None
         self._candidate_queue: list[tuple[float, ...]] = []
@@ -105,9 +155,14 @@ class CNNRRTStar3D(RRTStar):
         self.cnn_inference_calls = 0
         self.cnn_inference_time = 0.0
         self.feature_extraction_time = 0.0
+        self.prefilter_inference_time = 0.0
+        self.candidate_projection_count = 0
         self.stagnation_event_count = 0
         self.stagnation_active_steps = 0
         self._stagnation_was_active = False
+        self._active_faiss_index = None
+        self._active_faiss_nodes = None
+        self._goal_energy_cache: dict[tuple[float, ...], float] = {}
 
     def __str__(self) -> str:
         return "CNN-guided RRT* 3D"
@@ -123,6 +178,11 @@ class CNNRRTStar3D(RRTStar):
 
     def _wind_cost(self, p1, p2) -> float:
         return self.energy_model.edge_energy(p1, p2, self.map_)
+
+    def _goal_tail_energy(self, point) -> float:
+        if point not in self._goal_energy_cache:
+            self._goal_energy_cache[point] = self._wind_cost(point, self.goal)
+        return self._goal_energy_cache[point]
 
     def _propagate_energy_costs(self, node: Node) -> None:
         children = self._child[node.current]
@@ -147,13 +207,25 @@ class CNNRRTStar3D(RRTStar):
         leaves = [point for point in self._tree if point not in parents and point != self.goal]
         return leaves or list(self._tree.keys())
 
-    def _select_frontier(self) -> np.ndarray:
+    def _frontier_distribution(self):
         frontiers = self._frontier_points()
-        distances = np.asarray([self._euclidean(point, self.goal) for point in frontiers])
-        # Prefer goal-progressing leaves while retaining a non-zero chance for every frontier.
-        scale = max(self.max_dist * 4.0, 1.0)
-        weights = np.exp(-(distances - distances.min()) / scale) + 0.05
+        if self.frontier_mode == "energy":
+            values = np.asarray([
+                self._tree[point].g + self._goal_tail_energy(point)
+                for point in frontiers
+            ], dtype=float)
+            scale = max(float(np.std(values)), float(np.median(np.abs(values - values.min()))), 1.0)
+            weights = np.exp(-(values - values.min()) / scale) + 0.05
+        else:
+            distances = np.asarray([self._euclidean(point, self.goal) for point in frontiers])
+            # Prefer goal-progressing leaves while retaining a non-zero chance for every frontier.
+            scale = max(self.max_dist * 4.0, 1.0)
+            weights = np.exp(-(distances - distances.min()) / scale) + 0.05
         weights /= weights.sum()
+        return frontiers, weights
+
+    def _select_frontier(self, distribution=None) -> np.ndarray:
+        frontiers, weights = distribution or self._frontier_distribution()
         return np.asarray(frontiers[int(np.random.choice(len(frontiers), p=weights))], dtype=float)
 
     def _direction_basis(self, anchor: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -190,50 +262,333 @@ class CNNRRTStar3D(RRTStar):
             counts[index % len(counts)] += 1
 
         candidates: list[tuple[float, ...]] = []
+        # The tree cannot change while one pool is being built. Reusing this
+        # distribution removes 26 identical leaf scans and long-edge estimates.
+        frontier_distribution = self._frontier_distribution()
         for count, scale in zip(counts[:3], (0.75, 1.5, 3.0), strict=True):
             for _ in range(int(count)):
-                candidates.append(self._ellipsoid_candidate(self._select_frontier(), scale))
+                candidates.append(self._ellipsoid_candidate(
+                    self._select_frontier(frontier_distribution), scale,
+                ))
         candidates.extend(self._uniform_candidate() for _ in range(int(counts[3])))
         return candidates
+
+    def _candidate_evaluation(
+        self, candidate, nearest=None, near_nodes=None, shared_state=None,
+        need_state=True, projected_node=None, projected_valid=None,
+        allow_neighborhood=True,
+    ):
+        requested = Node(tuple(candidate), None, 0, 0)
+        if nearest is None:
+            nearest = self._get_nearest_node(
+                self._tree, requested, self._active_faiss_index, self._active_faiss_nodes,
+            )
+        new_node = projected_node if projected_node is not None else self._steer(nearest, requested)
+        if new_node is None:
+            result = {
+                "requested": tuple(candidate), "point": tuple(candidate),
+                "valid": False,
+            }
+            if need_state:
+                result["state"] = np.zeros(12, dtype=np.float32)
+            return result
+        valid = bool(projected_valid) if projected_valid is not None else not self.map_.in_collision(
+            self.map_.point_float_to_int(nearest.current),
+            self.map_.point_float_to_int(new_node.current),
+        )
+        if not need_state:
+            return {
+                "requested": tuple(candidate), "point": tuple(new_node.current),
+                "valid": bool(valid),
+            }
+        diagonal = max(1.0, float(np.linalg.norm(np.asarray(self.map_.shape, dtype=float) - 1.0)))
+        edge = self._wind_cost(nearest.current, new_node.current) if valid else 0.0
+        if near_nodes is None and allow_neighborhood:
+            near_nodes = self._get_near_nodes(
+                new_node, self._active_faiss_index, self._active_faiss_nodes,
+            ) if valid else []
+        if near_nodes is None:
+            near_nodes = []
+        best_g = nearest.g + edge
+        for node in near_nodes:
+            if self.map_.in_collision(
+                self.map_.point_float_to_int(node.current),
+                self.map_.point_float_to_int(new_node.current),
+            ):
+                continue
+            best_g = min(best_g, node.g + self._wind_cost(node.current, new_node.current))
+        rewire_gain = 0.0
+        if valid:
+            for node in near_nodes:
+                if node.current == nearest.current:
+                    continue
+                proposed = best_g + self._wind_cost(new_node.current, node.current)
+                rewire_gain += max(0.0, float(node.g - proposed))
+        direction = np.asarray(new_node.current, dtype=float) - np.asarray(nearest.current, dtype=float)
+        distance = float(np.linalg.norm(direction))
+        unit = direction / distance if distance > 1e-9 else np.zeros(3)
+        if shared_state is None:
+            has_solution = self.goal in self._tree
+            incumbent = float(self._tree[self.goal].g) if has_solution else 0.0
+            best_goal_distance = min(
+                (self._euclidean(point, self.goal) for point in self._tree if point != self.goal),
+                default=self._euclidean(self.start, self.goal),
+            )
+        else:
+            has_solution, incumbent, best_goal_distance, diagonal = shared_state
+        state = np.asarray((
+            min(float(nearest.g) / 1000.0, 2.0), min(edge / 100.0, 2.0),
+            self._euclidean(new_node.current, self.goal) / diagonal,
+            best_goal_distance / diagonal,
+            min(self._steps_since_goal_progress / max(1, self.stagnation_steps), 2.0),
+            float(has_solution), min(incumbent / 1000.0, 2.0),
+            distance / diagonal, unit[0], unit[1], unit[2],
+            min(rewire_gain / 100.0, 2.0),
+        ), dtype=np.float32)
+        return {
+            "requested": tuple(candidate), "point": tuple(new_node.current),
+            "valid": bool(valid), "state": state, "parent": nearest.current,
+            "parent_g": float(nearest.g), "edge_energy": float(edge),
+            "best_g": float(best_g), "rewire_gain": float(rewire_gain),
+        }
+
+    def _candidate_evaluations(self, candidates, need_state, full_evaluation=True):
+        """Project a whole pool with batched FAISS nearest/radius queries."""
+        if self.use_faiss:
+            queries = np.asarray(candidates, dtype=np.float32)
+            _, indices = self._active_faiss_index.search(queries, 1)
+            nearest_nodes = [self._active_faiss_nodes[int(index)] for index in indices[:, 0]]
+        else:
+            nearest_nodes = [
+                self._get_nearest_node(self._tree, Node(tuple(candidate), None, 0, 0))
+                for candidate in candidates
+            ]
+
+        projected = []
+        projected_validity = []
+        valid_positions = []
+        valid_indices = []
+        for index, (candidate, nearest) in enumerate(zip(candidates, nearest_nodes, strict=True)):
+            requested = Node(tuple(candidate), None, 0, 0)
+            node = self._steer(nearest, requested)
+            valid = node is not None and not self.map_.in_collision(
+                self.map_.point_float_to_int(nearest.current),
+                self.map_.point_float_to_int(node.current) if node is not None else self.map_.point_float_to_int(nearest.current),
+            )
+            if valid:
+                valid_positions.append(node.current)
+                valid_indices.append(index)
+            projected.append(node)
+            projected_validity.append(valid)
+
+        neighborhoods = {index: [] for index in range(len(candidates))}
+        if need_state and full_evaluation and valid_positions:
+            if self.use_faiss:
+                n = len(self._tree) + 1
+                radius = (
+                    self.rewire_radius if self.rewire_radius is not None
+                    else self.gamma * ((math.log(n) / n) ** (1 / self.dim))
+                )
+                if self.discrete:
+                    radius = max(1.0, radius)
+                queries = np.asarray(valid_positions, dtype=np.float32)
+                limits, _distances, indices = self._active_faiss_index.range_search(
+                    queries, radius * radius,
+                )
+                for row, candidate_index in enumerate(valid_indices):
+                    neighborhoods[candidate_index] = [
+                        self._active_faiss_nodes[int(item)]
+                        for item in indices[limits[row]:limits[row + 1]]
+                    ]
+            else:
+                for candidate_index in valid_indices:
+                    neighborhoods[candidate_index] = self._get_near_nodes(projected[candidate_index])
+
+        shared_state = None
+        if need_state:
+            diagonal = max(1.0, float(np.linalg.norm(np.asarray(self.map_.shape, dtype=float) - 1.0)))
+            has_solution = self.goal in self._tree
+            incumbent = float(self._tree[self.goal].g) if has_solution else 0.0
+            best_goal_distance = min(
+                (self._euclidean(point, self.goal) for point in self._tree if point != self.goal),
+                default=self._euclidean(self.start, self.goal),
+            )
+            shared_state = (has_solution, incumbent, best_goal_distance, diagonal)
+        return [
+            self._candidate_evaluation(
+                candidate, nearest=nearest_nodes[index],
+                near_nodes=neighborhoods[index] if need_state else None,
+                shared_state=shared_state, need_state=need_state,
+                projected_node=projected[index],
+                projected_valid=projected_validity[index],
+                allow_neighborhood=full_evaluation,
+            )
+            for index, candidate in enumerate(candidates)
+        ]
 
     def _rank_candidate_indices(self, logits: np.ndarray) -> np.ndarray:
         if self.ranking_mode == "cnn":
             return np.argsort(logits)[::-1]
+        if self.ranking_mode == "calibrated":
+            # Gumbel-top-k samples a probability-weighted permutation without
+            # replacement.  V5-A5 logits already contain the fitted temperature.
+            uniform = self._ranking_rng.uniform(1e-7, 1.0 - 1e-7, len(logits))
+            gumbel = -np.log(-np.log(uniform))
+            return np.argsort(np.asarray(logits, dtype=float) + gumbel)[::-1]
         return self._ranking_rng.permutation(len(logits))
 
-    def _refill_candidate_queue(self) -> None:
-        self._ensure_features()
-        candidates = self._build_candidate_pool()
-        feature_t0 = time.perf_counter()
-        patches = [self._extractor.extract_patch(*candidate) for candidate in candidates]
-        self.feature_extraction_time += time.perf_counter() - feature_t0
-        batch = torch.from_numpy(np.stack(patches, axis=0)).float().to(self.device)
-        inference_t0 = time.perf_counter()
-        with torch.inference_mode():
-            logits = self._model(batch).squeeze(-1).cpu().numpy()
-        self.cnn_inference_time += time.perf_counter() - inference_t0
-        self.cnn_inference_calls += 1
-
-        order = self._rank_candidate_indices(logits)
+    def _select_queue(self, order, score_points, evaluations):
         selected: list[tuple[float, ...]] = []
         for index in order:
-            candidate = candidates[int(index)]
+            candidate = score_points[int(index)]
+            if not evaluations[int(index)]["valid"]:
+                continue
             if all(self._euclidean(candidate, other) >= self.candidate_min_separation for other in selected):
                 selected.append(candidate)
             if len(selected) == self.candidate_queue_size:
                 break
         if len(selected) < self.candidate_queue_size:
             for index in order:
-                candidate = candidates[int(index)]
+                candidate = score_points[int(index)]
+                if not evaluations[int(index)]["valid"]:
+                    continue
                 if candidate not in selected:
                     selected.append(candidate)
                 if len(selected) == self.candidate_queue_size:
                     break
+        if not selected:
+            selected.append(self._uniform_candidate())
         self._candidate_queue = selected
+
+    def _refill_candidate_queue_two_stage(self, candidates) -> None:
+        """Cheaply pre-rank all candidates, then project and refine only top-K."""
+        feature_t0 = time.perf_counter()
+        raw_patches = [self._extractor.extract_patch(*point) for point in candidates]
+        self.feature_extraction_time += time.perf_counter() - feature_t0
+        prefilter = self._prefilter_model or self._model
+        batch = torch.from_numpy(np.stack(raw_patches, axis=0)).float().to(self.device)
+        inference_t0 = time.perf_counter()
+        with torch.inference_mode():
+            prefilter_logits = prefilter(batch).squeeze(-1).cpu().numpy()
+        elapsed = time.perf_counter() - inference_t0
+        self.prefilter_inference_time += elapsed
+        self.cnn_inference_time += elapsed
+        self.cnn_inference_calls += 1
+
+        shortlist_indices = np.argsort(np.asarray(prefilter_logits))[::-1][:self.two_stage_top_k]
+        shortlisted = [candidates[int(index)] for index in shortlist_indices]
+        need_state = (
+            bool(self.model_config.get("use_state", False))
+            or bool(self.model_config.get("use_physics_residual", False))
+            or self.candidate_observer is not None
+        )
+        full_evaluation = (
+            self.candidate_observer is not None
+            or not bool(self.model_config.get("cheap_state", False))
+        )
+        evaluations = self._candidate_evaluations(
+            shortlisted, need_state, full_evaluation=full_evaluation,
+        )
+        self.candidate_projection_count += len(shortlisted)
+        score_points = [item["point"] for item in evaluations]
+        feature_t0 = time.perf_counter()
+        patches = [self._extractor.extract_patch(*point) for point in score_points]
+        global_patches = None
+        if bool(self.model_config.get("use_global", False)):
+            global_patches = [
+                extract_coarse_patch(self._extractor._full_features, point)
+                for point in score_points
+            ]
+        self.feature_extraction_time += time.perf_counter() - feature_t0
+        if self.candidate_observer is not None:
+            self.candidate_observer(self, evaluations, patches, global_patches)
+
+        batch = torch.from_numpy(np.stack(patches, axis=0)).float().to(self.device)
+        inference_t0 = time.perf_counter()
+        with torch.inference_mode():
+            if self._energy_ranker:
+                states = torch.from_numpy(np.stack([
+                    item.get("state", np.zeros(12, dtype=np.float32))
+                    for item in evaluations
+                ])).float().to(self.device)
+                global_batch = None if global_patches is None else torch.from_numpy(
+                    np.stack(global_patches, axis=0)
+                ).float().to(self.device)
+                if bool(self.model_config.get("groupwise", False)):
+                    logits = self._model.score_group(
+                        batch.unsqueeze(0), states.unsqueeze(0),
+                        None if global_batch is None else global_batch.unsqueeze(0),
+                    ).squeeze(0).cpu().numpy()
+                else:
+                    logits = self._model(batch, states, global_batch).squeeze(-1).cpu().numpy()
+            else:
+                logits = self._model(batch).squeeze(-1).cpu().numpy()
+        self.cnn_inference_time += time.perf_counter() - inference_t0
+        self.cnn_inference_calls += 1
+        logits = np.asarray(logits, dtype=float)
+        logits[[not item["valid"] for item in evaluations]] = -np.inf
+        self._select_queue(self._rank_candidate_indices(logits), score_points, evaluations)
+
+    def _refill_candidate_queue(self) -> None:
+        self._ensure_features()
+        candidates = self._build_candidate_pool()
+        if self.two_stage_top_k:
+            self._refill_candidate_queue_two_stage(candidates)
+            return
+        evaluate_extensions = self.score_location == "steered" or self._energy_ranker or self.candidate_observer is not None
+        need_state = bool(self.model_config.get("use_state", False)) or self.candidate_observer is not None
+        evaluations = self._candidate_evaluations(candidates, need_state) if evaluate_extensions else [
+            {"requested": tuple(candidate), "point": tuple(candidate), "valid": True}
+            for candidate in candidates
+        ]
+        score_points = [item["point"] for item in evaluations]
+        feature_t0 = time.perf_counter()
+        patches = [self._extractor.extract_patch(*point) for point in score_points]
+        global_patches = None
+        if bool(self.model_config.get("use_global", False)):
+            global_patches = [
+                extract_coarse_patch(self._extractor._full_features, point)
+                for point in score_points
+            ]
+        self.feature_extraction_time += time.perf_counter() - feature_t0
+        if self.candidate_observer is not None:
+            self.candidate_observer(self, evaluations, patches, global_patches)
+        inference_t0 = time.perf_counter()
+        if self._model is None:
+            logits = np.zeros(len(candidates), dtype=float)
+        else:
+            batch = torch.from_numpy(np.stack(patches, axis=0)).float().to(self.device)
+            with torch.inference_mode():
+                if self._energy_ranker:
+                    states = torch.from_numpy(np.stack([
+                        item.get("state", np.zeros(12, dtype=np.float32)) for item in evaluations
+                    ])).float().to(self.device)
+                    global_batch = None if global_patches is None else torch.from_numpy(
+                        np.stack(global_patches, axis=0)
+                    ).float().to(self.device)
+                    if bool(self.model_config.get("groupwise", False)):
+                        logits = self._model.score_group(
+                            batch.unsqueeze(0), states.unsqueeze(0),
+                            None if global_batch is None else global_batch.unsqueeze(0),
+                        ).squeeze(0).cpu().numpy()
+                    else:
+                        logits = self._model(batch, states, global_batch).squeeze(-1).cpu().numpy()
+                else:
+                    logits = self._model(batch).squeeze(-1).cpu().numpy()
+        logits = np.asarray(logits, dtype=float)
+        logits[[not item["valid"] for item in evaluations]] = -np.inf
+        self.cnn_inference_time += time.perf_counter() - inference_t0
+        self.cnn_inference_calls += 1
+
+        self._select_queue(self._rank_candidate_indices(logits), score_points, evaluations)
 
     def _generate_random_node(self) -> Node:
         draw = float(np.random.random())
-        if draw < self.goal_sample_rate:
+        has_solution = self.goal in self._tree
+        goal_rate = 0.02 if self.phase_aware and has_solution else self.goal_sample_rate
+        base_cnn_rate = 0.75 if self.phase_aware and has_solution else self.cnn_rate
+        frontier_rate = 0.08 if self.phase_aware and has_solution else self.frontier_rate
+        if draw < goal_rate:
             return Node(self.goal, None, 0, 0)
 
         stalled = self._steps_since_goal_progress >= self.stagnation_steps
@@ -243,14 +598,14 @@ class CNNRRTStar3D(RRTStar):
                 self.stagnation_event_count += 1
         self._stagnation_was_active = stalled
         effective_global_rate = self.stagnation_global_rate if stalled else self.global_rate
-        effective_cnn_rate = max(0.0, self.cnn_rate - (effective_global_rate - self.global_rate))
+        effective_cnn_rate = max(0.0, base_cnn_rate - (effective_global_rate - self.global_rate))
 
-        if draw < self.goal_sample_rate + effective_cnn_rate:
+        if draw < goal_rate + effective_cnn_rate:
             if not self._candidate_queue:
                 self._refill_candidate_queue()
             return Node(self._candidate_queue.pop(0), None, 0, 0)
 
-        if draw < self.goal_sample_rate + effective_cnn_rate + self.frontier_rate:
+        if draw < goal_rate + effective_cnn_rate + frontier_rate:
             return Node(self._ellipsoid_candidate(self._select_frontier(), 0.75), None, 0, 0)
 
         return Node(self._uniform_candidate(), None, 0, 0)
@@ -266,9 +621,12 @@ class CNNRRTStar3D(RRTStar):
         self.cnn_inference_calls = 0
         self.cnn_inference_time = 0.0
         self.feature_extraction_time = 0.0
+        self.prefilter_inference_time = 0.0
+        self.candidate_projection_count = 0
         self.stagnation_event_count = 0
         self.stagnation_active_steps = 0
         self._stagnation_was_active = False
+        self._goal_energy_cache.clear()
         self._ranking_rng = np.random.RandomState(self.ranking_seed)
         best_goal_distance = self._euclidean(self.start, self.goal)
 
@@ -280,6 +638,8 @@ class CNNRRTStar3D(RRTStar):
             faiss_index = faiss.IndexFlatL2(self.dim)
             faiss_nodes = []
             self._faiss_add_node(start_node, faiss_index, faiss_nodes)
+        self._active_faiss_index = faiss_index
+        self._active_faiss_nodes = faiss_nodes
 
         step = 0
         first_success_step = None

@@ -1,0 +1,43 @@
+{
+  "architecture": "v5a",
+  "seed": 42,
+  "model_path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5_ablation\\v5a\\seed_42\\model.pt",
+  "dataset": "D:\\UAV\\PathPlanning-2\\datasets\\shards_3d_v5_grouped_u258_seed42",
+  "dataset_fingerprint": "4bebb0305f0b325c45ff26305250959993b419c94e7b9d05edf7f74cd1e8b4d6",
+  "best_epoch": 9,
+  "selection_metric": "pr_auc",
+  "validation": {
+    "loss": 0.7430778417331154,
+    "roc_auc": 0.8768732641187934,
+    "pr_auc": 0.4689482851572255,
+    "accuracy": 0.7252396938549955,
+    "ece": 0.1778799205950019,
+    "samples": 289536,
+    "groups": 36192,
+    "batches": 4524,
+    "group_top1": 0.5779177718832891,
+    "group_ndcg": 0.8302441188593884,
+    "energy_mae": null
+  },
+  "test": {
+    "loss": 0.7226969457710657,
+    "roc_auc": 0.8766018462590734,
+    "pr_auc": 0.46861611736882935,
+    "accuracy": 0.7359900011626556,
+    "ece": 0.17263868837075633,
+    "samples": 275232,
+    "groups": 34404,
+    "batches": 4301,
+    "group_top1": 0.5792059062899663,
+    "group_ndcg": 0.8315012544377481,
+    "energy_mae": null
+  },
+  "parameter_count": 84193,
+  "hard_example_manifest": null,
+  "hard_group_count": 0,
+  "hard_replay_factor": 3,
+  "debug_limits": {
+    "max_train_batches": 0,
+    "max_eval_batches": 0
+  }
+}

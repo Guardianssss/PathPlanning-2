@@ -1,0 +1,7 @@
+﻿metric,test,n_maps,statistic,p_value,cohort
+success_rate,Friedman,30,3.666666666667118,0.2997805885956589,all_attempts
+energy,Friedman,30,81.63999999999999,1.3652619196150434e-17,four_rate_common_success
+length,Friedman,30,32.920000000000016,3.3482718523375356e-07,four_rate_common_success
+expanded_nodes,Friedman,30,43.24000000000001,2.188531146154435e-09,four_rate_common_success
+first_success_step,Friedman,30,7.960000000000036,0.04684565917922638,four_rate_common_success
+cnn_inference_calls,Friedman,30,90.0,2.190570119285308e-19,four_rate_common_success

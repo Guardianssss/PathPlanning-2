@@ -1,0 +1,56 @@
+[
+  {
+    "epoch": 37,
+    "score": 0.6663163134110339,
+    "path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a1\\seed_42\\candidates\\epoch_037.pt",
+    "validation": {
+      "loss": 0.6481796893761773,
+      "roc_auc": 0.8996241837811387,
+      "pr_auc": 0.5394165950063349,
+      "accuracy": 0.7332352453580901,
+      "ece": 0.18669288116054333,
+      "samples": 289536,
+      "groups": 36192,
+      "batches": 283,
+      "group_top1": 0.6429597701149425,
+      "group_ndcg": 0.8588724812467241,
+      "energy_mae": null
+    }
+  },
+  {
+    "epoch": 43,
+    "score": 0.6645296812829053,
+    "path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a1\\seed_42\\candidates\\epoch_043.pt",
+    "validation": {
+      "loss": 0.6541484901846087,
+      "roc_auc": 0.9008846639498608,
+      "pr_auc": 0.5375599258987511,
+      "accuracy": 0.7631762544208665,
+      "ece": 0.1619905677377423,
+      "samples": 289536,
+      "groups": 36192,
+      "batches": 283,
+      "group_top1": 0.6411361626878869,
+      "group_ndcg": 0.8572162070567961,
+      "energy_mae": null
+    }
+  },
+  {
+    "epoch": 44,
+    "score": 0.6633391639540831,
+    "path": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\patchcnn_v5a_refinement\\v5a1\\seed_42\\candidates\\epoch_044.pt",
+    "validation": {
+      "loss": 0.6587266129023616,
+      "roc_auc": 0.8994811091521506,
+      "pr_auc": 0.5386810711787059,
+      "accuracy": 0.7537266522988506,
+      "ece": 0.16912331361205016,
+      "samples": 289536,
+      "groups": 36192,
+      "batches": 283,
+      "group_top1": 0.6371850132625995,
+      "group_ndcg": 0.8557041050127363,
+      "energy_mae": null
+    }
+  }
+]

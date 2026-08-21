@@ -39,6 +39,12 @@ def parse_args():
     parser.add_argument("--groups-per-shard", type=int, default=64)
     parser.add_argument("--snapshots-per-scenario", type=int, default=4)
     parser.add_argument("--rollout-steps", type=int, default=120)
+    parser.add_argument(
+        "--snapshot-mode", choices=("legacy", "phase"), default="legacy",
+        help="phase collects scheduled snapshots before and after the first solution.",
+    )
+    parser.add_argument("--pre-snapshot-steps", nargs="+", type=int, default=(30, 60, 90, 120))
+    parser.add_argument("--post-snapshot-offsets", nargs="+", type=int, default=(0, 30, 100))
     parser.add_argument("--baseline-model", default="")
     parser.add_argument("--two-stage-top-k", type=int, default=0)
     parser.add_argument("--frontier-mode", choices=("euclidean", "energy"), default="energy")
@@ -82,10 +88,42 @@ def collect_scenario(scenario, seed, config):
     teacher_points, teacher_suffix = suffix_energy(scenario["teacher_raw_path"], map_)
     rng = np.random.RandomState(seed)
     records = []
+    captured_pre = set()
+    captured_post = set()
+    first_solution_step = None
+    desired_snapshots = (
+        len(config["pre_snapshot_steps"]) + len(config["post_snapshot_offsets"])
+        if config.get("snapshot_mode") == "phase" else config["snapshots"]
+    )
 
     def observer(planner, evaluations, local_patches, global_patches):
-        if len(records) >= config["snapshots"]:
+        nonlocal first_solution_step
+        if len(records) >= desired_snapshots:
             return
+        step = int(getattr(planner, "_current_step", 0))
+        has_solution = planner.goal in planner._tree
+        schedule_key = None
+        phase = int(has_solution)
+        if config.get("snapshot_mode") == "phase":
+            if has_solution and first_solution_step is None:
+                first_solution_step = step
+            if not has_solution:
+                eligible = [
+                    value for value in config["pre_snapshot_steps"]
+                    if step >= value and value not in captured_pre
+                ]
+                if not eligible:
+                    return
+                schedule_key = ("pre", min(eligible))
+            else:
+                offset = max(0, step - first_solution_step)
+                eligible = [
+                    value for value in config["post_snapshot_offsets"]
+                    if offset >= value and value not in captured_post
+                ]
+                if not eligible:
+                    return
+                schedule_key = ("post", min(eligible))
         q_values = []
         feasible = []
         for item in evaluations:
@@ -130,7 +168,11 @@ def collect_scenario(scenario, seed, config):
                 q_values[index] if math.isfinite(q_values[index]) else penalty for index in selected
             ], dtype=np.float32),
             "feasible": np.asarray([feasible[index] for index in selected], dtype=np.uint8),
+            "phase": np.asarray(phase, dtype=np.uint8),
+            "snapshot_step": np.asarray(step, dtype=np.int32),
         })
+        if schedule_key is not None:
+            (captured_pre if schedule_key[0] == "pre" else captured_post).add(schedule_key[1])
 
     np.random.seed(seed)
     model_path = config.get("baseline_model") or None
@@ -142,7 +184,7 @@ def collect_scenario(scenario, seed, config):
         ranking_seed=seed, max_sample_step=config["rollout_steps"], max_dist=5.0,
         goal_sample_rate=0.05, gamma=50.0, use_faiss=True,
         stop_func=lambda step, _first, maximum: (
-            step >= maximum or len(records) >= config["snapshots"]
+            step >= maximum or len(records) >= desired_snapshots
         ),
         frontier_mode=config.get("frontier_mode", "energy"), score_location="steered",
         candidate_observer=observer,
@@ -194,6 +236,8 @@ def write_shard(output, split, index, groups):
         state_features=np.stack([item["state"] for item in groups]),
         q_targets=np.stack([item["q"] for item in groups]),
         feasibility=np.stack([item["feasible"] for item in groups]),
+        phase=np.stack([item["phase"] for item in groups]),
+        snapshot_step=np.stack([item["snapshot_step"] for item in groups]),
     )
 
 
@@ -201,6 +245,8 @@ def main():
     args = parse_args()
     if min(args.workers, args.group_size, args.groups_per_shard, args.snapshots_per_scenario, args.rollout_steps) < 1:
         raise ValueError("Worker, group, shard, snapshot, and rollout values must be positive")
+    if any(value < 0 for value in (*args.pre_snapshot_steps, *args.post_snapshot_offsets)):
+        raise ValueError("Snapshot steps and offsets must be non-negative")
     source = (PROJECT_ROOT / args.input).resolve()
     output = (PROJECT_ROOT / args.output).resolve()
     config_path = output / "extract_config.json"
@@ -218,6 +264,9 @@ def main():
     config = {
         "group_size": args.group_size, "snapshots": args.snapshots_per_scenario,
         "rollout_steps": args.rollout_steps,
+        "snapshot_mode": args.snapshot_mode,
+        "pre_snapshot_steps": list(args.pre_snapshot_steps),
+        "post_snapshot_offsets": list(args.post_snapshot_offsets),
         "baseline_model": str(Path(args.baseline_model).resolve()) if args.baseline_model else "",
         "two_stage_top_k": args.two_stage_top_k,
         "frontier_mode": args.frontier_mode,
@@ -226,8 +275,11 @@ def main():
     buffers = {split: [] for split in limits}
     shard_indices = {split: 0 for split in limits}
     group_counts = {split: 0 for split in limits}
+    phase_counts = {split: {"pre": 0, "post": 0} for split in limits}
 
     def consume(groups, split):
+        phase_counts[split]["pre"] += sum(int(item["phase"]) == 0 for item in groups)
+        phase_counts[split]["post"] += sum(int(item["phase"]) == 1 for item in groups)
         buffers[split].extend(groups)
         while len(buffers[split]) >= args.groups_per_shard:
             chunk = buffers[split][:args.groups_per_shard]
@@ -260,8 +312,10 @@ def main():
             group_counts[split] += len(groups)
     metadata = {
         "dataset_schema": (
-            "online_energy_candidate_groups_v2"
-            if args.two_stage_top_k else "online_energy_candidate_groups_v1"
+            "online_energy_candidate_groups_v3"
+            if args.snapshot_mode == "phase" else
+            "online_energy_candidate_groups_v2" if args.two_stage_top_k else
+            "online_energy_candidate_groups_v1"
         ),
         "source": str(source), "seed": args.seed,
         "group_size": args.group_size, "patch_size": 9,
@@ -276,8 +330,12 @@ def main():
             "cheap nearest-parent state; rewiring_gain input fixed to zero"
             if args.two_stage_top_k else "full neighborhood state"
         ),
+        "snapshot_mode": args.snapshot_mode,
+        "pre_snapshot_steps": list(args.pre_snapshot_steps),
+        "post_snapshot_offsets": list(args.post_snapshot_offsets),
         "scenario_counts": scenario_counts,
-        "group_counts": group_counts, "shard_counts": shard_indices,
+        "group_counts": group_counts, "phase_counts": phase_counts,
+        "shard_counts": shard_indices,
     }
     output.mkdir(parents=True, exist_ok=True)
     config_path.write_text(json.dumps(metadata, indent=2, ensure_ascii=False), encoding="utf-8")

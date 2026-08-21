@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover
 ARCHITECTURES = (
     "energy_q_local", "energy_q_state", "energy_q_global",
     "v6_listwise", "v6_state", "v6_residual", "v6_set",
+    "v7_relative", "v7_phase", "v7_confidence",
 )
 
 
@@ -49,6 +50,10 @@ def parse_args():
     parser.add_argument("--lr", type=float, default=2e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--ranking-temperature", type=float, default=20.0)
+    parser.add_argument(
+        "--loss-mode", choices=("listwise", "v7_composite"), default="listwise",
+        help="V7 composite adds robust pairwise, feasibility, advantage and confidence losses.",
+    )
     parser.add_argument("--top-k-checkpoints", type=int, default=3)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True)
@@ -94,7 +99,7 @@ def tensors(batch, device):
 
 def forward_groups(model, batch, architecture):
     groups, candidates = batch["q"].shape
-    if architecture.startswith("v6_"):
+    if architecture.startswith(("v6_", "v7_")):
         return model.score_group(
             batch["local"], batch["state"], None,
         )
@@ -117,6 +122,72 @@ def ranking_loss(logits, q_values, feasible, temperature):
     return -(target * torch.log_softmax(logits, dim=1)).sum(dim=1).mean()
 
 
+def v7_composite_loss(model, batch, temperature):
+    """Planner-aligned objective using only comparisons within each group."""
+    outputs = model.group_outputs(batch["local"], batch["state"])
+    logits = outputs["score"]
+    q = batch["q"]
+    feasible = batch["feasible"]
+    penalty = q.amax(dim=1, keepdim=True) + 1000.0
+    effective_q = torch.where(feasible, q, penalty)
+    best = effective_q.amin(dim=1, keepdim=True)
+    finite_q = torch.where(feasible, q, q.nanmedian(dim=1, keepdim=True).values)
+    q25 = torch.quantile(finite_q, 0.25, dim=1, keepdim=True)
+    q75 = torch.quantile(finite_q, 0.75, dim=1, keepdim=True)
+    scale = (q75 - q25).clamp_min(1.0)
+    regret = (effective_q - best) / scale
+
+    # Listwise target emphasises the best few candidates without depending on
+    # the absolute joule scale of a map.
+    target = torch.softmax(-regret / max(float(temperature), 1e-6), dim=1)
+    listwise = -(target * torch.log_softmax(logits, dim=1)).sum(dim=1).mean()
+
+    # Pairwise supervision is weighted by the actual robust regret gap.
+    score_diff = logits[:, :, None] - logits[:, None, :]
+    regret_diff = regret[:, :, None] - regret[:, None, :]
+    desired = -torch.sign(regret_diff)
+    pair_mask = (regret_diff.abs() > 1e-5)
+    pair_weight = regret_diff.abs().clamp(max=4.0)
+    pairwise_terms = F.softplus(-desired * score_diff) * pair_weight
+    pairwise = pairwise_terms[pair_mask].mean() if pair_mask.any() else logits.sum() * 0.0
+
+    feasibility_logits = outputs["feasibility_logits"]
+    feasibility_target = feasible.float()
+    bce = F.binary_cross_entropy_with_logits(
+        feasibility_logits, feasibility_target, reduction="none",
+    )
+    probability = torch.sigmoid(feasibility_logits)
+    focal_weight = torch.where(feasible, 1.0 - probability, probability).pow(2.0)
+    feasibility_loss = (focal_weight * bce).mean()
+
+    advantage_target = -regret.clamp(max=4.0)
+    advantage_loss = F.smooth_l1_loss(outputs["advantage"], advantage_target)
+    confidence_target = torch.exp(
+        -(outputs["advantage"].detach() - advantage_target).abs()
+    )
+    confidence_loss = F.mse_loss(outputs["confidence"], confidence_target)
+    total = (
+        listwise + 0.30 * pairwise + 0.20 * feasibility_loss
+        + 0.20 * advantage_loss + 0.05 * confidence_loss
+    )
+    return total, logits, {
+        "listwise": listwise, "pairwise": pairwise,
+        "feasibility": feasibility_loss, "advantage": advantage_loss,
+        "confidence": confidence_loss,
+    }
+
+
+def loss_and_logits(model, batch, args):
+    if args.loss_mode == "v7_composite":
+        if not args.architecture.startswith("v7_"):
+            raise ValueError("v7_composite loss requires a v7 architecture")
+        return v7_composite_loss(model, batch, args.ranking_temperature)[:2]
+    logits = forward_groups(model, batch, args.architecture)
+    return ranking_loss(
+        logits, batch["q"], batch["feasible"], args.ranking_temperature,
+    ), logits
+
+
 def evaluate(model, dataset, split, args, device):
     model.eval()
     losses, regrets, correct, groups = [], [], 0, 0
@@ -124,8 +195,7 @@ def evaluate(model, dataset, split, args, device):
     with torch.inference_mode():
         for raw in shard_batches(dataset, split, args.batch_groups, rng, False, args.max_batches):
             batch = tensors(raw, device)
-            logits = forward_groups(model, batch, args.architecture)
-            loss = ranking_loss(logits, batch["q"], batch["feasible"], args.ranking_temperature)
+            loss, logits = loss_and_logits(model, batch, args)
             predicted = logits.argmax(dim=1)
             ideal = batch["q"].argmin(dim=1)
             chosen_q = batch["q"].gather(1, predicted[:, None]).squeeze(1)
@@ -143,7 +213,7 @@ def evaluate(model, dataset, split, args, device):
 
 
 def checkpoint_payload(model, args, epoch, metrics):
-    is_v6 = args.architecture.startswith("v6_")
+    is_groupwise = args.architecture.startswith(("v6_", "v7_"))
     use_state = bool(getattr(model, "use_state", args.architecture != "energy_q_local"))
     use_physics = bool(getattr(model, "use_physics_residual", False))
     use_set = bool(getattr(model, "use_set_attention", False))
@@ -160,8 +230,11 @@ def checkpoint_payload(model, args, epoch, metrics):
             "use_global": args.architecture == "energy_q_global",
             "use_physics_residual": use_physics,
             "use_set_attention": use_set,
-            "groupwise": is_v6,
-            "cheap_state": is_v6,
+            "groupwise": is_groupwise,
+            "cheap_state": is_groupwise,
+            "use_relative_state": bool(getattr(model, "use_relative_state", False)),
+            "dual_phase": bool(getattr(model, "dual_phase", False)),
+            "confidence_gate": bool(getattr(model, "confidence_gate", False)),
             "state_features": 12, "global_patch_size": 9, "global_stride": 4,
             "output_semantics": "higher_is_lower_online_energy_Q",
         },
@@ -178,6 +251,7 @@ def main():
     config = json.loads((dataset / "extract_config.json").read_text(encoding="utf-8"))
     if config.get("dataset_schema") not in (
         "online_energy_candidate_groups_v1", "online_energy_candidate_groups_v2",
+        "online_energy_candidate_groups_v3",
     ):
         raise ValueError("Trainer requires an online energy candidate-group dataset")
     if args.device == "cuda" and not torch.cuda.is_available():
@@ -215,8 +289,7 @@ def main():
             batch = tensors(raw, device)
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type, enabled=args.amp and device.type == "cuda"):
-                logits = forward_groups(model, batch, args.architecture)
-                loss = ranking_loss(logits, batch["q"], batch["feasible"], args.ranking_temperature)
+                loss, logits = loss_and_logits(model, batch, args)
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
@@ -255,7 +328,10 @@ def main():
         raise RuntimeError("Training produced no checkpoint")
     shutil.copy2(top[0]["path"], output)
     test = evaluate(model=load_model(output, device), dataset=dataset, split="test", args=args, device=device)
-    result = {"architecture": args.architecture, "history": history, "top_candidates": top, "test": test}
+    result = {
+        "architecture": args.architecture, "loss_mode": args.loss_mode,
+        "history": history, "top_candidates": top, "test": test,
+    }
     output.with_suffix(".results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     (output.parent / "offline_candidates.json").write_text(json.dumps(top, indent=2), encoding="utf-8")
     print(f"Saved {args.architecture} to {output}; test regret={test['mean_regret_j']:.3f} J")

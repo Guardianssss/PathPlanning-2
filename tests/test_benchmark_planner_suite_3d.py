@@ -163,12 +163,17 @@ def test_ablation_factory_changes_one_mechanism_at_a_time(monkeypatch):
     assert random_rank["ranking_seed"] == 23
     assert no_queue["candidate_queue_size"] == 1
     assert no_frontier["frontier_rate"] == 0.0
-    assert no_frontier["global_rate"] == pytest.approx(
-        args.global_rate + args.frontier_rate
+    assert no_frontier["cnn_rate"] == pytest.approx(
+        args.cnn_rate + args.frontier_rate
     )
-    assert no_frontier["stagnation_global_rate"] == pytest.approx(
-        args.stagnation_global_rate + args.frontier_rate
-    )
+    assert no_frontier["global_rate"] == args.global_rate
+    assert no_frontier["stagnation_global_rate"] == args.stagnation_global_rate
+    assert (
+        args.goal_rate
+        + no_frontier["cnn_rate"]
+        + no_frontier["frontier_rate"]
+        + no_frontier["global_rate"]
+    ) == pytest.approx(1.0)
     assert no_stagnation["stagnation_global_rate"] == args.global_rate
     assert no_wind["model_path"] == "no_wind.pt"
 

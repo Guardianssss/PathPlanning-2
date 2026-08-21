@@ -626,23 +626,85 @@ def figure2_parent_rewiring() -> dict:
 
 
 def figure3() -> dict:
-    data = pd.read_csv(RESULTS / "planner_suite_summary.csv")
-    order = ["distance_astar", "rrt", "rrt_connect", "rrt_star", "energy_rrt_star", "energy_frontier_rrt_star", "cnn_rrt_star"]
-    data = data.set_index("planner").loc[order].reset_index()
-    labels = ["Dist. A*", "RRT", "RRT-Conn.", "RRT*", "Energy\nRRT*", "Energy\nFrontier", "CNN-RRT*"]
+    # The seven unmarked rows come from the frozen 270-scenario first-solution
+    # suite.  The two marked rows are provisional values used in Table 4:
+    # Energy A* is deterministic on 90 scenarios, whereas Wind-Cone is the
+    # 300-step endpoint on the same 90-scenario cohort.
+    main = pd.read_csv(RESULTS / "planner_suite_summary.csv").set_index("planner")
+    energy_astar = pd.read_csv(
+        RERUN / "optimality__energy_bound_summary.csv"
+    ).set_index("planner").loc[["energy_astar"]]
+    wind_cone = pd.read_csv(
+        RERUN / "fixed_budget__b300_summary.csv"
+    ).set_index("planner").loc[["wind_cone_rrt_star"]]
+    data = pd.concat([main, energy_astar, wind_cone], axis=0)
+    order = [
+        "distance_astar", "energy_astar", "rrt", "rrt_connect", "rrt_star",
+        "energy_rrt_star", "energy_frontier_rrt_star", "wind_cone_rrt_star",
+        "cnn_rrt_star",
+    ]
+    data = data.loc[order].reset_index()
+    data["evidence_status"] = "270-scene first-solution main benchmark"
+    data.loc[data["planner"].eq("energy_astar"), "evidence_status"] = (
+        "provisional: 90-scene deterministic auxiliary experiment"
+    )
+    data.loc[data["planner"].eq("wind_cone_rrt_star"), "evidence_status"] = (
+        "provisional: 90-scene 300-step fixed-budget experiment"
+    )
+    labels = [
+        "Dist. A*", "Energy A*†", "RRT", "RRT-Conn.", "RRT*",
+        "Energy-RRT*", "Frontier", "Wind-Cone‡", "CNN-RRT*",
+    ]
     metrics = [("success_rate", "Success (%)", 100), ("energy_mean", "Energy (J)", 1),
                ("length_mean", "Length (m)", 1), ("search_time_mean", "Search time (s)", 1),
                ("expanded_nodes_mean", "Expanded nodes", 1)]
-    fig, axes = plt.subplots(1, 5, figsize=(10.5, 2.8))
-    colors = [COLORS["gray"]]*6 + [COLORS["orange"]]
+    fig = plt.figure(figsize=(7.2, 4.9))
+    grid = fig.add_gridspec(2, 6, hspace=0.78, wspace=0.85)
+    axes = [
+        fig.add_subplot(grid[0, 0:2]), fig.add_subplot(grid[0, 2:4]),
+        fig.add_subplot(grid[0, 4:6]), fig.add_subplot(grid[1, 0:3]),
+        fig.add_subplot(grid[1, 3:6]),
+    ]
+    colors = [COLORS["gray"]] * 8 + [COLORS["orange"]]
+    hatches = [None, "///", None, None, None, None, None, "///", None]
     for i,(ax,(column,title,scale)) in enumerate(zip(axes,metrics)):
         panel(ax, chr(97+i)); values=data[column].to_numpy(float)*scale
-        ax.bar(np.arange(len(values)),values,color=colors,edgecolor="white",linewidth=.4)
-        ax.set_title(title); ax.set_xticks(np.arange(len(values))); ax.set_xticklabels(labels,rotation=55,ha="right")
-        ax.grid(axis="y",alpha=.2); ax.set_axisbelow(True)
-    fig.tight_layout(w_pad=.8)
+        bars = ax.bar(
+            np.arange(len(values)), values, color=colors,
+            edgecolor="white", linewidth=.45,
+        )
+        for bar, hatch in zip(bars, hatches):
+            if hatch:
+                bar.set_hatch(hatch)
+                bar.set_edgecolor(COLORS["dark"])
+                bar.set_linewidth(.55)
+        if column in {"search_time_mean", "expanded_nodes_mean"}:
+            if not np.all(np.isfinite(values) & (values > 0)):
+                raise ValueError(f"{column} must contain finite positive values for log scaling")
+            ax.set_yscale("log")
+            title += " (log scale)"
+        ax.set_title(title)
+        ax.set_xticks(np.arange(len(values)))
+        ax.set_xticklabels(labels, rotation=52, ha="right", fontsize=6.2)
+        ax.grid(axis="y", which="both", alpha=.2)
+        ax.set_axisbelow(True)
+    fig.text(
+        0.5, 0.012,
+        "† 90-scene deterministic auxiliary result;  ‡ 90-scene, 300-step provisional result",
+        ha="center", va="bottom", fontsize=6.3, color=COLORS["dark"],
+    )
+    fig.subplots_adjust(left=.07, right=.99, top=.95, bottom=.18)
+    source_columns = ["planner", *[item[0] for item in metrics], "evidence_status"]
+    OUT.mkdir(parents=True, exist_ok=True)
+    data[source_columns].to_csv(
+        OUT / "figure_3_main_benchmark_source_data.csv", index=False
+    )
     save(fig, "figure_3_main_benchmark")
-    return {"figure": 3, "status": "complete", "source": "planner_suite_summary.csv"}
+    return {
+        "figure": 3,
+        "status": "complete",
+        "source": "main benchmark plus explicitly marked provisional auxiliary rows",
+    }
 
 
 def placeholder_figure(number: int, stem: str, panels: list[str], requirement: str) -> dict:

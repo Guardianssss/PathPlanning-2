@@ -1,0 +1,74 @@
+{
+  "created_at_unix": 1787256046.67151,
+  "python": "3.12.13 | packaged by Anaconda, Inc. | (main, Mar 19 2026, 20:16:45) [MSC v.1942 64 bit (AMD64)]",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "arguments": {
+    "stages": [
+      "test",
+      "compare"
+    ],
+    "variants": [
+      "v70",
+      "v73",
+      "v74"
+    ],
+    "scenarios": "datasets/scenarios_3d_all_u258_quality_seed42/scenarios",
+    "dataset": "datasets/shards_3d_v7_phase_candidate_groups_seed42",
+    "run_dir": "3D/benchmark_results/v7_planner_aligned_ablation",
+    "prefilter_model": "3D/benchmark_results/patchcnn_v5a_refinement/v5a0/seed_42/model.pt",
+    "v6_reference_model": "3D/benchmark_results/v6_candidate_set_ablation/selected_first_b300/v64/model.pt",
+    "seed": 42,
+    "candidates": 30,
+    "top_k": 8,
+    "queue_size": 6,
+    "epochs": 40,
+    "early_stop": 7,
+    "batch_groups": 96,
+    "lr": 0.002,
+    "ranking_temperature": 0.5,
+    "device": "auto",
+    "amp": true,
+    "resume": false,
+    "dataset_workers": 6,
+    "planner_workers": 6,
+    "max_train_scenarios": 300,
+    "max_val_scenarios": 60,
+    "max_test_scenarios": 60,
+    "pre_snapshot_steps": [
+      30,
+      60,
+      90,
+      120
+    ],
+    "post_snapshot_offsets": [
+      0,
+      30,
+      100
+    ],
+    "rollout_steps": 400,
+    "max_train_batches": 0,
+    "test_map_list": "3D/benchmark_results/test_maps_30.txt",
+    "test_num_maps": 30,
+    "test_pairs_per_map": 3,
+    "test_runs": 3,
+    "test_steps": 600,
+    "test_stop_policy": "budget",
+    "bootstrap_samples": 10000,
+    "overwrite_dataset": false,
+    "execute": true
+  },
+  "variants": {
+    "v70": "V6 residual reference with projected queue of six",
+    "v71": "V70 queues original targets and re-steers them against the live tree",
+    "v72": "V71 retrained on phase-scheduled data with robust group-relative state",
+    "v73": "V72 with composite ranking/feasibility/advantage loss",
+    "v74": "V73 with dual phase heads and confidence-gated physical residual"
+  },
+  "primary_endpoint": "common-success path energy",
+  "secondary_endpoints": [
+    "success",
+    "first_success_step",
+    "total_time"
+  ],
+  "training_seconds_this_invocation": {}
+}

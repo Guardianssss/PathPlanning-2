@@ -319,10 +319,10 @@ PLANNERS: dict[str, PlannerDefinition] = {
         requires_model=True,
     ),
     "cnn_rrt_star_no_frontier": PlannerDefinition(
-        "CNN-RRT* (No-Frontier)",
+        "CNN-RRT* (No-Frontier, CNN-Reallocated)",
         "sampling optimal",
         "energy",
-        "CNN + goal + global",
+        "frontier probability reallocated to CNN + goal + global",
         requires_model=True,
     ),
     "cnn_rrt_star_no_stagnation": PlannerDefinition(
@@ -450,16 +450,17 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
             candidate_queue_size=(
                 1 if name == "cnn_rrt_star_no_queue" else args.queue_size
             ),
-            cnn_rate=args.cnn_rate,
+            cnn_rate=(
+                args.cnn_rate + args.frontier_rate
+                if name == "cnn_rrt_star_no_frontier"
+                else args.cnn_rate
+            ),
             frontier_rate=(
                 0.0 if name in {"neural_rrt_star", "cnn_rrt_star_no_frontier"} else args.frontier_rate
             ),
             global_rate=(
                 1.0 - args.goal_rate - args.cnn_rate
                 if name == "neural_rrt_star"
-                else
-                args.global_rate + args.frontier_rate
-                if name == "cnn_rrt_star_no_frontier"
                 else args.global_rate
             ),
             stagnation_steps=args.stagnation_steps,
@@ -469,8 +470,6 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
                 else
                 args.global_rate
                 if name == "cnn_rrt_star_no_stagnation"
-                else args.stagnation_global_rate + args.frontier_rate
-                if name == "cnn_rrt_star_no_frontier"
                 else args.stagnation_global_rate
             ),
             ranking_mode=(
@@ -485,6 +484,7 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
                 args.cnn_prefilter_model or None
             ),
             two_stage_top_k=args.cnn_two_stage_top_k,
+            candidate_execution=args.cnn_candidate_execution,
         )
     if name == "energy_astar":
         return EnergyAStarTeacher3D(**common, diagonal=True)
@@ -1404,6 +1404,13 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument(
         "--cnn-two-stage-top-k", type=int, default=0,
         help="Project and refine only this many pre-ranked candidates; 0 disables two-stage mode.",
+    )
+    parser.add_argument(
+        "--cnn-candidate-execution", choices=("queue", "requested", "immediate"), default="queue",
+        help=(
+            "Queue projected points, queue original targets for live re-steering, "
+            "or execute only the current winner."
+        ),
     )
     parser.add_argument(
         "--cnn-ranking-mode", choices=("cnn", "calibrated"), default="cnn",

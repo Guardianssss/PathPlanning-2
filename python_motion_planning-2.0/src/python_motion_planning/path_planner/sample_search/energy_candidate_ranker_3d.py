@@ -28,6 +28,7 @@ GOAL_CHANNEL_INDICES = tuple(
 try:
     import torch
     import torch.nn as nn
+    import torch.nn.functional as F
 except ImportError:  # pragma: no cover
     torch = None
     nn = None
@@ -256,6 +257,119 @@ if nn is not None:
             return scored.reshape(groups, candidates)
 
 
+    class V7CandidateRanker3D(nn.Module):
+        """Planner-aligned ranker with relative state and phase-aware heads.
+
+        V7 deliberately keeps the compact V5-A spatial encoder.  Its novelty is
+        placed at the planner/model interface: every candidate is represented
+        relative to the other candidates in the same decision, while a
+        monotone analytic energy score remains available as a safe fallback.
+        """
+
+        def __init__(self, dual_phase=False, confidence_gate=False):
+            super().__init__()
+            self.use_state = True
+            self.use_physics_residual = True
+            self.use_set_attention = False
+            self.use_relative_state = True
+            self.dual_phase = bool(dual_phase)
+            self.confidence_gate = bool(confidence_gate)
+            self.environment = _V5AEnvironmentEncoder()
+            self.goal = nn.Sequential(nn.Linear(4, 16), nn.GELU(), nn.LayerNorm(16))
+            self.state = nn.Sequential(
+                nn.Linear(STATE_FEATURES, 16), nn.GELU(), nn.LayerNorm(16),
+            )
+            self.relative = nn.Sequential(
+                nn.Linear(STATE_FEATURES, 16), nn.GELU(), nn.LayerNorm(16),
+            )
+            self.fusion = nn.Sequential(
+                nn.Linear(112, 64), nn.GELU(), nn.LayerNorm(64),
+            )
+            self.pre_solution_head = nn.Sequential(
+                nn.Linear(64, 32), nn.GELU(), nn.Linear(32, 1),
+            )
+            self.post_solution_head = (
+                nn.Sequential(nn.Linear(64, 32), nn.GELU(), nn.Linear(32, 1))
+                if self.dual_phase else None
+            )
+            self.feasibility_head = nn.Linear(64, 1)
+            self.confidence_head = nn.Linear(64, 1)
+            # softplus makes all physical weights positive.  The rewiring term
+            # is subtracted explicitly, preserving its known monotonic sign.
+            self.physics_raw_weights = nn.Parameter(torch.tensor((0.54, -1.50, 0.54, -2.25)))
+            self.residual_scale_raw = nn.Parameter(torch.tensor(-1.10))
+
+        @staticmethod
+        def _split_patch(local_patch):
+            center = local_patch.shape[-1] // 2
+            environment = local_patch[:, SPATIAL_CHANNEL_INDICES]
+            goal = local_patch[:, GOAL_CHANNEL_INDICES, center, center, center]
+            return environment, goal
+
+        @staticmethod
+        def _relative_state(state_groups):
+            median = state_groups.median(dim=1, keepdim=True).values
+            lower = torch.quantile(state_groups, 0.25, dim=1, keepdim=True)
+            upper = torch.quantile(state_groups, 0.75, dim=1, keepdim=True)
+            return torch.clamp((state_groups - median) / (upper - lower + 1e-3), -4.0, 4.0)
+
+        def _physics_score(self, state):
+            weights = F.softplus(self.physics_raw_weights)
+            cost = (
+                weights[0] * state[:, 0]
+                + weights[1] * state[:, 1]
+                + weights[2] * state[:, 2]
+                - weights[3] * state[:, 11]
+            )
+            return -cost[:, None]
+
+        def group_outputs(self, local_patch, state):
+            groups, candidates = local_patch.shape[:2]
+            flat_local = local_patch.reshape(-1, *local_patch.shape[2:])
+            flat_state = state.reshape(-1, state.shape[-1])
+            relative = self._relative_state(state).reshape(-1, state.shape[-1])
+            environment, goal = self._split_patch(flat_local)
+            embedding = self.fusion(torch.cat((
+                self.environment(environment), self.goal(goal),
+                self.state(flat_state), self.relative(relative),
+            ), dim=1))
+            pre = self.pre_solution_head(embedding)
+            if self.post_solution_head is None:
+                advantage = pre
+            else:
+                phase = flat_state[:, 5:6].clamp(0.0, 1.0)
+                advantage = (1.0 - phase) * pre + phase * self.post_solution_head(embedding)
+            feasibility_logits = self.feasibility_head(embedding)
+            confidence = torch.sigmoid(self.confidence_head(embedding))
+            if not self.confidence_gate:
+                confidence = torch.ones_like(confidence)
+            residual_scale = 0.50 * torch.sigmoid(self.residual_scale_raw)
+            score = self._physics_score(flat_state) + residual_scale * confidence * torch.tanh(advantage)
+            # A small, bounded correction lets feasibility affect ordering, but
+            # exact collision checking in the planner remains authoritative.
+            score = score - 0.25 * (1.0 - torch.sigmoid(feasibility_logits))
+            shape = (groups, candidates)
+            return {
+                "score": score.reshape(shape),
+                "advantage": advantage.reshape(shape),
+                "feasibility_logits": feasibility_logits.reshape(shape),
+                "confidence": confidence.reshape(shape),
+            }
+
+        def score_group(self, local_patch, state=None, global_patch=None):
+            del global_patch
+            if state is None:
+                raise ValueError("V7 requires candidate state")
+            return self.group_outputs(local_patch, state)["score"]
+
+        def forward(self, local_patch, state=None, global_patch=None):
+            del global_patch
+            if state is None:
+                raise ValueError("V7 requires candidate state")
+            # Preserve the single-candidate API used by checkpoint diagnostics.
+            return self.score_group(local_patch[:, None], state[:, None]).squeeze(1)[:, None]
+
+
 def build_energy_candidate_ranker(architecture):
     architecture = str(architecture).lower()
     options = {
@@ -273,6 +387,13 @@ def build_energy_candidate_ranker(architecture):
     }
     if architecture in v6_options:
         return V6CandidateSetRanker3D(*v6_options[architecture])
+    v7_options = {
+        "v7_relative": (False, False),
+        "v7_phase": (True, False),
+        "v7_confidence": (True, True),
+    }
+    if architecture in v7_options:
+        return V7CandidateRanker3D(*v7_options[architecture])
     raise ValueError(f"Unknown energy candidate architecture: {architecture}")
 
 
@@ -298,7 +419,7 @@ def load_energy_candidate_checkpoint(model_path, device="cpu"):
 __all__ = [
     "STATE_FEATURE_NAMES", "STATE_FEATURES", "GLOBAL_CHANNEL_INDICES",
     "SPATIAL_CHANNEL_INDICES", "GOAL_CHANNEL_INDICES",
-    "EnergyCandidateRanker3D", "V6CandidateSetRanker3D",
+    "EnergyCandidateRanker3D", "V6CandidateSetRanker3D", "V7CandidateRanker3D",
     "build_energy_candidate_ranker",
     "extract_coarse_patch", "load_energy_candidate_checkpoint",
 ]

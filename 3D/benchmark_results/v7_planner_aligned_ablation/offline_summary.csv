@@ -1,0 +1,3 @@
+﻿variant,architecture,loss_mode,test_mean_regret_j,test_top1,test_group_n
+v73,v7_relative,v7_composite,21.70125702486376,0.2670299727520436,367
+v74,v7_confidence,v7_composite,23.6834404137219,0.27520435967302453,367

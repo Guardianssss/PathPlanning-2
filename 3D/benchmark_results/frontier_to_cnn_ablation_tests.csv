@@ -1,0 +1,4 @@
+﻿metric,planner,reference,n_maps,n_scenarios,analysis_unit,mean_paired_difference,matched_rank_biserial,wilcoxon_statistic,p_raw,p_holm
+energy,"CNN-RRT* (No-Frontier, CNN-Reallocated)",CNN-RRT*,30,90,map mean (paired),0.7194344120656325,0.2,186.0,0.3492113798856735,0.3492113798856735
+length,"CNN-RRT* (No-Frontier, CNN-Reallocated)",CNN-RRT*,30,90,map mean (paired),0.21609770200177347,-0.07956989247311828,214.0,0.7151329666376114,0.7151329666376114
+search_time,"CNN-RRT* (No-Frontier, CNN-Reallocated)",CNN-RRT*,30,90,map mean (paired),-1.1634729611079417,-0.4924731182795699,118.0,0.017453668639063835,0.017453668639063835

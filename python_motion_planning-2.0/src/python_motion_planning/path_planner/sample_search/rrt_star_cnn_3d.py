@@ -65,6 +65,7 @@ class CNNRRTStar3D(RRTStar):
         phase_aware: bool = False,
         prefilter_model_path: str | Path | None = None,
         two_stage_top_k: int = 0,
+        candidate_execution: str = "queue",
         candidate_observer=None,
         **kwargs: Any,
     ) -> None:
@@ -95,6 +96,10 @@ class CNNRRTStar3D(RRTStar):
             raise ValueError("two_stage_top_k must be between 0 and n_candidates")
         if two_stage_top_k and two_stage_top_k < candidate_queue_size:
             raise ValueError("two_stage_top_k must be at least candidate_queue_size")
+        if candidate_execution not in ("queue", "requested", "immediate"):
+            raise ValueError(
+                "candidate_execution must be 'queue', 'requested', or 'immediate'"
+            )
         if model_path is None and ranking_mode != "random":
             raise ValueError("model_path may be omitted only for random ranking")
         self.model_path = None if model_path is None else str(model_path)
@@ -121,6 +126,7 @@ class CNNRRTStar3D(RRTStar):
             None if prefilter_model_path is None else str(prefilter_model_path)
         )
         self.two_stage_top_k = int(two_stage_top_k)
+        self.candidate_execution = candidate_execution
         self.candidate_observer = candidate_observer
         self._energy_ranker = False
         if self.model_path is None:
@@ -439,22 +445,30 @@ class CNNRRTStar3D(RRTStar):
 
     def _select_queue(self, order, score_points, evaluations):
         selected: list[tuple[float, ...]] = []
+        selected_positions: list[tuple[float, ...]] = []
+        target_size = 1 if self.candidate_execution == "immediate" else self.candidate_queue_size
         for index in order:
-            candidate = score_points[int(index)]
-            if not evaluations[int(index)]["valid"]:
+            item = evaluations[int(index)]
+            position = score_points[int(index)]
+            candidate = item["requested"] if self.candidate_execution == "requested" else position
+            if not item["valid"]:
                 continue
-            if all(self._euclidean(candidate, other) >= self.candidate_min_separation for other in selected):
+            if all(self._euclidean(position, other) >= self.candidate_min_separation for other in selected_positions):
                 selected.append(candidate)
-            if len(selected) == self.candidate_queue_size:
+                selected_positions.append(position)
+            if len(selected) == target_size:
                 break
-        if len(selected) < self.candidate_queue_size:
+        if len(selected) < target_size:
             for index in order:
-                candidate = score_points[int(index)]
-                if not evaluations[int(index)]["valid"]:
+                item = evaluations[int(index)]
+                position = score_points[int(index)]
+                candidate = item["requested"] if self.candidate_execution == "requested" else position
+                if not item["valid"]:
                     continue
                 if candidate not in selected:
                     selected.append(candidate)
-                if len(selected) == self.candidate_queue_size:
+                    selected_positions.append(position)
+                if len(selected) == target_size:
                     break
         if not selected:
             selected.append(self._uniform_candidate())
@@ -645,6 +659,7 @@ class CNNRRTStar3D(RRTStar):
         first_success_step = None
         while not self.stop_func(step, first_success_step, self.max_sample_step):
             step += 1
+            self._current_step = step
             self._steps_since_goal_progress += 1
             random_node = self._generate_random_node()
             if random_node.current in self._tree:

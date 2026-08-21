@@ -367,6 +367,31 @@ python 3D/run_v6_candidate_set_ablation_3d.py `
 
 The full V6-0--V6-5 definition, resume command, and isolated smoke-test command
 are documented in `3D/V6_CANDIDATE_SET_ABLATION.md`.
+
+## V7 planner-aligned ablation
+
+V7 addresses the V6 queue-staleness result. The benchmark option
+`--cnn-candidate-execution queue|requested|immediate` controls whether projected
+points are retained, original targets are re-steered against the live tree, or
+only the current top-ranked extension is executed.
+The V7 dataset additionally schedules snapshots before and after the first
+solution, and the V7 rankers test group-relative state, a composite ranking
+loss, dual phase heads, and a confidence-gated monotone physical residual.
+
+Run the complete screening experiment with:
+
+```powershell
+python 3D/run_v7_planner_aligned_ablation_3d.py `
+  --dataset-workers 6 `
+  --planner-workers 6 `
+  --device auto `
+  --test-stop-policy first `
+  --test-runs 1 `
+  --execute
+```
+
+Definitions, output locations, resume behaviour, and the fixed-budget
+confirmation command are documented in `3D/V7_PLANNER_ALIGNED_ABLATION.md`.
 Use `--test-stop-policy first --test-runs 1` for inexpensive first-solution
 screening, then `--variants v60 BEST_VARIANT --test-stop-policy budget` for the
 formal fixed-600 confirmation. Screening and confirmation outputs are isolated

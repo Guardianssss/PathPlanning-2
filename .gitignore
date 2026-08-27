@@ -18,5 +18,10 @@ wind_data_2d/
 3D/fluent_batch/
 kms/
 models/
+# The selected production baseline is small and must remain reproducible.
+!3D/models/
+3D/models/*
+!3D/models/optimized_v73/
+!3D/models/optimized_v73/**
 pic/
 wenzhang/

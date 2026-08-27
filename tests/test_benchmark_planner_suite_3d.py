@@ -21,6 +21,22 @@ SUITE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = SUITE
 SPEC.loader.exec_module(SUITE)
 
+FINAL_TREE_SPEC = importlib.util.spec_from_file_location(
+    "run_final_tree_ablation_3d",
+    ROOT / "3D" / "run_final_tree_ablation_3d.py",
+)
+FINAL_TREE = importlib.util.module_from_spec(FINAL_TREE_SPEC)
+sys.modules[FINAL_TREE_SPEC.name] = FINAL_TREE
+FINAL_TREE_SPEC.loader.exec_module(FINAL_TREE)
+
+COMPLETE_SPEC = importlib.util.spec_from_file_location(
+    "run_complete_component_ablation_3d",
+    ROOT / "3D" / "run_complete_component_ablation_3d.py",
+)
+COMPLETE = importlib.util.module_from_spec(COMPLETE_SPEC)
+sys.modules[COMPLETE_SPEC.name] = COMPLETE
+COMPLETE_SPEC.loader.exec_module(COMPLETE)
+
 from python_motion_planning.common import Grid  # noqa: E402
 from python_motion_planning.common.wind.uav_energy_3d import (  # noqa: E402
     DEFAULT_UAV_ENERGY_MODEL_3D,
@@ -45,6 +61,15 @@ def test_registry_contains_geometric_physics_and_learned_controls():
         "rrt_connect",
         "rrt_star",
         "informed_rrt_star",
+        "bidirectional_rrt_star",
+        "heuristic_bidirectional_rrt_star",
+        "rrt_star_smart",
+        "rrt_sharp",
+        "sorrt_star",
+        "bit_star",
+        "vfrrt",
+        "vfrrt_legacy",
+        "trrt",
         "neural_rrt_star",
         "apf_rrt_star",
         "rrt_star_tangent",
@@ -52,23 +77,90 @@ def test_registry_contains_geometric_physics_and_learned_controls():
         "energy_frontier_rrt_star",
         "wind_cone_rrt_star",
         "cnn_rrt_star",
+        "cnn_rrt_star_legacy_residual",
         "cnn_rrt_star_random_rank",
         "cnn_rrt_star_no_queue",
         "cnn_rrt_star_no_frontier",
+        "cnn_rrt_star_global_pool",
         "cnn_rrt_star_no_stagnation",
         "cnn_rrt_star_no_wind",
+        "cnn_rrt_star_no_wind_legacy_residual",
+        "cnn_rrt_star_physics_only",
+        "cnn_rrt_star_neural_only",
+        "cnn_rrt_star_mask_local_wind",
+        "cnn_rrt_star_no_energy_parent",
+        "cnn_rrt_star_no_rewire",
+        "cnn_rrt_star_no_parent_no_rewire",
         "energy_astar",
     }
     assert set(SUITE.PLANNERS) == expected
+
+
+def test_final_tree_ablation_is_paired_2x2_and_dual_snapshot():
+    assert FINAL_TREE.PLANNERS == (
+        "cnn_rrt_star",
+        "cnn_rrt_star_no_energy_parent",
+        "cnn_rrt_star_no_rewire",
+        "cnn_rrt_star_no_parent_no_rewire",
+    )
+    args = FINAL_TREE.parse_args([])
+    command = [str(item) for item in FINAL_TREE.benchmark_command(args, audit_only=False)]
+    assert command[command.index("--stop-policy") + 1] == "budget"
+    assert command[command.index("--sample-steps") + 1] == "600"
+    assert command[command.index("--cnn-rate") + 1] == "0.80"
+    assert command[command.index("--global-rate") + 1] == "0.15"
+    assert "--first-snapshot-output" in command
+    assert "cnn_rrt_star_legacy_residual" not in command
+
+
+def test_production_keeps_prefilter_but_has_no_final_physics_ranker(monkeypatch):
+    captured = []
+
+    def fake_cnn(**kwargs):
+        captured.append(kwargs)
+        return kwargs
+
+    monkeypatch.setattr(SUITE, "CNNRRTStar3D", fake_cnn)
+    args = SUITE.parse_args([])
+    args.model = "ranker.pt"
+    args.cnn_prefilter_model = "prefilter.pt"
+    SUITE.make_planner(
+        "cnn_rrt_star", make_map(),
+        (1, 1, 1), (7, 7, 7), args, run_seed=42,
+    )
+    planner_args = captured[0]
+    assert planner_args["model_path"] is None
+    assert planner_args["runtime_ranker_score_mode"] is None
+    assert planner_args["prefilter_model_path"] == "prefilter.pt"
+    assert planner_args["explicit_physics_ranking"] is False
     assert SUITE.PLANNERS["energy_rrt_star"].objective == "energy"
     assert SUITE.PLANNERS["cnn_rrt_star"].requires_model
+
+
+def test_complete_ablation_covers_old_and_new_controls_with_one_dual_snapshot():
+    expected = {
+        "cnn_rrt_star", "energy_rrt_star", "energy_frontier_rrt_star",
+        "cnn_rrt_star_random_rank", "cnn_rrt_star_no_stagnation",
+        "cnn_rrt_star_no_queue", "cnn_rrt_star_no_wind",
+        "cnn_rrt_star_no_energy_parent",
+        "cnn_rrt_star_no_rewire", "cnn_rrt_star_no_parent_no_rewire",
+    }
+    assert set(COMPLETE.PLANNERS) == expected
+    args = COMPLETE.parse_args([])
+    _, _, selected = COMPLETE.model_paths(args)
+    command = [str(item) for item in COMPLETE.formal_command(args, selected)]
+    assert command[command.index("--stop-policy") + 1] == "budget"
+    assert command[command.index("--runs") + 1] == "1"
+    assert command[command.index("--sample-steps") + 1] == "600"
+    assert "--first-snapshot-output" in command
+    assert "cnn_rrt_star_legacy_residual" not in command
 
 
 def test_auto_model_resolution_selects_current_12_channel_checkpoint():
     resolved = SUITE.resolve_model_path(
         "auto", ROOT / "models", required_masked_channels=()
     )
-    assert resolved.name == "patch_cnn_3d_u258_quality_p9_seed42.pt"
+    assert resolved == ROOT / "3D" / "models" / "optimized_v73" / "ranker_v73.pt"
 
 
 def test_fast_ablation_defaults_use_one_random_run():
@@ -152,19 +244,24 @@ def test_ablation_factory_changes_one_mechanism_at_a_time(monkeypatch):
         "cnn_rrt_star_random_rank",
         "cnn_rrt_star_no_queue",
         "cnn_rrt_star_no_frontier",
+        "cnn_rrt_star_global_pool",
         "cnn_rrt_star_no_stagnation",
         "cnn_rrt_star_no_wind",
+        "cnn_rrt_star_mask_local_wind",
     )
     for name in variants:
         SUITE.make_planner(name, map_, (1, 1, 1), (7, 7, 7), args, run_seed=23)
 
-    random_rank, no_queue, no_frontier, no_stagnation, no_wind = captured
+    (
+        random_rank, no_queue, no_frontier, global_pool,
+        no_stagnation, no_wind, masked_local_wind,
+    ) = captured
     assert random_rank["ranking_mode"] == "random"
     assert random_rank["ranking_seed"] == 23
     assert no_queue["candidate_queue_size"] == 1
     assert no_frontier["frontier_rate"] == 0.0
     assert no_frontier["cnn_rate"] == pytest.approx(
-        args.cnn_rate + args.frontier_rate
+        args.cnn_rate + args.cnn_direct_frontier_rate
     )
     assert no_frontier["global_rate"] == args.global_rate
     assert no_frontier["stagnation_global_rate"] == args.stagnation_global_rate
@@ -175,7 +272,73 @@ def test_ablation_factory_changes_one_mechanism_at_a_time(monkeypatch):
         + no_frontier["global_rate"]
     ) == pytest.approx(1.0)
     assert no_stagnation["stagnation_global_rate"] == args.global_rate
-    assert no_wind["model_path"] == "no_wind.pt"
+    assert no_wind["model_path"] == "full.pt"
+    assert set(no_wind["runtime_masked_channels"]) == set(SUITE.NO_WIND_CHANNELS)
+    assert set(no_wind["runtime_masked_state_features"]) == set(
+        SUITE.STRICT_NO_WIND_STATE_FEATURES
+    )
+    assert global_pool["candidate_pool_mode"] == "global"
+    assert set(masked_local_wind["runtime_masked_channels"]) == {
+        "wind_x", "wind_y", "wind_z", "wind_goal_alignment",
+    }
+
+
+def test_p0_factory_isolates_tree_and_ranker_components(monkeypatch):
+    captured = []
+
+    def fake_cnn(**kwargs):
+        captured.append(kwargs)
+        return kwargs
+
+    monkeypatch.setattr(SUITE, "CNNRRTStar3D", fake_cnn)
+    args = SUITE.parse_args([])
+    args.model = "full.pt"
+    args.neural_only_model = "neural_only.pt"
+    map_ = make_map()
+    variants = (
+        "cnn_rrt_star",
+        "cnn_rrt_star_legacy_residual",
+        "cnn_rrt_star_no_energy_parent",
+        "cnn_rrt_star_no_rewire",
+        "cnn_rrt_star_no_parent_no_rewire",
+        "cnn_rrt_star_physics_only",
+        "cnn_rrt_star_neural_only",
+    )
+    for name in variants:
+        SUITE.make_planner(name, map_, (1, 1, 1), (7, 7, 7), args, run_seed=23)
+
+    production, legacy, no_parent, no_rewire, neither, physics_only, neural_only = captured
+    assert production["model_path"] is None
+    assert production["runtime_ranker_score_mode"] is None
+    assert not production["explicit_physics_ranking"]
+    assert legacy["runtime_ranker_score_mode"] == "full"
+    assert not no_parent["energy_parent_selection"]
+    assert no_parent["energy_rewiring"]
+    assert not no_parent["explicit_physics_ranking"]
+    assert no_rewire["energy_parent_selection"]
+    assert not no_rewire["energy_rewiring"]
+    assert not neither["energy_parent_selection"]
+    assert not neither["energy_rewiring"]
+    assert physics_only["model_path"] == "full.pt"
+    assert physics_only["runtime_ranker_score_mode"] == "physics_only"
+    assert physics_only["explicit_physics_ranking"]
+    assert neural_only["model_path"] == "neural_only.pt"
+    assert neural_only["runtime_ranker_score_mode"] == "neural_only"
+    assert neural_only["explicit_physics_ranking"]
+
+
+def test_production_cnn_sampling_defaults_are_true_5_80_15():
+    args = SUITE.parse_args([])
+    assert args.goal_rate == pytest.approx(0.05)
+    assert args.cnn_rate == pytest.approx(0.80)
+    assert args.cnn_direct_frontier_rate == pytest.approx(0.0)
+    assert args.global_rate == pytest.approx(0.15)
+    assert (
+        args.goal_rate
+        + args.cnn_rate
+        + args.cnn_direct_frontier_rate
+        + args.global_rate
+    ) == pytest.approx(1.0)
 
 
 def test_energy_rrt_star_uses_shared_directed_edge_cost():

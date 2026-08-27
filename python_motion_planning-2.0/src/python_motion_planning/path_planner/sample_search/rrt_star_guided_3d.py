@@ -90,7 +90,10 @@ class InformedRRTStar3D(RRTStar):
             point = self._informed_candidate(float(self._tree[self.goal].g))
             if point is not None:
                 return Node(point, None, 0, 0)
-        return super()._generate_random_node()
+        # Do not call RRT._generate_random_node() here: it would perform a
+        # second independent goal-bias draw.  This single-draw fallback is
+        # exactly ordinary RRT* sampling before the first solution.
+        return self._generate_uniform_node()
 
 
 class NeuralRRTStar3D(CNNRRTStar3D):

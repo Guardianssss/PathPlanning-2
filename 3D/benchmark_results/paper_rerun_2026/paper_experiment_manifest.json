@@ -111,19 +111,20 @@
       "family": "fixed_budget",
       "label": "b300",
       "planners": [
-        "energy_rrt_star",
-        "energy_frontier_rrt_star",
+        "informed_rrt_star",
+        "rrt_sharp",
+        "vfrrt",
         "wind_cone_rrt_star",
         "cnn_rrt_star"
       ],
-      "model": "models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+      "model": "3D/models/optimized_v73/ranker_v73.pt",
       "output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\paper_rerun_2026\\fixed_budget__b300.csv",
       "workers": 6,
       "timing_evidence_valid": false,
-      "estimated_seconds": 2494.8,
+      "estimated_seconds": 3051.6,
       "estimated_range_seconds": [
-        1746.4,
-        3617.5
+        2136.1,
+        4424.8
       ],
       "estimate_source": "本机历史 runs CSV 中位数；1/2--4/5+ 进程效率分别按 100%/78%/55% 保守估计",
       "command": [
@@ -133,10 +134,11 @@
         "3D/benchmark_results/test_maps_30.txt",
         "--one-wind-per-map",
         "--model",
-        "models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+        "3D/models/optimized_v73/ranker_v73.pt",
         "--planners",
-        "energy_rrt_star",
-        "energy_frontier_rrt_star",
+        "informed_rrt_star",
+        "rrt_sharp",
+        "vfrrt",
         "wind_cone_rrt_star",
         "cnn_rrt_star",
         "--reference",
@@ -157,6 +159,12 @@
         "42",
         "--bootstrap-samples",
         "10000",
+        "--cnn-rate",
+        "0.80",
+        "--cnn-direct-frontier-rate",
+        "0.0",
+        "--global-rate",
+        "0.15",
         "--output",
         "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\paper_rerun_2026\\fixed_budget__b300.csv",
         "--sample-steps",
@@ -164,40 +172,26 @@
         "--stop-policy",
         "budget"
       ],
-      "attempts_per_planner": {
-        "energy_rrt_star": 270,
-        "energy_frontier_rrt_star": 270,
-        "wind_cone_rrt_star": 270,
-        "cnn_rrt_star": 270
-      },
-      "git_commit": "ddb9494710e5037c95d185f67d87b868f728e6d6",
-      "source_sha256": {
-        "3D\\benchmark_planner_suite_3d.py": "fd0208f75af7cb0bdf55137fc03a2a881779bb9672d0935f3300bd81b0b0d804",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star.py": "ede9ddda8f6e3c8ec00e59b2b44d14573dc25123a951d2d8c8af74ef4bd45f54",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_cnn_3d.py": "3e3ee4db2d3d5eb1f1b06696067f4e74d6c9a1bbdf6900904a5a90c2872ef15c",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_wind_cone_3d.py": "4761b1915b32d0c7f2d9aa9ac524ff50e63c93cb3c96acf93da9ae2f24aff4db",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\nn_sampling_patch_3d.py": "768394398135080d4391b61fcf52002c67df7921cdcc5d7c2b451959d27e0bcb",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\common\\wind\\uav_energy_3d.py": "aa0e5c7a484fec324d1b2e6293f932a503384911dc4384d3905ebfef02921aa9"
-      },
-      "validated": true
+      "validated": false
     },
     {
       "family": "fixed_budget",
       "label": "b600",
       "planners": [
-        "energy_rrt_star",
-        "energy_frontier_rrt_star",
+        "informed_rrt_star",
+        "rrt_sharp",
+        "vfrrt",
         "wind_cone_rrt_star",
         "cnn_rrt_star"
       ],
-      "model": "models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+      "model": "3D/models/optimized_v73/ranker_v73.pt",
       "output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\paper_rerun_2026\\fixed_budget__b600.csv",
       "workers": 6,
       "timing_evidence_valid": false,
-      "estimated_seconds": 5411.8,
+      "estimated_seconds": 6900.5,
       "estimated_range_seconds": [
-        3788.3,
-        7847.2
+        4830.4,
+        10005.8
       ],
       "estimate_source": "本机历史 runs CSV 中位数；1/2--4/5+ 进程效率分别按 100%/78%/55% 保守估计",
       "command": [
@@ -207,10 +201,11 @@
         "3D/benchmark_results/test_maps_30.txt",
         "--one-wind-per-map",
         "--model",
-        "models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+        "3D/models/optimized_v73/ranker_v73.pt",
         "--planners",
-        "energy_rrt_star",
-        "energy_frontier_rrt_star",
+        "informed_rrt_star",
+        "rrt_sharp",
+        "vfrrt",
         "wind_cone_rrt_star",
         "cnn_rrt_star",
         "--reference",
@@ -231,6 +226,12 @@
         "42",
         "--bootstrap-samples",
         "10000",
+        "--cnn-rate",
+        "0.80",
+        "--cnn-direct-frontier-rate",
+        "0.0",
+        "--global-rate",
+        "0.15",
         "--output",
         "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\paper_rerun_2026\\fixed_budget__b600.csv",
         "--sample-steps",
@@ -238,40 +239,26 @@
         "--stop-policy",
         "budget"
       ],
-      "attempts_per_planner": {
-        "energy_rrt_star": 270,
-        "energy_frontier_rrt_star": 270,
-        "wind_cone_rrt_star": 270,
-        "cnn_rrt_star": 270
-      },
-      "git_commit": "ddb9494710e5037c95d185f67d87b868f728e6d6",
-      "source_sha256": {
-        "3D\\benchmark_planner_suite_3d.py": "fd0208f75af7cb0bdf55137fc03a2a881779bb9672d0935f3300bd81b0b0d804",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star.py": "ede9ddda8f6e3c8ec00e59b2b44d14573dc25123a951d2d8c8af74ef4bd45f54",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_cnn_3d.py": "3e3ee4db2d3d5eb1f1b06696067f4e74d6c9a1bbdf6900904a5a90c2872ef15c",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_wind_cone_3d.py": "4761b1915b32d0c7f2d9aa9ac524ff50e63c93cb3c96acf93da9ae2f24aff4db",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\nn_sampling_patch_3d.py": "768394398135080d4391b61fcf52002c67df7921cdcc5d7c2b451959d27e0bcb",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\common\\wind\\uav_energy_3d.py": "aa0e5c7a484fec324d1b2e6293f932a503384911dc4384d3905ebfef02921aa9"
-      },
-      "validated": true
+      "validated": false
     },
     {
       "family": "fixed_budget",
       "label": "b1000",
       "planners": [
-        "energy_rrt_star",
-        "energy_frontier_rrt_star",
+        "informed_rrt_star",
+        "rrt_sharp",
+        "vfrrt",
         "wind_cone_rrt_star",
         "cnn_rrt_star"
       ],
-      "model": "models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+      "model": "3D/models/optimized_v73/ranker_v73.pt",
       "output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\paper_rerun_2026\\fixed_budget__b1000.csv",
       "workers": 6,
       "timing_evidence_valid": false,
-      "estimated_seconds": 10010.2,
+      "estimated_seconds": 12849.4,
       "estimated_range_seconds": [
-        7007.1,
-        14514.7
+        8994.6,
+        18631.6
       ],
       "estimate_source": "本机历史 runs CSV 中位数；1/2--4/5+ 进程效率分别按 100%/78%/55% 保守估计",
       "command": [
@@ -281,10 +268,11 @@
         "3D/benchmark_results/test_maps_30.txt",
         "--one-wind-per-map",
         "--model",
-        "models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+        "3D/models/optimized_v73/ranker_v73.pt",
         "--planners",
-        "energy_rrt_star",
-        "energy_frontier_rrt_star",
+        "informed_rrt_star",
+        "rrt_sharp",
+        "vfrrt",
         "wind_cone_rrt_star",
         "cnn_rrt_star",
         "--reference",
@@ -305,6 +293,12 @@
         "42",
         "--bootstrap-samples",
         "10000",
+        "--cnn-rate",
+        "0.80",
+        "--cnn-direct-frontier-rate",
+        "0.0",
+        "--global-rate",
+        "0.15",
         "--output",
         "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\paper_rerun_2026\\fixed_budget__b1000.csv",
         "--sample-steps",
@@ -312,22 +306,7 @@
         "--stop-policy",
         "budget"
       ],
-      "attempts_per_planner": {
-        "energy_rrt_star": 270,
-        "energy_frontier_rrt_star": 270,
-        "wind_cone_rrt_star": 270,
-        "cnn_rrt_star": 270
-      },
-      "git_commit": "ddb9494710e5037c95d185f67d87b868f728e6d6",
-      "source_sha256": {
-        "3D\\benchmark_planner_suite_3d.py": "fd0208f75af7cb0bdf55137fc03a2a881779bb9672d0935f3300bd81b0b0d804",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star.py": "ede9ddda8f6e3c8ec00e59b2b44d14573dc25123a951d2d8c8af74ef4bd45f54",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_cnn_3d.py": "3e3ee4db2d3d5eb1f1b06696067f4e74d6c9a1bbdf6900904a5a90c2872ef15c",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_wind_cone_3d.py": "4761b1915b32d0c7f2d9aa9ac524ff50e63c93cb3c96acf93da9ae2f24aff4db",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\nn_sampling_patch_3d.py": "768394398135080d4391b61fcf52002c67df7921cdcc5d7c2b451959d27e0bcb",
-        "python_motion_planning-2.0\\src\\python_motion_planning\\common\\wind\\uav_energy_3d.py": "aa0e5c7a484fec324d1b2e6293f932a503384911dc4384d3905ebfef02921aa9"
-      },
-      "validated": true
+      "validated": false
     },
     {
       "family": "patch_size",
@@ -1155,6 +1134,19 @@
         "r075"
       ],
       "execute": true,
+      "validate_only": false
+    },
+    {
+      "timestamp_utc": "2026-08-25T05:19:35.534723+00:00",
+      "experiments": [
+        "fixed_budget"
+      ],
+      "jobs": [
+        "b300",
+        "b600",
+        "b1000"
+      ],
+      "execute": false,
       "validate_only": false
     }
   ]

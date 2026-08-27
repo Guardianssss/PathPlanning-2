@@ -93,6 +93,31 @@ def generate_sg_pair(map_: Grid, rng: np.random.RandomState,
 
 PLANNER_LABELS = {"rrt": "RRT*", "cnn": "CNN-RRT*", "astar": "A*", "teacher": "能耗 Dijkstra 教师"}
 
+DETAILED_TIMING_METRICS = (
+    "full_feature_build_time", "candidate_generation_time",
+    "candidate_projection_time", "candidate_nearest_search_time",
+    "candidate_near_search_time", "candidate_selection_time",
+    "ranker_inference_time", "sampling_time", "main_nearest_search_time",
+    "steer_time", "initial_collision_time", "near_search_time",
+    "parent_selection_time", "tree_insertion_time", "rewiring_time",
+    "cost_propagation_time", "goal_connection_time", "collision_check_time",
+    "energy_evaluation_time", "candidate_refill_count", "collision_check_count",
+    "energy_evaluation_count", "near_node_count", "parent_candidate_count",
+    "rewire_candidate_count", "successful_rewire_count", "cost_propagation_count",
+)
+
+PATH_QUALITY_METRICS = (
+    "energy", "length", "min_clearance", "mean_clearance", "total_turn_deg",
+    "max_turn_deg", "turn_count", "cumulative_climb", "cumulative_descent",
+    "max_climb_angle_deg", "flight_time", "aerodynamic_energy", "climb_energy",
+    "descent_energy", "headwind_exposure", "crosswind_exposure", "raw_waypoints",
+    "simplified_waypoints",
+)
+
+FIRST_SOLUTION_METRICS = tuple(
+    f"first_solution_{metric}" for metric in PATH_QUALITY_METRICS
+) + ("first_solution_expanded_nodes",)
+
 PATH_METRICS = (
     "energy", "length", "search_time", "first_solution_time", "expanded_nodes",
     "min_clearance", "mean_clearance", "total_turn_deg", "max_turn_deg",
@@ -103,7 +128,7 @@ PATH_METRICS = (
     "cnn_inference_calls", "cnn_inference_time", "feature_extraction_time",
     "prefilter_inference_time", "candidate_projection_count",
     "stagnation_event_count", "stagnation_active_steps",
-)
+) + FIRST_SOLUTION_METRICS + DETAILED_TIMING_METRICS
 
 MAIN_TABLE_METRICS = (
     "energy", "length", "search_time", "first_solution_time", "expanded_nodes", "min_clearance",
@@ -199,7 +224,7 @@ def _run_planner(
         "planner": planner_name, "run": run_index, "seed": run_seed,
         "success": bool(info.get("success")),
         "init_time": init_time, "search_time": search_time,
-        "first_solution_time": search_time if info.get("success") else float("nan"),
+        "first_solution_time": info.get("first_solution_time", float("nan")),
         "total_time": init_time + search_time,
         "expanded_nodes": len(info.get("expand", {})),
         "first_success_step": info.get("first_success_step", float("nan")),
@@ -210,8 +235,21 @@ def _run_planner(
         "stagnation_event_count": getattr(planner, "stagnation_event_count", 0),
         "stagnation_active_steps": getattr(planner, "stagnation_active_steps", 0),
     }
+    for metric in DETAILED_TIMING_METRICS:
+        record[metric] = getattr(planner, metric, 0)
     if record["success"]:
         record.update(_path_metrics(raw, map_, clearance_field))
+        first_path = info.get("first_solution_path")
+        if first_path:
+            record.update({
+                f"first_solution_{metric}": value
+                for metric, value in _path_metrics(
+                    first_path, map_, clearance_field
+                ).items()
+            })
+            record["first_solution_expanded_nodes"] = info.get(
+                "first_solution_expanded_nodes", float("nan")
+            )
     return record
 
 
@@ -245,7 +283,7 @@ def run_one(map_, start, goal, model_path, rrt_steps, cnn_steps, clearance_field
         "rrt": lambda: RRTStar(map_=map_, start=start, goal=goal, max_sample_step=rrt_steps),
         "cnn": lambda: CNNRRTStar3D(
             model_path=model_path, n_candidates=30, candidate_queue_size=6,
-            cnn_rate=0.60, frontier_rate=0.20, global_rate=0.15, stagnation_steps=100,
+            cnn_rate=0.80, frontier_rate=0.0, global_rate=0.15, stagnation_steps=100,
             stagnation_global_rate=0.30, map_=map_, start=start, goal=goal,
             max_sample_step=cnn_steps,
         ),

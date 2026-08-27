@@ -14,7 +14,7 @@ List experiment types, sub-jobs, and runtime estimates::
 Run only the optimality bound and fixed-budget convergence::
 
     python 3D/run_paper_experiments_3d.py \
-      --experiments optimality fixed_budget --execute
+      --experiments optimality fixed_budget --workers 6 --overwrite --execute
 
 Run deterministic patch-size sensitivity from scratch::
 
@@ -49,7 +49,7 @@ from tqdm.auto import tqdm
 ROOT = Path(__file__).resolve().parent.parent
 BENCHMARK = ROOT / "3D" / "benchmark_planner_suite_3d.py"
 MAP_LIST = "3D/benchmark_results/test_maps_30.txt"
-PRIMARY_MODEL = "models/patch_cnn_3d_u258_quality_p9_seed42.pt"
+PRIMARY_MODEL = "3D/models/optimized_v73/ranker_v73.pt"
 PAPER_BUDGETS = (300, 600, 1000)
 MAX_PAPER_BUDGET = max(PAPER_BUDGETS)
 PATCH_SIZE_BUDGET = 600
@@ -60,11 +60,11 @@ TIMING_SENSITIVE_FAMILIES = {"patch_size"}
 EXPERIMENT_INFO = {
     "fixed_budget": (
         "固定预算收敛",
-        "300/600/1000 次预算下比较 Energy/Frontier/Wind-Cone/CNN-RRT*。",
+        "300/600/1000 次预算下比较 Informed RRT*/RRT#/Energy-Goal VFRRT/Wind-Cone/CNN-RRT*。",
     ),
     "optimality": (
         "能量边界",
-        "比较 Energy A* 最优边界与四种采样规划器。",
+        "比较 Energy A* 最优边界与五种同类采样规划器。",
     ),
     "representative_paths": (
         "代表路径",
@@ -102,7 +102,15 @@ class RuntimeEstimate:
 
 
 def jobs() -> list[Job]:
-    core = (
+    comparison_core = (
+        "energy_astar",
+        "informed_rrt_star",
+        "rrt_sharp",
+        "vfrrt",
+        "wind_cone_rrt_star",
+        "cnn_rrt_star",
+    )
+    representative_core = (
         "energy_astar",
         "energy_rrt_star",
         "energy_frontier_rrt_star",
@@ -113,14 +121,14 @@ def jobs() -> list[Job]:
         Job(
             "optimality",
             "energy_bound",
-            core,
+            comparison_core,
             "cnn_rrt_star",
             ("--sample-steps", str(MAX_PAPER_BUDGET), "--stop-policy", "budget"),
         ),
         Job(
             "representative_paths",
             "path_archive",
-            core,
+            representative_core,
             "cnn_rrt_star",
             ("--sample-steps", str(MAX_PAPER_BUDGET), "--stop-policy", "budget"),
             save_paths=True,
@@ -132,8 +140,9 @@ def jobs() -> list[Job]:
                 "fixed_budget",
                 f"b{budget}",
                 (
-                    "energy_rrt_star",
-                    "energy_frontier_rrt_star",
+                    "informed_rrt_star",
+                    "rrt_sharp",
+                    "vfrrt",
                     "wind_cone_rrt_star",
                     "cnn_rrt_star",
                 ),
@@ -167,6 +176,7 @@ def jobs() -> list[Job]:
                     "--sample-steps", str(CNN_RATE_BUDGET),
                     "--stop-policy", "budget",
                     "--cnn-rate", f"{cnn_rate:.2f}",
+                    "--cnn-direct-frontier-rate", "0.20",
                     "--global-rate", f"{global_rate:.2f}",
                     "--stagnation-global-rate", f"{global_rate + 0.15:.2f}",
                 ),
@@ -626,6 +636,9 @@ def main() -> int:
                         "--device", "cpu",
                         "--seed", str(args.seed),
                         "--bootstrap-samples", str(args.bootstrap_samples),
+                        "--cnn-rate", "0.80",
+                        "--cnn-direct-frontier-rate", "0.0",
+                        "--global-rate", "0.15",
                         "--output", str(output),
                         *job.extra,
                     ]

@@ -1,0 +1,28 @@
+﻿metric,planner,reference,n_maps,n_scenarios,analysis_unit,mean_paired_difference,matched_rank_biserial,wilcoxon_statistic,p_raw,p_holm
+energy,Informed RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,Bidirectional RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,Heuristic Bidirectional RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,RRT*-Smart,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,RRT#,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,SORRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,BIT*-ordered RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,VFRRT,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+energy,TRRT,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,Informed RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,Bidirectional RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,Heuristic Bidirectional RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,RRT*-Smart,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,RRT#,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,SORRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,BIT*-ordered RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,VFRRT,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,TRRT,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,Informed RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,Bidirectional RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,Heuristic Bidirectional RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,RRT*-Smart,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,RRT#,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,SORRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,BIT*-ordered RRT*,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,VFRRT,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,TRRT,RRT*,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0

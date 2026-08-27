@@ -1,9 +1,0 @@
-﻿metric,independent_map_n,test,statistic,p_value
-success,30,Friedman repeated-measures by map,nan,nan
-energy,30,Friedman repeated-measures by map,10.0,0.04042768199451279
-first_success_step,30,Friedman repeated-measures by map,30.916387959866277,3.184005659642381e-06
-expanded_nodes,30,Friedman repeated-measures by map,32.18090452261305,1.7569480774384777e-06
-total_time,30,Friedman repeated-measures by map,36.08000000000004,2.786085823951335e-07
-cnn_inference_time,30,Friedman repeated-measures by map,21.786666666666747,0.0002209983518228098
-prefilter_inference_time,30,Friedman repeated-measures by map,21.093333333333362,0.00030345723252619055
-candidate_projection_count,30,Friedman repeated-measures by map,23.726027397260303,9.06361280030187e-05

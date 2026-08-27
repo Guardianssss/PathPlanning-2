@@ -1,9 +1,0 @@
-building_dense_0009
-building_dense_0010
-building_dense_0011
-building_normal_0018
-building_normal_0024
-building_normal_0027
-building_sparse_0009
-building_sparse_0012
-building_sparse_0020

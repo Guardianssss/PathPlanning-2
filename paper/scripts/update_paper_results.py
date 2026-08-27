@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write compile-safe LaTeX result macros from validated benchmark CSV files.
 
-Existing main-benchmark values are read from the frozen 2026 main suite.  The
+Main-benchmark values are read from the merged Stage-2 comparison suite.  The
 generator stops when required rerun outputs are absent; it never inserts
 visible draft markers or synthetic fallback numbers into the manuscript.
 """
@@ -17,12 +17,15 @@ from result_cohorts import (
     FIXED_BUDGETS,
     FIXED_BUDGET_PLANNERS,
     fixed_budget_common_success_runs,
+    reused_energy_astar_fixed_budget_common_scenarios,
+    reused_energy_astar_fixed_budget_summary,
 )
 
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "3D" / "benchmark_results"
 RERUN = RESULTS / "paper_rerun_2026"
+STAGE2 = RESULTS / "stage2_new_comparisons"
 OUTPUT = ROOT / "paper" / "generated" / "results-zh.tex"
 
 
@@ -64,17 +67,21 @@ def command(name: str, value: str) -> str:
 
 
 def main() -> int:
-    summary = pd.read_csv(RESULTS / "planner_suite_summary.csv").set_index("planner")
-    scenarios = pd.read_csv(RESULTS / "planner_suite.csv")
+    summary = pd.read_csv(STAGE2 / "stage2_combined_main_summary.csv").set_index("planner")
+    scenarios = pd.read_csv(STAGE2 / "stage2_combined_main.csv")
     required = {
         "distance_astar", "rrt_star", "energy_rrt_star",
-        "energy_frontier_rrt_star", "cnn_rrt_star",
+        "energy_frontier_rrt_star", "heuristic_bidirectional_rrt_star",
+        "rrt_sharp", "vfrrt", "cnn_rrt_star",
     }
     if not required.issubset(summary.index):
         raise ValueError("Frozen main summary is missing a required planner")
     cnn = summary.loc["cnn_rrt_star"]
     rrt = summary.loc["rrt_star"]
     frontier = summary.loc["energy_frontier_rrt_star"]
+    vfrrt = summary.loc["vfrrt"]
+    heuristic_birrt = summary.loc["heuristic_bidirectional_rrt_star"]
+    distance_astar = summary.loc["distance_astar"]
     values = {
         "TrainScenarioCount": "1080",
         "ValidationScenarioCount": "360",
@@ -94,6 +101,16 @@ def main() -> int:
         "MainRRTLength": fmt(rrt["length_mean"], 1),
         "MainCNNTime": fmt(cnn["search_time_mean"], 2),
         "MainRRTTime": fmt(rrt["search_time_mean"], 2),
+        "MainFrontierTime": fmt(frontier["search_time_mean"], 2),
+        "MainVFRRTTime": fmt(vfrrt["search_time_mean"], 2),
+        "MainHeuristicBiRRTTime": fmt(heuristic_birrt["search_time_mean"], 2),
+        "MainDistanceAStarTime": fmt(distance_astar["search_time_mean"], 2),
+        "MainCNNTimeReductionVsDistanceAStar": fmt(
+            100.0 * (
+                distance_astar["search_time_mean"] - cnn["search_time_mean"]
+            ) / distance_astar["search_time_mean"],
+            1,
+        ),
         "MainCNNNodes": fmt(cnn["expanded_nodes_mean"], 1),
         "MainRRTNodes": fmt(rrt["expanded_nodes_mean"], 1),
         "MainCNNEnergyReductionVsRRT": fmt(paired_reduction(scenarios, "rrt_star", "energy"), 1),
@@ -102,6 +119,8 @@ def main() -> int:
         "MainCNNTimeIncreaseVsRRT": fmt(-paired_reduction(scenarios, "rrt_star", "search_time"), 1),
         "MainCNNEnergyReductionVsFrontier": fmt(paired_reduction(scenarios, "energy_frontier_rrt_star", "energy"), 1),
         "MainCNNLengthReductionVsFrontier": fmt(paired_reduction(scenarios, "energy_frontier_rrt_star", "length"), 1),
+        "MainCNNEnergyReductionVsVFRRT": fmt(paired_reduction(scenarios, "vfrrt", "energy"), 1),
+        "MainCNNLengthReductionVsVFRRT": fmt(paired_reduction(scenarios, "vfrrt", "length"), 1),
     }
     pending = {
         "EnergyAStarMeanEnergy": "Energy A* mean energy",
@@ -113,38 +132,38 @@ def main() -> int:
         "BudgetOneThousandCNNEnergy": "budget=1000 CNN energy",
         "PatchBestSize": "patch-size optimum",
     }
-    # Populate only the simplest headline quantities after strict completeness checks.
-    optimality = "optimality__energy_bound"
-    if rerun_complete(
-        optimality,
-        {
-            "energy_astar": 90,
-            "energy_rrt_star": 270,
-            "energy_frontier_rrt_star": 270,
-            "wind_cone_rrt_star": 270,
-            "cnn_rrt_star": 270,
-        },
+    # Reuse the unchanged deterministic Energy A* row and current b1000 planners.
+    optimality_summary = reused_energy_astar_fixed_budget_summary(RERUN)
+    optimality_common = reused_energy_astar_fixed_budget_common_scenarios(RERUN)
+    energy_astar_reference = float(
+        optimality_summary.loc["energy_astar", "energy_mean"]
+    )
+    energy_astar = float(optimality_common.loc["energy_astar", "energy_mean"])
+    cnn_energy = float(optimality_common.loc["cnn_rrt_star", "energy_mean"])
+    values.update({
+        "EnergyAStarReferenceMeanEnergy": fmt(energy_astar_reference, 1),
+        "EnergyAStarMeanEnergy": fmt(energy_astar, 1),
+        "OptimalityCNNEnergy": fmt(cnn_energy, 1),
+        "OptimalityCommonScenarioCount": str(
+            int(optimality_common.loc["energy_astar", "n_scenarios"])
+        ),
+        "CNNOptimalityGap": fmt(100.0 * (cnn_energy - energy_astar) / energy_astar, 1),
+        "WindConeMeanEnergy": fmt(
+            optimality_summary.loc["wind_cone_rrt_star", "energy_mean"], 1,
+        ),
+    })
+    for key in (
+        "EnergyAStarMeanEnergy", "OptimalityCNNEnergy",
+        "CNNOptimalityGap", "WindConeMeanEnergy",
     ):
-        rerun_summary = pd.read_csv(RERUN / f"{optimality}_summary.csv").set_index("planner")
-        energy_astar = float(rerun_summary.loc["energy_astar", "energy_mean"])
-        cnn_energy = float(rerun_summary.loc["cnn_rrt_star", "energy_mean"])
-        values.update({
-            "EnergyAStarMeanEnergy": fmt(energy_astar, 1),
-            "OptimalityCNNEnergy": fmt(cnn_energy, 1),
-            "CNNOptimalityGap": fmt(100.0 * (cnn_energy - energy_astar) / energy_astar, 1),
-            "WindConeMeanEnergy": fmt(rerun_summary.loc["wind_cone_rrt_star", "energy_mean"], 1),
-        })
-        for key in (
-            "EnergyAStarMeanEnergy", "OptimalityCNNEnergy",
-            "CNNOptimalityGap", "WindConeMeanEnergy",
-        ):
-            pending.pop(key, None)
+        pending.pop(key, None)
     budget_macros = {
         300: "ThreeHundred", 600: "SixHundred", 1000: "OneThousand"
     }
     planner_macros = {
-        "energy_rrt_star": "EnergyRRTStar",
-        "energy_frontier_rrt_star": "EnergyFrontier",
+        "informed_rrt_star": "InformedRRTStar",
+        "rrt_sharp": "RRTSharp",
+        "vfrrt": "VFRRT",
         "wind_cone_rrt_star": "WindCone",
         "cnn_rrt_star": "CNN",
     }
@@ -152,8 +171,9 @@ def main() -> int:
     for budget in FIXED_BUDGETS:
         stem = f"fixed_budget__b{budget}"
         expected = {
-            "energy_rrt_star": 270,
-            "energy_frontier_rrt_star": 270,
+            "informed_rrt_star": 270,
+            "rrt_sharp": 270,
+            "vfrrt": 270,
             "wind_cone_rrt_star": 270,
             "cnn_rrt_star": 270,
         }
@@ -164,6 +184,12 @@ def main() -> int:
             prefix = planner_macros[planner]
             values[f"Budget{prefix}CommonRunCount"] = str(counts[planner])
             for budget in FIXED_BUDGETS:
+                summary = pd.read_csv(
+                    RERUN / f"fixed_budget__b{budget}_summary.csv"
+                ).set_index("planner")
+                values[
+                    f"Budget{budget_macros[budget]}{prefix}SuccessRate"
+                ] = fmt(100.0 * summary.loc[planner, "success_rate"], 1)
                 values[
                     f"Budget{budget_macros[budget]}{prefix}Energy"
                 ] = fmt(cohorts[(budget, planner)]["energy"].mean(), 1)

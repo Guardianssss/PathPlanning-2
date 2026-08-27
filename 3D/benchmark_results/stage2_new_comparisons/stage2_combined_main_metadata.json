@@ -1,0 +1,27 @@
+{
+  "note": "Frozen main-table controls were reused without rerunning. Old CNN records were replaced by the current CNN rerun. Timing across the frozen and rerun batches is descriptive because execution dates differ.",
+  "reference": "cnn_rrt_star",
+  "frozen_planners": [
+    "distance_astar",
+    "rrt",
+    "rrt_connect",
+    "rrt_star",
+    "energy_rrt_star",
+    "energy_frontier_rrt_star"
+  ],
+  "rerun_planners": [
+    "heuristic_bidirectional_rrt_star",
+    "rrt_sharp",
+    "vfrrt",
+    "cnn_rrt_star"
+  ],
+  "scenario_rows": 270,
+  "expected_attempts_per_stochastic_planner": 810,
+  "sources": {
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\planner_suite.csv": "18b89cf0eb2ab1b744e1a777b992e9afc031b69f5b8ab0b2246f5b522ae27e11",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_main_rerun.csv": "cc7236d628277ec9933fc7e213a7cb57c3ccf2db78643ee9b720158ccee68745",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\planner_suite_runs.csv": "97424bfd6056bed3949b8126ad9ffbac28016a4b99932ee111bf278e89f4eb77",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_main_rerun_runs.csv": "700cdc1a4a3bdfc935088efe015a5fbb16358aab509aa65b8d00150faac3a44b",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_main_rerun_metadata.json": "fe47def32389edb13722734fed19fb4d53b7d37c64d3f03be5b0d26150cea159"
+  }
+}

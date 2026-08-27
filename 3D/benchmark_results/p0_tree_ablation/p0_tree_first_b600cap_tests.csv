@@ -1,0 +1,10 @@
+﻿metric,planner,reference,n_maps,n_scenarios,analysis_unit,mean_paired_difference,matched_rank_biserial,wilcoxon_statistic,p_raw,p_holm
+energy,CNN-RRT* (No Energy Parent),CNN-RRT*,30,90,map mean (paired),101.68966294054353,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+energy,CNN-RRT* (No Rewire),CNN-RRT*,30,90,map mean (paired),6.9663365233793195,0.7591397849462366,56.0,0.00011058151721954346,0.00011058151721954346
+energy,CNN-RRT* (No Parent/No Rewire),CNN-RRT*,30,90,map mean (paired),217.80344594202978,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+length,CNN-RRT* (No Energy Parent),CNN-RRT*,30,90,map mean (paired),15.467060618968807,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+length,CNN-RRT* (No Rewire),CNN-RRT*,30,90,map mean (paired),-0.15973707938929257,-0.04516129032258064,222.0,0.8393927440047264,0.8393927440047264
+length,CNN-RRT* (No Parent/No Rewire),CNN-RRT*,30,90,map mean (paired),22.444211931248876,1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+search_time,CNN-RRT* (No Energy Parent),CNN-RRT*,30,90,map mean (paired),-0.8570611814789352,-1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+search_time,CNN-RRT* (No Rewire),CNN-RRT*,30,90,map mean (paired),-0.4201433429619538,-1.0,0.0,1.862645149230957e-09,5.587935447692871e-09
+search_time,CNN-RRT* (No Parent/No Rewire),CNN-RRT*,30,90,map mean (paired),-1.1261792059256954,-1.0,0.0,1.862645149230957e-09,5.587935447692871e-09

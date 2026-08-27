@@ -56,6 +56,8 @@ sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 sys.path.insert(0, str(PROJECT_ROOT / "3D"))
 
 from benchmark_rrt_vs_cnn import (  # noqa: E402
+    DETAILED_TIMING_METRICS,
+    PATH_QUALITY_METRICS,
     PATH_METRICS,
     _aggregate_runs,
     _path_metrics,
@@ -93,6 +95,17 @@ from python_motion_planning.path_planner.sample_search.rrt_star_guided_3d import
     InformedRRTStar3D,
     NeuralRRTStar3D,
 )
+from python_motion_planning.path_planner.sample_search.rrt_star_p0_3d import (  # noqa: E402
+    BITStar3D,
+    BidirectionalRRTStar3D,
+    HeuristicBidirectionalRRTStar3D,
+    LegacyVFRRT3D,
+    RRTSharp3D,
+    RRTStarSmart3D,
+    SORRTStar3D,
+    TRRT3D,
+    VFRRT3D,
+)
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
     NO_WIND_CHANNELS, load_patch_cnn_checkpoint,
 )
@@ -104,6 +117,11 @@ from python_motion_planning.path_planner.sample_search.rrt_star_tangent3D import
 )
 from python_motion_planning.path_planner.sample_search.rrt_star_wind_cone_3d import (  # noqa: E402
     WindConeRRTStar3D,
+)
+
+STRICT_NO_WIND_STATE_FEATURES = (
+    "parent_g_norm", "edge_energy_norm", "incumbent_energy_norm",
+    "rewire_gain_norm",
 )
 
 
@@ -263,6 +281,42 @@ PLANNERS: dict[str, PlannerDefinition] = {
     "informed_rrt_star": PlannerDefinition(
         "Informed RRT*", "sampling optimal", "length", "direct informed ellipsoid"
     ),
+    "bidirectional_rrt_star": PlannerDefinition(
+        "Bidirectional RRT*", "sampling optimal", "length",
+        "alternating RRT* trees + best collision-free bridge",
+    ),
+    "heuristic_bidirectional_rrt_star": PlannerDefinition(
+        "Heuristic Bidirectional RRT*", "sampling optimal", "length",
+        "bidirectional RRT* + start-goal prolate corridor",
+    ),
+    "rrt_star_smart": PlannerDefinition(
+        "RRT*-Smart", "sampling optimal", "length",
+        "incumbent-path beacon sampling + RRT* rewiring",
+    ),
+    "rrt_sharp": PlannerDefinition(
+        "RRT#", "sampling optimal", "length",
+        "one-step lookahead + priority-queue consistency repair",
+    ),
+    "sorrt_star": PlannerDefinition(
+        "SORRT*", "sampling optimal", "length",
+        "heuristic sample ordering + informed set",
+    ),
+    "bit_star": PlannerDefinition(
+        "BIT*-ordered RRT*", "sampling optimal", "length",
+        "admissible batch ordering + bounded incremental steering",
+    ),
+    "vfrrt": PlannerDefinition(
+        "Energy-Goal VFRRT", "sampling", "length",
+        "goal-progress-constrained wind + clearance field + global exploration",
+    ),
+    "vfrrt_legacy": PlannerDefinition(
+        "VFRRT (Legacy)", "sampling", "length",
+        "wind-only vector steering + global target mixture",
+    ),
+    "trrt": PlannerDefinition(
+        "TRRT", "sampling", "length",
+        "clearance/headwind transition test + RRT* rewiring",
+    ),
     "neural_rrt_star": PlannerDefinition(
         "Neural RRT*",
         "sampling optimal",
@@ -301,21 +355,28 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "CNN-RRT*",
         "sampling optimal",
         "energy",
-        "CNN + goal + frontier + global",
+        "V5A-0 ranked Top-8 shortlist + Top-6 queue + global fallback",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_legacy_residual": PlannerDefinition(
+        "CNN-RRT* (Legacy Learned Residual)",
+        "sampling optimal",
+        "energy",
+        "archived V7-3 physical score plus learned residual",
         requires_model=True,
     ),
     "cnn_rrt_star_random_rank": PlannerDefinition(
         "CNN-RRT* (Random-Rank)",
         "sampling optimal",
         "energy",
-        "random-ranked candidates + goal + frontier + global",
+        "randomized prefilter shortlist and final ordering + goal + global fallback",
         requires_model=True,
     ),
     "cnn_rrt_star_no_queue": PlannerDefinition(
         "CNN-RRT* (No-Queue)",
         "sampling optimal",
         "energy",
-        "CNN top-1 + goal + frontier + global",
+        "CNN top-1 without queue reuse + goal + global fallback",
         requires_model=True,
     ),
     "cnn_rrt_star_no_frontier": PlannerDefinition(
@@ -325,18 +386,71 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "frontier probability reallocated to CNN + goal + global",
         requires_model=True,
     ),
+    "cnn_rrt_star_global_pool": PlannerDefinition(
+        "CNN-RRT* (No Tree-Frontier Pool)",
+        "sampling optimal",
+        "energy",
+        "CNN-ranked globally uniform candidate pool + goal + global fallback",
+        requires_model=True,
+    ),
     "cnn_rrt_star_no_stagnation": PlannerDefinition(
         "CNN-RRT* (No-Stagnation)",
         "sampling optimal",
         "energy",
-        "CNN + goal + frontier + fixed global rate",
+        "fixed 5/80/15 goal/CNN/global sampling",
         requires_model=True,
     ),
     "cnn_rrt_star_no_wind": PlannerDefinition(
-        "CNN-RRT* (No-Wind)",
+        "CNN-RRT* (Strict NoWind)",
         "sampling optimal",
         "energy",
-        "wind-masked CNN + goal + frontier + global",
+        "matched wind-masked V5A-0 plus wind-derived ranking-state masks",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_wind_legacy_residual": PlannerDefinition(
+        "CNN-RRT* (Legacy Residual, No-Wind)",
+        "sampling optimal",
+        "energy",
+        "archived learned-residual scorer with matched wind-masked checkpoints",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_physics_only": PlannerDefinition(
+        "CNN-RRT* (Physics-Only)",
+        "sampling optimal",
+        "energy",
+        "frozen V7-3 explicit physics score without the learned residual",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_neural_only": PlannerDefinition(
+        "CNN-RRT* (Neural-Only)",
+        "sampling optimal",
+        "energy",
+        "matched V7-3 ranker trained without the explicit physics score",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_mask_local_wind": PlannerDefinition(
+        "CNN-RRT* (Masked Local Wind)",
+        "sampling optimal",
+        "energy",
+        "same checkpoints with four local wind-patch channels masked at inference",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_energy_parent": PlannerDefinition(
+        "CNN-RRT* (No Energy Parent)",
+        "sampling optimal", "energy",
+        "nearest-node parent + energy rewiring; otherwise full CNN-RRT*",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_rewire": PlannerDefinition(
+        "CNN-RRT* (No Rewire)",
+        "sampling feasible", "energy",
+        "energy-aware parent selection without neighborhood rewiring",
+        requires_model=True,
+    ),
+    "cnn_rrt_star_no_parent_no_rewire": PlannerDefinition(
+        "CNN-RRT* (No Parent/No Rewire)",
+        "sampling feasible", "energy",
+        "nearest-node parent without neighborhood rewiring",
         requires_model=True,
     ),
     "energy_astar": PlannerDefinition(
@@ -401,6 +515,48 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
         return RRTStar(**star)
     if name == "informed_rrt_star":
         return InformedRRTStar3D(**star)
+    if name == "bidirectional_rrt_star":
+        return BidirectionalRRTStar3D(**star)
+    if name == "heuristic_bidirectional_rrt_star":
+        return HeuristicBidirectionalRRTStar3D(
+            **star,
+            heuristic_rate=args.heuristic_birrt_rate,
+            heuristic_stretch=args.heuristic_birrt_stretch,
+        )
+    if name == "rrt_star_smart":
+        return RRTStarSmart3D(
+            **star, beacon_rate=args.smart_beacon_rate,
+            beacon_radius=args.smart_beacon_radius,
+        )
+    if name == "rrt_sharp":
+        return RRTSharp3D(**star, repair_limit=args.rrt_sharp_repair_limit)
+    if name == "sorrt_star":
+        return SORRTStar3D(**star, sample_batch_size=args.sorrt_batch_size)
+    if name == "bit_star":
+        return BITStar3D(**star, batch_size=args.bit_batch_size)
+    if name == "vfrrt":
+        return VFRRT3D(
+            **star,
+            vector_field_weight=args.vfrrt_weight,
+            global_sample_rate=args.vfrrt_global_rate,
+            goal_weight=args.vfrrt_goal_weight,
+            wind_weight=args.vfrrt_wind_weight,
+            clearance_weight=args.vfrrt_clearance_weight,
+            clearance_radius=args.vfrrt_clearance_radius,
+            wind_reference_speed=args.vfrrt_wind_reference_speed,
+            min_progress_cos=args.vfrrt_min_progress_cos,
+        )
+    if name == "vfrrt_legacy":
+        return LegacyVFRRT3D(**star, vector_field_weight=0.50)
+    if name == "trrt":
+        return TRRT3D(
+            **star,
+            initial_temperature=args.trrt_temperature,
+            temperature_factor=args.trrt_temperature_factor,
+            max_failures=args.trrt_max_failures,
+            clearance_weight=args.trrt_clearance_weight,
+            headwind_weight=args.trrt_headwind_weight,
+        )
     if name == "apf_rrt_star":
         return APFRRTStar3D(
             **star,
@@ -431,15 +587,35 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
     cnn_variants = {
         "neural_rrt_star",
         "cnn_rrt_star",
+        "cnn_rrt_star_legacy_residual",
         "cnn_rrt_star_random_rank",
         "cnn_rrt_star_no_queue",
         "cnn_rrt_star_no_frontier",
+        "cnn_rrt_star_global_pool",
         "cnn_rrt_star_no_stagnation",
         "cnn_rrt_star_no_wind",
+        "cnn_rrt_star_no_wind_legacy_residual",
+        "cnn_rrt_star_physics_only",
+        "cnn_rrt_star_neural_only",
+        "cnn_rrt_star_mask_local_wind",
+        "cnn_rrt_star_no_energy_parent",
+        "cnn_rrt_star_no_rewire",
+        "cnn_rrt_star_no_parent_no_rewire",
     }
     if name in cnn_variants:
-        model_path = (
-            args.no_wind_model if name == "cnn_rrt_star_no_wind" else args.model
+        final_ranker_variants = {
+            "neural_rrt_star",
+            "cnn_rrt_star_legacy_residual",
+            "cnn_rrt_star_no_wind_legacy_residual",
+            "cnn_rrt_star_physics_only",
+            "cnn_rrt_star_neural_only",
+        }
+        model_path = None if name not in final_ranker_variants else (
+            args.no_wind_model
+            if name == "cnn_rrt_star_no_wind_legacy_residual"
+            else args.neural_only_model
+            if name == "cnn_rrt_star_neural_only"
+            else args.model
         )
         planner_class = NeuralRRTStar3D if name == "neural_rrt_star" else CNNRRTStar3D
         return planner_class(
@@ -451,12 +627,14 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
                 1 if name == "cnn_rrt_star_no_queue" else args.queue_size
             ),
             cnn_rate=(
-                args.cnn_rate + args.frontier_rate
+                args.cnn_rate + args.cnn_direct_frontier_rate
                 if name == "cnn_rrt_star_no_frontier"
                 else args.cnn_rate
             ),
             frontier_rate=(
-                0.0 if name in {"neural_rrt_star", "cnn_rrt_star_no_frontier"} else args.frontier_rate
+                0.0
+                if name in {"neural_rrt_star", "cnn_rrt_star_no_frontier"}
+                else args.cnn_direct_frontier_rate
             ),
             global_rate=(
                 1.0 - args.goal_rate - args.cnn_rate
@@ -481,10 +659,61 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
             score_location=args.cnn_score_location,
             phase_aware=args.cnn_phase_aware,
             prefilter_model_path=(
-                args.cnn_prefilter_model or None
+                args.no_wind_prefilter_model
+                if name in {
+                    "cnn_rrt_star_no_wind",
+                    "cnn_rrt_star_no_wind_legacy_residual",
+                }
+                else args.cnn_prefilter_model or None
             ),
             two_stage_top_k=args.cnn_two_stage_top_k,
             candidate_execution=args.cnn_candidate_execution,
+            detailed_timing=getattr(args, "cnn_detailed_timing", False),
+            admissible_neighbor_prefilter=getattr(
+                args, "cnn_admissible_neighbor_prefilter", True,
+            ),
+            collision_cache_size=getattr(args, "cnn_collision_cache_size", 100_000),
+            edge_energy_cache_size=getattr(args, "cnn_edge_energy_cache_size", 100_000),
+            candidate_pool_mode=(
+                "global" if name == "cnn_rrt_star_global_pool" else "frontier_mixed"
+            ),
+            runtime_masked_channels=(
+                tuple(NO_WIND_CHANNELS)
+                if name in {"cnn_rrt_star_mask_local_wind", "cnn_rrt_star_no_wind"}
+                else ()
+            ),
+            runtime_masked_state_features=(
+                STRICT_NO_WIND_STATE_FEATURES
+                if name == "cnn_rrt_star_no_wind"
+                else ()
+            ),
+            runtime_ranker_score_mode=(
+                "physics_only"
+                if name == "cnn_rrt_star_physics_only"
+                else "neural_only"
+                if name == "cnn_rrt_star_neural_only"
+                else "full"
+                if name in {
+                    "cnn_rrt_star_legacy_residual",
+                    "cnn_rrt_star_no_wind_legacy_residual",
+                }
+                else None
+            ),
+            explicit_physics_ranking=name in {
+                "neural_rrt_star",
+                "cnn_rrt_star_legacy_residual",
+                "cnn_rrt_star_no_wind_legacy_residual",
+                "cnn_rrt_star_physics_only",
+                "cnn_rrt_star_neural_only",
+            },
+            energy_parent_selection=name not in {
+                "cnn_rrt_star_no_energy_parent",
+                "cnn_rrt_star_no_parent_no_rewire",
+            },
+            energy_rewiring=name not in {
+                "cnn_rrt_star_no_rewire",
+                "cnn_rrt_star_no_parent_no_rewire",
+            },
         )
     if name == "energy_astar":
         return EnergyAStarTeacher3D(**common, diagonal=True)
@@ -539,6 +768,9 @@ def run_planner(
             "error": "",
             "init_time": init_time,
             "search_time": search_time,
+            "first_solution_time": info.get(
+                "first_solution_time", float("nan")
+            ),
             "total_time": init_time + search_time,
             "expanded_nodes": _expanded_node_count(info.get("expand", {})),
             "first_success_step": info.get("first_success_step", float("nan")),
@@ -561,8 +793,26 @@ def run_planner(
                 planner, "stagnation_active_steps", 0
             ),
         }
+        for metric in DETAILED_TIMING_METRICS:
+            record[metric] = getattr(planner, metric, 0)
         if record["success"]:
             record.update(_path_metrics(path, map_, clearance_field))
+            first_path = info.get("first_solution_path")
+            if first_path:
+                record.update({
+                    f"first_solution_{metric}": value
+                    for metric, value in _path_metrics(
+                        first_path, map_, clearance_field
+                    ).items()
+                })
+                record["first_solution_expanded_nodes"] = info.get(
+                    "first_solution_expanded_nodes", float("nan")
+                )
+                if save_path:
+                    record["first_solution_path_json"] = json.dumps(
+                        [list(map(float, point)) for point in first_path],
+                        separators=(",", ":"),
+                    )
             if save_path:
                 record["path_json"] = json.dumps(
                     [list(map(float, point)) for point in path],
@@ -592,6 +842,78 @@ def _finite(value) -> bool:
         return bool(np.isfinite(float(value)))
     except (TypeError, ValueError):
         return False
+
+
+def _first_solution_run_records(records: list[dict]) -> list[dict]:
+    """Project dual-snapshot run records onto their first feasible solution."""
+    projected = []
+    for source in records:
+        record = dict(source)
+        first_ok = _finite(source.get("first_solution_energy"))
+        record["success"] = first_ok
+        for metric in PATH_QUALITY_METRICS:
+            record[metric] = source.get(
+                f"first_solution_{metric}", float("nan")
+            )
+        record["search_time"] = source.get(
+            "first_solution_time", float("nan")
+        )
+        record["expanded_nodes"] = source.get(
+            "first_solution_expanded_nodes", float("nan")
+        )
+        record["total_steps"] = source.get(
+            "first_success_step", float("nan")
+        )
+        init_time = source.get("init_time", float("nan"))
+        first_time = record["search_time"]
+        record["total_time"] = (
+            float(init_time) + float(first_time)
+            if _finite(init_time) and _finite(first_time)
+            else float("nan")
+        )
+        if "first_solution_path_json" in source:
+            record["path_json"] = source["first_solution_path_json"]
+        projected.append(record)
+    return projected
+
+
+def _first_solution_rows(rows: list[dict], planners: list[str]) -> list[dict]:
+    """Project scenario aggregates onto the first-solution snapshot."""
+    projected = []
+    for source in rows:
+        row = dict(source)
+        row["stop_policy"] = "first_snapshot_from_budget"
+        for planner in planners:
+            prefix = f"{planner}_"
+            first_ok = _finite(source.get(f"{prefix}first_solution_energy"))
+            row[f"{prefix}ok"] = first_ok
+            for count in ("attempts", "successes", "success_rate"):
+                row[f"{prefix}{count}"] = source.get(f"{prefix}{count}")
+            for metric in PATH_QUALITY_METRICS:
+                source_key = f"{prefix}first_solution_{metric}"
+                row[f"{prefix}{metric}"] = source.get(source_key, float("nan"))
+                row[f"{prefix}{metric}_sd"] = source.get(
+                    f"{source_key}_sd", float("nan")
+                )
+            row[f"{prefix}search_time"] = source.get(
+                f"{prefix}first_solution_time", float("nan")
+            )
+            row[f"{prefix}first_solution_time"] = row[f"{prefix}search_time"]
+            row[f"{prefix}expanded_nodes"] = source.get(
+                f"{prefix}first_solution_expanded_nodes", float("nan")
+            )
+            row[f"{prefix}total_steps"] = source.get(
+                f"{prefix}first_success_step", float("nan")
+            )
+            init_time = source.get(f"{prefix}init_time", float("nan"))
+            first_time = row[f"{prefix}search_time"]
+            row[f"{prefix}total_time"] = (
+                float(init_time) + float(first_time)
+                if _finite(init_time) and _finite(first_time)
+                else float("nan")
+            )
+        projected.append(row)
+    return projected
 
 
 def build_summary(rows: list[dict], planners: list[str]) -> list[dict]:
@@ -972,6 +1294,9 @@ def resolve_model_path(
         reverse=True,
     )
     if value == "auto":
+        production = PROJECT_ROOT / "3D" / "models" / "optimized_v73" / "ranker_v73.pt"
+        if production.exists() and compatible(production):
+            return production
         preferred = models_dir / "patch_cnn_3d_u258_quality_p9_seed42.pt"
         if preferred in candidates and compatible(preferred):
             return preferred
@@ -1147,7 +1472,9 @@ def audit_planners(planners: list[str], args) -> int:
     audit_args.max_dist = 5.0
     audit_args.goal_rate = 0.05
     audit_args.no_faiss = True
-    audit_args.stop_policy = "first"
+    # Exercise the dual-snapshot contract: find a path, keep searching to the
+    # fixed budget, and require the frozen first path to remain available.
+    audit_args.stop_policy = "budget"
     map_ = Grid(bounds=[[0, 15], [0, 15], [0, 15]], resolution=1)
     wind = np.zeros((*map_.shape, 3), dtype=float)
     wind[..., 0] = 2.0
@@ -1163,11 +1490,19 @@ def audit_planners(planners: list[str], args) -> int:
             planner = make_planner(name, map_, start, goal, audit_args)
             path, info = planner.plan()
             success = bool(info.get("success"))
+            first_path = info.get("first_solution_path")
+            dual_snapshot_ok = bool(
+                success
+                and first_path
+                and _finite(info.get("first_solution_time"))
+                and _finite(info.get("first_solution_expanded_nodes"))
+                and info.get("total_step") == audit_args.sample_steps
+            )
             print(
                 f"  {name:<27} interface=OK success={success} "
-                f"points={len(path)}"
+                f"points={len(path)} dual_snapshot={dual_snapshot_ok}"
             )
-            failures += int(not success)
+            failures += int(not dual_snapshot_ok)
         except Exception as error:
             failures += 1
             print(f"  {name:<27} ERROR {type(error).__name__}: {error}")
@@ -1333,16 +1668,29 @@ def parse_args(argv: list[str] | None = None):
     )
     parser.add_argument(
         "--model",
-        default="auto",
-        help="12-channel checkpoint path, or 'auto' to select the newest compatible model.",
+        default="3D/models/optimized_v73/ranker_v73.pt",
+        help="Legacy/ablation V7 ranker checkpoint; production uses V5A directly.",
     )
     parser.add_argument(
         "--no-wind-model",
         default="auto",
         help=(
-            "Checkpoint trained with --no-wind-channels, or 'auto' to select "
-            "the newest compatible wind-masked model."
+            "Legacy residual NoWind ranker; used only by the explicitly named "
+            "legacy reproduction planner."
         ),
+    )
+    parser.add_argument(
+        "--neural-only-model",
+        default=(
+            "3D/models/v7_score_wind_ablation/neural_only/"
+            "ranker_v73_neural_only.pt"
+        ),
+        help="Matched V7-3 checkpoint trained without the explicit physics score.",
+    )
+    parser.add_argument(
+        "--no-wind-prefilter-model",
+        default="",
+        help="Matched V5A-0 prefilter trained with the four Strict NoWind masks.",
     )
     parser.add_argument(
         "--map-list",
@@ -1379,18 +1727,48 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--max-dist", type=float, default=5.0)
     parser.add_argument("--goal-rate", type=float, default=0.05)
     parser.add_argument("--gamma", type=float, default=50.0)
+    parser.add_argument("--heuristic-birrt-rate", type=float, default=0.70)
+    parser.add_argument("--heuristic-birrt-stretch", type=float, default=1.50)
+    parser.add_argument("--smart-beacon-rate", type=float, default=0.60)
+    parser.add_argument("--smart-beacon-radius", type=float)
+    parser.add_argument("--rrt-sharp-repair-limit", type=int, default=64)
+    parser.add_argument("--sorrt-batch-size", type=int, default=16)
+    parser.add_argument("--bit-batch-size", type=int, default=32)
+    parser.add_argument("--vfrrt-weight", type=float, default=0.75)
+    parser.add_argument("--vfrrt-global-rate", type=float, default=0.20)
+    parser.add_argument("--vfrrt-goal-weight", type=float, default=1.0)
+    parser.add_argument("--vfrrt-wind-weight", type=float, default=0.35)
+    parser.add_argument("--vfrrt-clearance-weight", type=float, default=0.25)
+    parser.add_argument("--vfrrt-clearance-radius", type=float, default=8.0)
+    parser.add_argument("--vfrrt-wind-reference-speed", type=float, default=5.0)
+    parser.add_argument("--vfrrt-min-progress-cos", type=float, default=0.25)
+    parser.add_argument("--trrt-temperature", type=float, default=0.10)
+    parser.add_argument("--trrt-temperature-factor", type=float, default=2.0)
+    parser.add_argument("--trrt-max-failures", type=int, default=10)
+    parser.add_argument("--trrt-clearance-weight", type=float, default=1.0)
+    parser.add_argument("--trrt-headwind-weight", type=float, default=0.25)
     parser.add_argument("--apf-rate", type=float, default=0.80)
     parser.add_argument("--apf-step", type=float, default=5.0)
     parser.add_argument("--apf-attraction", type=float, default=1.0)
     parser.add_argument("--apf-repulsion", type=float, default=2.0)
     parser.add_argument("--apf-radius", type=float, default=8.0)
-    parser.add_argument("--cnn-rate", type=float, default=0.60)
+    parser.add_argument(
+        "--cnn-rate", type=float, default=0.80,
+        help="Probability of selecting CNN-ranked candidates (production default: 0.80).",
+    )
+    parser.add_argument(
+        "--cnn-direct-frontier-rate", type=float, default=0.0,
+        help=(
+            "Optional unscored tree-frontier branch. The production 5/80/15 "
+            "protocol disables it because frontier candidates are ranked inside CNN."
+        ),
+    )
     parser.add_argument(
         "--cnn-frontier-mode", choices=("euclidean", "energy"), default="euclidean",
         help="Select tree-frontier anchors by goal distance or accumulated-plus-tail energy.",
     )
     parser.add_argument(
-        "--cnn-score-location", choices=("candidate", "steered"), default="candidate",
+        "--cnn-score-location", choices=("candidate", "steered"), default="steered",
         help="Score the requested sample or the actual max-dist-limited extension.",
     )
     parser.add_argument(
@@ -1398,19 +1776,39 @@ def parse_args(argv: list[str] | None = None):
         help="After the first path, shift sampling mass from goal/frontier to energy ranking.",
     )
     parser.add_argument(
-        "--cnn-prefilter-model", default="",
-        help="V5-A checkpoint used to pre-rank all candidates in V6 two-stage mode.",
+        "--cnn-prefilter-model", default="3D/models/optimized_v73/prefilter_v5a0.pt",
+        help="First-stage PatchCNN prefilter; defaults to the frozen V5A-0 model.",
     )
     parser.add_argument(
-        "--cnn-two-stage-top-k", type=int, default=0,
-        help="Project and refine only this many pre-ranked candidates; 0 disables two-stage mode.",
+        "--cnn-two-stage-top-k", type=int, default=8,
+        help="Project and refine this many pre-ranked candidates; 0 disables two-stage mode.",
     )
     parser.add_argument(
-        "--cnn-candidate-execution", choices=("queue", "requested", "immediate"), default="queue",
+        "--cnn-candidate-execution", choices=("queue", "requested", "immediate"), default="requested",
         help=(
             "Queue projected points, queue original targets for live re-steering, "
             "or execute only the current winner."
         ),
+    )
+    parser.add_argument(
+        "--cnn-detailed-timing", action="store_true",
+        help=(
+            "Record mutually exclusive planner phases and nested CNN/collision/energy "
+            "hotspots. Disabled by default to avoid profiling overhead."
+        ),
+    )
+    parser.add_argument(
+        "--cnn-admissible-neighbor-prefilter",
+        action=argparse.BooleanOptionalAction, default=True,
+        help="Skip neighbor edges whose admissible energy lower bound cannot improve cost.",
+    )
+    parser.add_argument(
+        "--cnn-collision-cache-size", type=int, default=100_000,
+        help="Maximum directed collision results cached per plan; 0 disables the cache.",
+    )
+    parser.add_argument(
+        "--cnn-edge-energy-cache-size", type=int, default=100_000,
+        help="Maximum directed edge-energy results cached per plan; 0 disables the cache.",
     )
     parser.add_argument(
         "--cnn-ranking-mode", choices=("cnn", "calibrated"), default="cnn",
@@ -1474,6 +1872,13 @@ def parse_args(argv: list[str] | None = None):
         help="Store successful waypoint sequences as path_json in the runs CSV.",
     )
     parser.add_argument(
+        "--first-snapshot-output",
+        help=(
+            "Optional CSV path for a second analysis bundle projected from the "
+            "first feasible path captured inside the same fixed-budget run."
+        ),
+    )
+    parser.add_argument(
         "--list-planners", action="store_true", help="Print the planner registry and exit."
     )
     parser.add_argument(
@@ -1503,6 +1908,32 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--wind-cone-half-angle must be in (0, 90)")
     if args.wind_estimate_noise < 0 or args.wind_noise_correlation < 0:
         raise ValueError("wind noise settings must be non-negative")
+    if args.cnn_collision_cache_size < 0 or args.cnn_edge_energy_cache_size < 0:
+        raise ValueError("CNN cache sizes must be non-negative")
+    if not 0.0 <= args.heuristic_birrt_rate <= 1.0:
+        raise ValueError("--heuristic-birrt-rate must be in [0, 1]")
+    if args.heuristic_birrt_stretch < 1.0:
+        raise ValueError("--heuristic-birrt-stretch must be at least 1")
+    if not 0.0 <= args.smart_beacon_rate <= 1.0:
+        raise ValueError("--smart-beacon-rate must be in [0, 1]")
+    if args.smart_beacon_radius is not None and args.smart_beacon_radius <= 0:
+        raise ValueError("--smart-beacon-radius must be positive")
+    if min(args.rrt_sharp_repair_limit, args.sorrt_batch_size,
+           args.bit_batch_size, args.trrt_max_failures) < 1:
+        raise ValueError("P0 repair/batch/failure counts must be positive")
+    if not 0.0 <= args.vfrrt_weight <= 1.0:
+        raise ValueError("--vfrrt-weight must be in [0, 1]")
+    if not 0.0 <= args.vfrrt_global_rate <= 1.0 - args.goal_rate:
+        raise ValueError("--vfrrt-global-rate plus --goal-rate must not exceed 1")
+    if min(args.vfrrt_goal_weight, args.vfrrt_wind_weight,
+           args.vfrrt_clearance_weight) < 0:
+        raise ValueError("VFRRT component weights must be non-negative")
+    if args.vfrrt_clearance_radius <= 0 or args.vfrrt_wind_reference_speed <= 0:
+        raise ValueError("VFRRT radius and wind reference speed must be positive")
+    if not 0.0 <= args.vfrrt_min_progress_cos < 1.0:
+        raise ValueError("--vfrrt-min-progress-cos must be in [0, 1)")
+    if args.trrt_temperature <= 0 or args.trrt_temperature_factor <= 1:
+        raise ValueError("TRRT temperature must be positive and factor greater than 1")
     if args.endpoint_min_distance < 0 or args.endpoint_min_height_delta < 0:
         raise ValueError("endpoint lower bounds must be non-negative")
     if (
@@ -1526,27 +1957,58 @@ def main(argv: list[str] | None = None) -> int:
                 f"objective={definition.objective:<6} guidance={definition.guidance}"
             )
         return 0
-    full_model_planners = {
-        name
-        for name in planners
-        if PLANNERS[name].requires_model and name != "cnn_rrt_star_no_wind"
-    }
-    if full_model_planners:
+    ranker_model_planners = {
+        "neural_rrt_star",
+        "cnn_rrt_star_legacy_residual",
+        "cnn_rrt_star_physics_only",
+    }.intersection(planners)
+    if ranker_model_planners:
         args.model = str(resolve_model_path(args.model, required_masked_channels=()))
-        print(f"CNN checkpoint: {args.model}", flush=True)
-        if args.cnn_prefilter_model:
-            args.cnn_prefilter_model = str(resolve_model_path(
-                args.cnn_prefilter_model, required_masked_channels=(),
-            ))
-            print(f"CNN prefilter checkpoint: {args.cnn_prefilter_model}", flush=True)
-    if "cnn_rrt_star_no_wind" in planners:
-        args.no_wind_model = str(
-            resolve_model_path(
-                args.no_wind_model,
-                required_masked_channels=NO_WIND_CHANNELS,
-            )
+        print(f"Legacy/ablation CNN ranker: {args.model}", flush=True)
+    full_prefilter_planners = {
+        name for name in planners
+        if PLANNERS[name].requires_model
+        and name not in {
+            "cnn_rrt_star_no_wind", "cnn_rrt_star_no_wind_legacy_residual",
+        }
+    }
+    if full_prefilter_planners and args.cnn_prefilter_model:
+        args.cnn_prefilter_model = str(resolve_model_path(
+            args.cnn_prefilter_model, required_masked_channels=(),
+        ))
+        print(f"CNN prefilter checkpoint: {args.cnn_prefilter_model}", flush=True)
+    if "cnn_rrt_star_neural_only" in planners:
+        args.neural_only_model = str(resolve_model_path(
+            args.neural_only_model, required_masked_channels=(),
+        ))
+        _, _, neural_config = load_energy_candidate_checkpoint(
+            args.neural_only_model, device="cpu",
         )
-        print(f"No-wind CNN checkpoint: {args.no_wind_model}")
+        if neural_config.get("score_mode") != "neural_only":
+            raise ValueError(
+                "--neural-only-model must be trained with score_mode=neural_only"
+            )
+        print(f"Neural-only CNN checkpoint: {args.neural_only_model}", flush=True)
+    if {
+        "cnn_rrt_star_no_wind", "cnn_rrt_star_no_wind_legacy_residual",
+    }.intersection(planners):
+        if "cnn_rrt_star_no_wind_legacy_residual" in planners:
+            args.no_wind_model = str(
+                resolve_model_path(
+                    args.no_wind_model,
+                    required_masked_channels=NO_WIND_CHANNELS,
+                )
+            )
+            print(f"Legacy no-wind ranker checkpoint: {args.no_wind_model}")
+        if not args.no_wind_prefilter_model:
+            raise ValueError(
+                "--no-wind-prefilter-model is required for cnn_rrt_star_no_wind"
+            )
+        args.no_wind_prefilter_model = str(resolve_model_path(
+            args.no_wind_prefilter_model,
+            required_masked_channels=NO_WIND_CHANNELS,
+        ))
+        print(f"No-wind CNN prefilter: {args.no_wind_prefilter_model}")
     if args.audit_only:
         return int(audit_planners(planners, args) > 0)
     if args.reference not in planners:
@@ -1659,6 +2121,36 @@ def main(argv: list[str] | None = None) -> int:
         _write_csv_records(path, records)
         print(f"Saved: {path}")
 
+    if args.first_snapshot_output:
+        first_output = Path(args.first_snapshot_output)
+        first_output.parent.mkdir(parents=True, exist_ok=True)
+        first_rows = _first_solution_rows(rows, planners)
+        first_runs = _first_solution_run_records(run_records)
+        first_outputs = {
+            first_output: first_rows,
+            first_output.with_name(
+                f"{first_output.stem}_runs{first_output.suffix}"
+            ): first_runs,
+            first_output.with_name(
+                f"{first_output.stem}_summary{first_output.suffix}"
+            ): build_summary(first_rows, planners),
+            first_output.with_name(
+                f"{first_output.stem}_paired{first_output.suffix}"
+            ): build_pairwise_table(
+                first_rows,
+                planners,
+                args.reference,
+                bootstrap_samples=args.bootstrap_samples,
+                bootstrap_seed=args.seed,
+            ),
+            first_output.with_name(
+                f"{first_output.stem}_tests{first_output.suffix}"
+            ): build_paired_tests(first_rows, planners, args.reference),
+        }
+        for path, records in first_outputs.items():
+            _write_csv_records(path, records)
+            print(f"Saved first-solution snapshot: {path}")
+
     metadata = {
         "arguments": vars(args),
         "planners": {
@@ -1667,7 +2159,9 @@ def main(argv: list[str] | None = None) -> int:
         "metric_note": (
             "Success uses all attempts; path metrics use successful runs. "
             "Pairwise tables use each method's intersection with the reference. "
-            "Paired 95% confidence intervals resample maps as independent clusters."
+            "Paired 95% confidence intervals resample maps as independent clusters. "
+            "When --first-snapshot-output is set, first and final metrics come "
+            "from the same fixed-budget search trajectory."
         ),
         "reproducibility": _reproducibility_metadata(),
     }
@@ -1676,6 +2170,23 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     print(f"Saved: {metadata_path}")
+    if args.first_snapshot_output:
+        first_output = Path(args.first_snapshot_output)
+        first_metadata = dict(metadata)
+        first_metadata["snapshot"] = {
+            "role": "first_feasible_solution",
+            "source": str(output),
+            "shared_search_trajectory": True,
+            "fixed_budget_steps": args.sample_steps,
+        }
+        first_metadata_path = first_output.with_name(
+            f"{first_output.stem}_metadata.json"
+        )
+        first_metadata_path.write_text(
+            json.dumps(first_metadata, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"Saved first-solution snapshot: {first_metadata_path}")
     return 0
 
 

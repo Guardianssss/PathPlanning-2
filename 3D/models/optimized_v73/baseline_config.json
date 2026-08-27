@@ -1,0 +1,33 @@
+{
+  "name": "Optimized V7-3 CNN-RRT*",
+  "status": "final_baseline",
+  "ranker": {
+    "path": "3D/models/optimized_v73/ranker_v73.pt",
+    "sha256": "07CF515137420CF746B5B63D2368A7A554BB50DB3DFE71560ED7DF1C90569CB6",
+    "architecture": "v7_relative",
+    "loss_mode": "v7_composite"
+  },
+  "prefilter": {
+    "path": "3D/models/optimized_v73/prefilter_v5a0.pt",
+    "sha256": "5322C21031A59B595FB339E09CB1184A990D1FF9464E8D30E9E143705562EED1",
+    "architecture": "v5a0"
+  },
+  "planner": {
+    "candidates": 30,
+    "two_stage_top_k": 8,
+    "queue_size": 6,
+    "score_location": "steered",
+    "candidate_execution": "requested",
+    "sampling": {
+      "goal_rate": 0.05,
+      "cnn_ranked_rate": 0.80,
+      "direct_frontier_rate": 0.0,
+      "global_rate": 0.15,
+      "stagnation_cnn_rate": 0.65,
+      "stagnation_global_rate": 0.30
+    },
+    "admissible_neighbor_prefilter": true,
+    "collision_cache_size": 100000,
+    "edge_energy_cache_size": 100000
+  }
+}

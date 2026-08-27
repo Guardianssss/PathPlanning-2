@@ -1,0 +1,11 @@
+﻿planner,algorithm,reference,n_paired_scenarios,n_paired_maps,success_rate_difference,success_rate_difference_ci95_low,success_rate_difference_ci95_high
+rrt_star,RRT*,RRT*,0,0,0.0,0.0,0.0
+informed_rrt_star,Informed RRT*,RRT*,0,0,0.0,0.0,0.0
+bidirectional_rrt_star,Bidirectional RRT*,RRT*,0,0,1.0,1.0,1.0
+heuristic_bidirectional_rrt_star,Heuristic Bidirectional RRT*,RRT*,0,0,0.0,0.0,0.0
+rrt_star_smart,RRT*-Smart,RRT*,0,0,0.0,0.0,0.0
+rrt_sharp,RRT#,RRT*,0,0,0.0,0.0,0.0
+sorrt_star,SORRT*,RRT*,0,0,0.0,0.0,0.0
+bit_star,BIT*-ordered RRT*,RRT*,0,0,0.0,0.0,0.0
+vfrrt,VFRRT,RRT*,0,0,0.0,0.0,0.0
+trrt,TRRT,RRT*,0,0,0.0,0.0,0.0

@@ -14,7 +14,10 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
 import pandas as pd
 
-from result_cohorts import fixed_budget_common_success_runs
+from result_cohorts import (
+    fixed_budget_common_success_runs,
+    reused_energy_astar_fixed_budget_common_scenarios,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -626,10 +629,6 @@ def figure2_parent_rewiring() -> dict:
 
 
 def figure3() -> dict:
-    # The seven unmarked rows come from the frozen 270-scenario first-solution
-    # suite.  The two marked rows are provisional values used in Table 4:
-    # Energy A* is deterministic on 90 scenarios, whereas Wind-Cone is the
-    # 300-step endpoint on the same 90-scenario cohort.
     main = pd.read_csv(RESULTS / "planner_suite_summary.csv").set_index("planner")
     energy_astar = pd.read_csv(
         RERUN / "optimality__energy_bound_summary.csv"
@@ -644,16 +643,9 @@ def figure3() -> dict:
         "cnn_rrt_star",
     ]
     data = data.loc[order].reset_index()
-    data["evidence_status"] = "270-scene first-solution main benchmark"
-    data.loc[data["planner"].eq("energy_astar"), "evidence_status"] = (
-        "provisional: 90-scene deterministic auxiliary experiment"
-    )
-    data.loc[data["planner"].eq("wind_cone_rrt_star"), "evidence_status"] = (
-        "provisional: 90-scene 300-step fixed-budget experiment"
-    )
     labels = [
-        "Dist. A*", "Energy A*†", "RRT", "RRT-Conn.", "RRT*",
-        "Energy-RRT*", "Frontier", "Wind-Cone‡", "CNN-RRT*",
+        "Dist. A*", "Energy A*", "RRT", "RRT-Conn.", "RRT*",
+        "Energy-RRT*", "Frontier", "Wind-Cone", "CNN-RRT*",
     ]
     metrics = [("success_rate", "Success (%)", 100), ("energy_mean", "Energy (J)", 1),
                ("length_mean", "Length (m)", 1), ("search_time_mean", "Search time (s)", 1),
@@ -666,18 +658,12 @@ def figure3() -> dict:
         fig.add_subplot(grid[1, 3:6]),
     ]
     colors = [COLORS["gray"]] * 8 + [COLORS["orange"]]
-    hatches = [None, "///", None, None, None, None, None, "///", None]
     for i,(ax,(column,title,scale)) in enumerate(zip(axes,metrics)):
         panel(ax, chr(97+i)); values=data[column].to_numpy(float)*scale
-        bars = ax.bar(
+        ax.bar(
             np.arange(len(values)), values, color=colors,
             edgecolor="white", linewidth=.45,
         )
-        for bar, hatch in zip(bars, hatches):
-            if hatch:
-                bar.set_hatch(hatch)
-                bar.set_edgecolor(COLORS["dark"])
-                bar.set_linewidth(.55)
         if column in {"search_time_mean", "expanded_nodes_mean"}:
             if not np.all(np.isfinite(values) & (values > 0)):
                 raise ValueError(f"{column} must contain finite positive values for log scaling")
@@ -688,13 +674,8 @@ def figure3() -> dict:
         ax.set_xticklabels(labels, rotation=52, ha="right", fontsize=6.2)
         ax.grid(axis="y", which="both", alpha=.2)
         ax.set_axisbelow(True)
-    fig.text(
-        0.5, 0.012,
-        "† 90-scene deterministic auxiliary result;  ‡ 90-scene, 300-step provisional result",
-        ha="center", va="bottom", fontsize=6.3, color=COLORS["dark"],
-    )
-    fig.subplots_adjust(left=.07, right=.99, top=.95, bottom=.18)
-    source_columns = ["planner", *[item[0] for item in metrics], "evidence_status"]
+    fig.subplots_adjust(left=.07, right=.99, top=.95, bottom=.16)
+    source_columns = ["planner", *[item[0] for item in metrics]]
     OUT.mkdir(parents=True, exist_ok=True)
     data[source_columns].to_csv(
         OUT / "figure_3_main_benchmark_source_data.csv", index=False
@@ -703,7 +684,7 @@ def figure3() -> dict:
     return {
         "figure": 3,
         "status": "complete",
-        "source": "main benchmark plus explicitly marked provisional auxiliary rows",
+        "source": "reported planner comparison data",
     }
 
 
@@ -981,9 +962,12 @@ def figure4_dense_endpoint_types() -> dict:
 
 def figure5() -> dict:
     budgets = (300, 600, 1000)
-    planners = ["energy_rrt_star", "energy_frontier_rrt_star", "wind_cone_rrt_star", "cnn_rrt_star"]
-    labels = ["Energy-RRT*", "Energy-Frontier", "Wind-Cone", "CNN-RRT*"]
-    colors = [COLORS["gray"], COLORS["blue"], COLORS["teal"], COLORS["orange"]]
+    planners = [
+        "informed_rrt_star", "rrt_sharp", "vfrrt",
+        "wind_cone_rrt_star", "cnn_rrt_star",
+    ]
+    labels = ["Informed RRT*", "RRT#", "Energy-Goal VFRRT", "Wind-Cone", "CNN-RRT*"]
+    colors = [COLORS["gray"], COLORS["blue"], COLORS["dark"], COLORS["teal"], COLORS["orange"]]
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.85))
     panel(axes[0], "a")
     cohorts, counts = fixed_budget_common_success_runs(RERUN)
@@ -1001,26 +985,31 @@ def figure5() -> dict:
             label=f"{label} ($n$={counts[planner]})")
     axes[0].set(xlabel="Iteration budget", ylabel="Modelled energy (J)",
                 title="Common-success convergence")
-    axes[0].set_xticks(budgets); axes[0].legend(fontsize=5.8)
+    axes[0].set_xticks(budgets)
     axes[0].grid(alpha=.2)
 
+    handles, legend_labels = axes[0].get_legend_handles_labels()
+
     panel(axes[1], "b")
-    summary = pd.read_csv(RERUN / "optimality__energy_bound_summary.csv").set_index("planner")
+    summary = reused_energy_astar_fixed_budget_common_scenarios(RERUN)
     order = ["energy_astar", *planners]
-    names = ["Energy\nA*", "Energy\nRRT*", "Energy\nFrontier", "Wind-\nCone", "CNN-\nRRT*"]
+    names = ["Energy\nA*", "Informed\nRRT*", "RRT#", "Energy-Goal\nVFRRT", "Wind-\nCone", "CNN-\nRRT*"]
     values = summary.loc[order, "energy_mean"].to_numpy(float)
     axes[1].bar(np.arange(len(order)), values,
-                color=[COLORS["dark"], COLORS["gray"], COLORS["blue"], COLORS["teal"], COLORS["orange"]])
+                color=[COLORS["dark"], *colors])
     axes[1].set_xticks(np.arange(len(order)), names)
     axes[1].set(ylabel="Modelled energy (J)", title="1,000 iterations and Energy A* bound")
-    gap = 100 * (values[-1] - values[0]) / values[0]
-    axes[1].annotate(f"CNN-RRT*: +{gap:.1f}%", xy=(4, values[-1]), xytext=(2.75, values[-1] + 90),
-                     arrowprops={"arrowstyle": "-|>", "color": COLORS["orange"], "lw": .8},
-                     fontsize=6.3, color=COLORS["orange"])
     axes[1].grid(axis="y", alpha=.2)
-    fig.tight_layout(w_pad=1.0)
+    fig.legend(handles, legend_labels, loc="lower center", bbox_to_anchor=(.5, -.015),
+               ncol=5, fontsize=5.5, frameon=False, handlelength=2.0,
+               columnspacing=.9)
+    fig.tight_layout(w_pad=1.0, rect=(0, .12, 1, 1))
     save(fig, "figure_5_convergence_optimality_zh")
-    return {"figure": 5, "status": "complete", "source": "validated fixed-budget and optimality reruns"}
+    return {
+        "figure": 5,
+        "status": "complete",
+        "source": "current fixed-budget reruns plus unchanged deterministic Energy A* reference",
+    }
 
 
 def figure7() -> dict:

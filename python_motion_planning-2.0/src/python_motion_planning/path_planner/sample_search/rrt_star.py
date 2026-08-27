@@ -5,6 +5,7 @@
 """
 import math
 import random
+import time
 from typing import Dict, List, Tuple, Any, TypedDict
 
 import numpy as np
@@ -20,6 +21,9 @@ class RRTStarPathInfoType(RRTPathInfoType, total=False):
     first_success_step: int | None
     best_step: int | None
     total_step: int | None
+    first_solution_path: List[Tuple[float, ...]] | None
+    first_solution_time: float | None
+    first_solution_expanded_nodes: int | None
 
 
 class RRTStar(RRT):
@@ -97,6 +101,14 @@ class RRTStar(RRT):
     def _path_edge_cost(self, p1, p2) -> float:
         return self._edge_cost(p1, p2)
 
+    def _accept_new_node(self, node_nearest: Node, node_new: Node) -> bool:
+        """Extension-policy hook used by transition-test variants."""
+        return True
+
+    def _after_node_added(self, node_new: Node, near_nodes: List[Node]) -> None:
+        """Post-rewiring hook used by consistency-repair variants."""
+        return None
+
     def plan(self) -> PlanResult:
         """
         RRT* path planning algorithm implementation.
@@ -122,6 +134,10 @@ class RRTStar(RRT):
 
         i = 0
         first_success_i = None
+        first_solution_path = None
+        first_solution_time = None
+        first_solution_expanded_nodes = None
+        plan_started_at = time.perf_counter()
         while True:
             if self.stop_func(i, first_success_i, self.max_sample_step):
                 break
@@ -147,6 +163,9 @@ class RRTStar(RRT):
                 self.map_.point_float_to_int(node_nearest.current), 
                 self.map_.point_float_to_int(node_new.current)
                 ):
+                continue
+
+            if not self._accept_new_node(node_nearest, node_new):
                 continue
 
             # Find nearby nodes for choosing best parent
@@ -201,6 +220,8 @@ class RRTStar(RRT):
                     if self.propagate_cost_to_children:
                         self._propagate_cost_to_children(node)
 
+            self._after_node_added(node_new, near_nodes)
+
             # Check goal connection
             dist_to_goal = self._spatial_distance(node_new.current, self.goal)
             if dist_to_goal <= self.max_dist:
@@ -223,6 +244,13 @@ class RRTStar(RRT):
                         
                         if first_success_i is None:
                             first_success_i = i
+                            # Freeze the first feasible path before later RRT*
+                            # rewiring can improve the goal branch.  This lets a
+                            # fixed-budget run provide both first-solution and
+                            # final-budget evidence without rerunning the search.
+                            first_solution_path = list(path)
+                            first_solution_time = time.perf_counter() - plan_started_at
+                            first_solution_expanded_nodes = len(self._tree)
 
                         self.best_results = path, {
                             "success": True,
@@ -231,6 +259,9 @@ class RRTStar(RRT):
                             "length": length,
                             "cost": cost,
                             "first_success_step": first_success_i,
+                            "first_solution_path": first_solution_path,
+                            "first_solution_time": first_solution_time,
+                            "first_solution_expanded_nodes": first_solution_expanded_nodes,
                             "best_step": i,
                             "total_step": i,
                             "expand": self._tree,
@@ -240,6 +271,9 @@ class RRTStar(RRT):
         # Planning stopped
         self.best_results[1]["total_step"] = i
         self.best_results[1]["expand"] = self._tree
+        self.best_results[1]["first_solution_path"] = first_solution_path
+        self.best_results[1]["first_solution_time"] = first_solution_time
+        self.best_results[1]["first_solution_expanded_nodes"] = first_solution_expanded_nodes
         return self.best_results
 
     def _get_near_nodes(self, node_new: Node, index=None, nodes=None) -> List[Node]:

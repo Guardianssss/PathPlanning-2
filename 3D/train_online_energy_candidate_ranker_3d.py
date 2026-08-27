@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train a local, tree-conditioned, or multi-scale online energy ranker."""
+"""Train the production V7-3 planner-aligned energy ranker."""
 
 from __future__ import annotations
 
@@ -19,10 +19,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 
 from python_motion_planning.path_planner.sample_search.energy_candidate_ranker_3d import (  # noqa: E402
-    build_energy_candidate_ranker,
+    STATE_FEATURE_NAMES, build_energy_candidate_ranker,
 )
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
-    CHANNEL_NAMES, FEATURE_VERSION,
+    CHANNEL_NAMES, FEATURE_VERSION, NO_WIND_CHANNELS,
 )
 
 try:
@@ -32,10 +32,11 @@ except ImportError:  # pragma: no cover
         return iterable
 
 
-ARCHITECTURES = (
-    "energy_q_local", "energy_q_state", "energy_q_global",
-    "v6_listwise", "v6_state", "v6_residual", "v6_set",
-    "v7_relative", "v7_phase", "v7_confidence",
+ARCHITECTURES = ("v7_relative",)
+VARIANTS = ("full", "neural_only", "no_wind")
+NO_WIND_STATE_FEATURES = (
+    "parent_g_norm", "edge_energy_norm", "incumbent_energy_norm",
+    "rewire_gain_norm",
 )
 
 
@@ -43,7 +44,14 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--architecture", choices=ARCHITECTURES, required=True)
+    parser.add_argument("--architecture", choices=ARCHITECTURES, default="v7_relative")
+    parser.add_argument(
+        "--variant", choices=VARIANTS, default="full",
+        help=(
+            "full retains V7-3; neural_only removes the explicit physics score; "
+            "no_wind masks wind Patch channels and wind-energy-derived state inputs."
+        ),
+    )
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--early-stop", type=int, default=8)
     parser.add_argument("--batch-groups", type=int, default=64)
@@ -51,8 +59,8 @@ def parse_args():
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--ranking-temperature", type=float, default=20.0)
     parser.add_argument(
-        "--loss-mode", choices=("listwise", "v7_composite"), default="listwise",
-        help="V7 composite adds robust pairwise, feasibility, advantage and confidence losses.",
+        "--loss-mode", choices=("v7_composite",), default="v7_composite",
+        help="Planner-aligned listwise, pairwise, feasibility and advantage objective.",
     )
     parser.add_argument("--top-k-checkpoints", type=int, default=3)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -87,39 +95,35 @@ def shard_batches(dataset, split, batch_groups, rng, shuffle, max_batches=0):
                 return
 
 
-def tensors(batch, device):
+def tensors(batch, device, variant="full"):
+    local = batch["local_features"].astype(np.float32)
+    global_features = batch["global_features"].astype(np.float32)
+    state = batch["state_features"].astype(np.float32)
+    if variant == "no_wind":
+        local = local.copy()
+        global_features = global_features.copy()
+        state = state.copy()
+        wind_indices = [CHANNEL_NAMES.index(name) for name in NO_WIND_CHANNELS]
+        local[:, :, wind_indices] = 0.0
+        # Global patches contain the eight spatial channels in their declared
+        # order; V7-3 does not consume them, but keep the saved contract clean.
+        spatial_names = (
+            "traversable", "clearance", "wind_x", "wind_y", "wind_z",
+            "wind_goal_alignment", "z_relative", "vertical_clearance",
+        )
+        global_wind_indices = [spatial_names.index(name) for name in NO_WIND_CHANNELS]
+        global_features[:, :, global_wind_indices] = 0.0
+        state_indices = [
+            STATE_FEATURE_NAMES.index(name) for name in NO_WIND_STATE_FEATURES
+        ]
+        state[:, :, state_indices] = 0.0
     return {
-        "local": torch.from_numpy(batch["local_features"].astype(np.float32)).to(device),
-        "global": torch.from_numpy(batch["global_features"].astype(np.float32)).to(device),
-        "state": torch.from_numpy(batch["state_features"].astype(np.float32)).to(device),
+        "local": torch.from_numpy(local).to(device),
+        "global": torch.from_numpy(global_features).to(device),
+        "state": torch.from_numpy(state).to(device),
         "q": torch.from_numpy(batch["q_targets"].astype(np.float32)).to(device),
         "feasible": torch.from_numpy(batch["feasibility"].astype(np.bool_)).to(device),
     }
-
-
-def forward_groups(model, batch, architecture):
-    groups, candidates = batch["q"].shape
-    if architecture.startswith(("v6_", "v7_")):
-        return model.score_group(
-            batch["local"], batch["state"], None,
-        )
-    local = batch["local"].reshape(-1, *batch["local"].shape[2:])
-    state = batch["state"].reshape(-1, batch["state"].shape[-1])
-    global_patch = batch["global"].reshape(-1, *batch["global"].shape[2:])
-    logits = model(
-        local,
-        state if architecture != "energy_q_local" else None,
-        global_patch if architecture == "energy_q_global" else None,
-    )
-    return logits.reshape(groups, candidates)
-
-
-def ranking_loss(logits, q_values, feasible, temperature):
-    penalty = q_values.amax(dim=1, keepdim=True) + 1000.0
-    effective_q = torch.where(feasible, q_values, penalty)
-    regret = effective_q - effective_q.amin(dim=1, keepdim=True)
-    target = torch.softmax(-regret / temperature, dim=1)
-    return -(target * torch.log_softmax(logits, dim=1)).sum(dim=1).mean()
 
 
 def v7_composite_loss(model, batch, temperature):
@@ -178,14 +182,7 @@ def v7_composite_loss(model, batch, temperature):
 
 
 def loss_and_logits(model, batch, args):
-    if args.loss_mode == "v7_composite":
-        if not args.architecture.startswith("v7_"):
-            raise ValueError("v7_composite loss requires a v7 architecture")
-        return v7_composite_loss(model, batch, args.ranking_temperature)[:2]
-    logits = forward_groups(model, batch, args.architecture)
-    return ranking_loss(
-        logits, batch["q"], batch["feasible"], args.ranking_temperature,
-    ), logits
+    return v7_composite_loss(model, batch, args.ranking_temperature)[:2]
 
 
 def evaluate(model, dataset, split, args, device):
@@ -194,7 +191,7 @@ def evaluate(model, dataset, split, args, device):
     rng = random.Random(args.seed)
     with torch.inference_mode():
         for raw in shard_batches(dataset, split, args.batch_groups, rng, False, args.max_batches):
-            batch = tensors(raw, device)
+            batch = tensors(raw, device, args.variant)
             loss, logits = loss_and_logits(model, batch, args)
             predicted = logits.argmax(dim=1)
             ideal = batch["q"].argmin(dim=1)
@@ -213,29 +210,29 @@ def evaluate(model, dataset, split, args, device):
 
 
 def checkpoint_payload(model, args, epoch, metrics):
-    is_groupwise = args.architecture.startswith(("v6_", "v7_"))
-    use_state = bool(getattr(model, "use_state", args.architecture != "energy_q_local"))
-    use_physics = bool(getattr(model, "use_physics_residual", False))
-    use_set = bool(getattr(model, "use_set_attention", False))
+    score_mode = "neural_only" if args.variant == "neural_only" else "full"
+    masked_channels = NO_WIND_CHANNELS if args.variant == "no_wind" else ()
+    masked_state = NO_WIND_STATE_FEATURES if args.variant == "no_wind" else ()
     return {
         "state_dict": model.state_dict(),
         "model_config": {
             "model_family": "energy_candidate_ranker3d",
             "architecture": args.architecture,
+            "score_mode": score_mode,
+            "ablation_variant": args.variant,
             "feature_version": FEATURE_VERSION,
             "channel_names": list(CHANNEL_NAMES),
             "in_channels": len(CHANNEL_NAMES), "patch_size": 9,
             "wind_reference_speed": 15.0,
-            "use_state": use_state,
-            "use_global": args.architecture == "energy_q_global",
-            "use_physics_residual": use_physics,
-            "use_set_attention": use_set,
-            "groupwise": is_groupwise,
-            "cheap_state": is_groupwise,
-            "use_relative_state": bool(getattr(model, "use_relative_state", False)),
-            "dual_phase": bool(getattr(model, "dual_phase", False)),
-            "confidence_gate": bool(getattr(model, "confidence_gate", False)),
+            "use_state": True, "use_global": False,
+            "use_physics_score": score_mode == "full",
+            "use_physics_residual": score_mode == "full", "use_set_attention": False,
+            "groupwise": True, "cheap_state": True,
+            "use_relative_state": True, "dual_phase": False,
+            "confidence_gate": False,
             "state_features": 12, "global_patch_size": 9, "global_stride": 4,
+            "masked_channels": list(masked_channels),
+            "masked_state_features": list(masked_state),
             "output_semantics": "higher_is_lower_online_energy_Q",
         },
         "training": vars(args), "epoch": epoch, "validation": metrics,
@@ -266,7 +263,10 @@ def main():
     if device.type == "cuda":
         torch.cuda.manual_seed_all(args.seed)
         torch.backends.cuda.matmul.allow_tf32 = True
-    model = build_energy_candidate_ranker(args.architecture).to(device)
+    score_mode = "neural_only" if args.variant == "neural_only" else "full"
+    model = build_energy_candidate_ranker(
+        args.architecture, score_mode=score_mode
+    ).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scaler = torch.amp.GradScaler("cuda", enabled=args.amp and device.type == "cuda")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -276,6 +276,8 @@ def main():
     start_epoch, stale, history, top = 1, 0, [], []
     if args.resume and last_path.is_file():
         resume = torch.load(last_path, map_location=device, weights_only=False)
+        if resume.get("model_config", {}).get("ablation_variant", "full") != args.variant:
+            raise ValueError("Resume checkpoint ablation variant does not match --variant")
         model.load_state_dict(resume["state_dict"])
         optimizer.load_state_dict(resume["optimizer"])
         start_epoch = int(resume["epoch"]) + 1
@@ -286,7 +288,7 @@ def main():
         running, seen = 0.0, 0
         batches = shard_batches(dataset, "train", args.batch_groups, rng, True, args.max_batches)
         for raw in tqdm(batches, desc=f"{args.architecture} epoch {epoch}/{args.epochs}", dynamic_ncols=True):
-            batch = tensors(raw, device)
+            batch = tensors(raw, device, args.variant)
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type, enabled=args.amp and device.type == "cuda"):
                 loss, logits = loss_and_logits(model, batch, args)
@@ -329,7 +331,8 @@ def main():
     shutil.copy2(top[0]["path"], output)
     test = evaluate(model=load_model(output, device), dataset=dataset, split="test", args=args, device=device)
     result = {
-        "architecture": args.architecture, "loss_mode": args.loss_mode,
+        "architecture": args.architecture, "variant": args.variant,
+        "loss_mode": args.loss_mode,
         "history": history, "top_candidates": top, "test": test,
     }
     output.with_suffix(".results.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -339,7 +342,10 @@ def main():
 
 def load_model(path, device):
     payload = torch.load(path, map_location=device, weights_only=False)
-    model = build_energy_candidate_ranker(payload["model_config"]["architecture"]).to(device)
+    config = payload["model_config"]
+    model = build_energy_candidate_ranker(
+        config["architecture"], score_mode=config.get("score_mode", "full")
+    ).to(device)
     model.load_state_dict(payload["state_dict"])
     return model
 

@@ -197,6 +197,9 @@ class Grid(BaseMap):
         self._dense_wind_y: Optional[np.ndarray] = None
         # Per-cell dense 3D wind arrays (shape (W,H,D,3)), set by set_dense_wind_3d()
         self._dense_wind_3d: Optional[np.ndarray] = None
+        self._segment_wind_cache: Dict[tuple, np.ndarray] = {}
+        self._segment_wind_cache_limit = 65_536
+        self._max_wind_speed_cache: Optional[float] = None
 
         self.inflation_radius = inflation_radius
         if self.inflation_radius >= 1:
@@ -302,6 +305,7 @@ class Grid(BaseMap):
         self.reference_altitude = None if reference_altitude is None else float(reference_altitude)
         self.wind_metadata = dict(metadata or {})
         self.wind_field_enabled = bool(np.linalg.norm(self.wind_base + self.wind_bias) > 1e-9 or self.wind_layers)
+        self._invalidate_wind_caches()
 
     def clear_wind_field(self) -> None:
         self.wind_field_enabled = False
@@ -313,6 +317,7 @@ class Grid(BaseMap):
         self._dense_wind_x = None
         self._dense_wind_y = None
         self._dense_wind_3d = None
+        self._invalidate_wind_caches()
 
     def set_dense_wind_2d(self, wind_x: "np.ndarray", wind_y: "np.ndarray") -> None:
         """Attach per-cell 2D wind vectors directly.
@@ -329,6 +334,7 @@ class Grid(BaseMap):
         self._dense_wind_y = np.asarray(wind_y, dtype=float)
         self.wind2d_enabled = True   # for 2D duck-typing compatibility
         self.wind_field_enabled = True
+        self._invalidate_wind_caches()
 
     def set_wind_layers_2d(
         self,
@@ -375,6 +381,27 @@ class Grid(BaseMap):
             )
         self._dense_wind_3d = np.asarray(wind_3d, dtype=float)
         self.wind_field_enabled = True
+        self._invalidate_wind_caches()
+
+    def _invalidate_wind_caches(self) -> None:
+        self._segment_wind_cache.clear()
+        self._max_wind_speed_cache = None
+
+    def max_wind_speed(self) -> float:
+        """Return a cached conservative upper bound on wind-vector magnitude."""
+        if self._max_wind_speed_cache is not None:
+            return self._max_wind_speed_cache
+        if self._dense_wind_3d is not None:
+            value = float(np.max(np.linalg.norm(self._dense_wind_3d, axis=-1)))
+        elif self._dense_wind_x is not None:
+            value = float(np.max(np.hypot(self._dense_wind_x, self._dense_wind_y)))
+        else:
+            # Layer boxes may overlap. Summing their magnitudes is conservative
+            # even when it is looser than the true maximum field magnitude.
+            value = float(np.linalg.norm(self.wind_base + self.wind_bias))
+            value += sum(float(np.linalg.norm(layer["vector"])) for layer in self.wind_layers)
+        self._max_wind_speed_cache = value
+        return value
 
     def wind_at_point(self, point: Tuple[float, ...], map_frame: bool = True) -> np.ndarray:
         # --- 2D dense wind: O(1) per-cell lookup ---
@@ -415,11 +442,69 @@ class Grid(BaseMap):
         sample_step: float = 1.0,
         map_frame: bool = True,
     ) -> np.ndarray:
-        sample_points = self._segment_sample_points(p1, p2, sample_step=sample_step, map_frame=map_frame)
-        if not sample_points:
-            return np.zeros(3, dtype=float)
-        winds = [self.wind_at_point(point, map_frame=True) for point in sample_points]
-        return np.mean(winds, axis=0)
+        start = np.asarray(
+            p1 if map_frame else self.world_to_map(p1, discrete=False), dtype=float,
+        )
+        end = np.asarray(
+            p2 if map_frame else self.world_to_map(p2, discrete=False), dtype=float,
+        )
+        cache_key = (
+            tuple(float(value) for value in start),
+            tuple(float(value) for value in end),
+            float(sample_step),
+        )
+        cached = self._segment_wind_cache.get(cache_key)
+        if cached is not None:
+            return cached.copy()
+
+        length = float(np.linalg.norm(end - start))
+        steps = max(2, int(math.ceil(length / max(sample_step, 1e-6))))
+        fractions = np.arange(steps + 1, dtype=float) / steps
+        samples = start[None, :] + (end - start)[None, :] * fractions[:, None]
+
+        if self._dense_wind_3d is not None:
+            indices = samples.astype(np.intp)
+            in_bounds = np.all(
+                (indices >= 0) & (indices < np.asarray(self.shape, dtype=np.intp)), axis=1,
+            )
+            winds = np.zeros((len(samples), 3), dtype=float)
+            if np.any(in_bounds):
+                valid_indices = indices[in_bounds]
+                cell_types = self.type_map.data[tuple(valid_indices.T)]
+                expandable = (
+                    (cell_types != TYPES.OBSTACLE) & (cell_types != TYPES.INFLATION)
+                )
+                valid_rows = np.flatnonzero(in_bounds)[expandable]
+                selected = valid_indices[expandable]
+                winds[valid_rows] = self._dense_wind_3d[tuple(selected.T)]
+            result = np.mean(winds, axis=0)
+        elif self._dense_wind_x is not None:
+            indices = samples.astype(np.intp)
+            in_bounds = np.all(
+                (indices >= 0) & (indices < np.asarray(self.shape, dtype=np.intp)), axis=1,
+            )
+            winds = np.zeros((len(samples), 2), dtype=float)
+            if np.any(in_bounds):
+                valid_indices = indices[in_bounds]
+                cell_types = self.type_map.data[tuple(valid_indices.T)]
+                expandable = (
+                    (cell_types != TYPES.OBSTACLE) & (cell_types != TYPES.INFLATION)
+                )
+                valid_rows = np.flatnonzero(in_bounds)[expandable]
+                selected = valid_indices[expandable]
+                winds[valid_rows, 0] = self._dense_wind_x[tuple(selected.T)]
+                winds[valid_rows, 1] = self._dense_wind_y[tuple(selected.T)]
+            result = np.mean(winds, axis=0)
+        else:
+            result = np.mean(
+                [self.wind_at_point(tuple(point), map_frame=True) for point in samples],
+                axis=0,
+            )
+
+        if len(self._segment_wind_cache) >= self._segment_wind_cache_limit:
+            self._segment_wind_cache.pop(next(iter(self._segment_wind_cache)))
+        self._segment_wind_cache[cache_key] = np.asarray(result, dtype=float)
+        return np.asarray(result, dtype=float).copy()
 
     def sample_wind_field(
         self,
@@ -651,36 +736,32 @@ class Grid(BaseMap):
         # Use a conservative "supercover" sampling so a segment that grazes a cell
         # corner or edge is still treated as colliding with that occupied cell.
         steps = max(1, int(np.ceil(np.max(np.abs(delta)) * 2)))
-        touched = []
-        seen = set()
+        fractions = np.arange(steps + 1, dtype=float) / steps
+        samples = p1[None, :] + delta[None, :] * fractions[:, None]
+        lower = np.floor(samples).astype(np.intp)
+        upper = np.ceil(samples).astype(np.intp)
+        choices = np.asarray(tuple(product((0, 1), repeat=self.dim)), dtype=bool)
+        cells = np.where(
+            choices[None, :, :], upper[:, None, :], lower[:, None, :],
+        ).reshape(-1, self.dim)
+        cells = np.clip(cells, 0, np.asarray(self.shape, dtype=np.intp) - 1)
+        _, first_indices = np.unique(cells, axis=0, return_index=True)
+        cells = cells[np.sort(first_indices)]
 
-        for i in range(steps + 1):
-            t = i / steps
-            sample = p1 + delta * t
+        cell_types = self.type_map.data[tuple(cells.T)]
+        if np.any(cell_types == TYPES.OBSTACLE):
+            return True
+        if not np.any(cell_types == TYPES.INFLATION):
+            return False
 
-            axis_candidates = []
-            for coord in sample:
-                lower = int(np.floor(coord))
-                upper = int(np.ceil(coord))
-                if lower == upper:
-                    axis_candidates.append((lower,))
-                else:
-                    axis_candidates.append((lower, upper))
-
-            for candidate in product(*axis_candidates):
-                cell = tuple(
-                    max(0, min(self.shape[d] - 1, int(candidate[d])))
-                    for d in range(self.dim)
-                )
-                if cell not in seen:
-                    seen.add(cell)
-                    touched.append(cell)
-
+        # Preserve the existing direction-aware inflation escape rule. The
+        # common obstacle-free case has already returned through vectorized code.
         last_point = p1.astype(int)
-        for cell in touched:
-            if not self.is_expandable(cell, tuple(last_point)):
+        for cell in cells:
+            cell_tuple = tuple(int(value) for value in cell)
+            if not self.is_expandable(cell_tuple, tuple(last_point)):
                 return True
-            last_point = np.asarray(cell, dtype=int)
+            last_point = cell
 
         return False
 

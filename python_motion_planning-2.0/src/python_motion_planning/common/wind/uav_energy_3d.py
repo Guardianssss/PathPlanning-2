@@ -84,6 +84,33 @@ class UAV3DEnergyModel:
     def edge_energy(self, p1, p2, map_) -> float:
         return self.edge_components(p1, p2, map_)["energy"]
 
+    def edge_energy_lower_bound(self, p1, p2, map_) -> float:
+        """Cheap admissible lower bound used to reject non-improving edges.
+
+        The bound assumes the most favourable possible tailwind anywhere in
+        the map, zero crosswind, and retains the unavoidable climb energy.
+        It can therefore skip work but cannot discard a genuinely cheaper edge.
+        """
+        start = np.asarray(p1, dtype=float)
+        end = np.asarray(p2, dtype=float)
+        delta = end - start
+        length = float(np.linalg.norm(delta))
+        if length < 1e-12:
+            return 0.0
+        max_wind = (
+            float(map_.max_wind_speed())
+            if hasattr(map_, "max_wind_speed") else 0.0
+        )
+        maximum_ground_speed = max(
+            self.min_ground_speed_m_s, self.cruise_speed_m_s + max_wind,
+        )
+        aerodynamic = (
+            self.drag_factor * self.cruise_speed_m_s**3
+            * length / maximum_ground_speed
+        )
+        climb = self.climb_energy_per_meter * max(0.0, float(delta[2]))
+        return float(aerodynamic + climb)
+
     def path_energy(self, path: Iterable, map_) -> float:
         points = list(path)
         return float(sum(

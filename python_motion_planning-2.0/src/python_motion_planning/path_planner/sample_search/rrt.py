@@ -155,7 +155,15 @@ class RRT(BasePathPlanner):
         # Sample goal directly with specified probability
         if random.random() < self.goal_sample_rate:
             return Node(self.goal, None, 0, 0)
-            
+
+        return self._generate_uniform_node()
+
+    def _generate_uniform_node(self) -> Node:
+        """Draw one map-wide sample without applying goal bias.
+
+        Keeping the goal draw separate lets derived samplers compose their own
+        policies without accidentally applying ``goal_sample_rate`` twice.
+        """
         point = []
         # Generate random integer point within grid bounds
         for d in range(self.dim):

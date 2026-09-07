@@ -17,6 +17,12 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from final_cnn_rrt_star_config import (
+    RATE_SENSITIVITY,
+    cli_args as final_cnn_cli_args,
+    validate_checkpoint,
+)
+
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCHMARK = ROOT / "3D" / "benchmark_planner_suite_3d.py"
@@ -59,11 +65,14 @@ def experiments() -> list[Experiment]:
             )
         )
 
-    rate_cases = (
-        ("r030", 0.30, 0.45, 0.60),
-        ("r045", 0.45, 0.30, 0.45),
-        ("r060", 0.60, 0.15, 0.30),
-        ("r075", 0.75, 0.00, 0.15),
+    rate_cases = tuple(
+        (
+            f"r{int(round(cnn * 100)):03d}",
+            cnn,
+            0.95 - cnn,
+            1.10 - cnn,
+        )
+        for cnn in RATE_SENSITIVITY
     )
     for label, cnn, global_rate, stalled_global in rate_cases:
         matrix.append(
@@ -75,7 +84,7 @@ def experiments() -> list[Experiment]:
                     "--global-rate", str(global_rate),
                     "--stagnation-global-rate", str(stalled_global),
                 ),
-                is_reference=cnn == 0.60,
+                is_reference=cnn == 0.80,
             )
         )
 
@@ -211,7 +220,6 @@ def parse_args() -> argparse.Namespace:
         help="Families to run, or 'all'. Use --list to show family names.",
     )
     parser.add_argument("--list", action="store_true")
-    parser.add_argument("--model", default="models/patch_cnn_3d_u258_quality_p9_seed42.pt")
     parser.add_argument("--geometry", nargs="+", default=[
         "3D/fluent_batch/geometry_sparse",
         "3D/fluent_batch/geometry_normal",
@@ -246,6 +254,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    validate_checkpoint(ROOT)
     matrix = experiments()
     if bool(args.narrow_geometry) != bool(args.narrow_map_list):
         raise ValueError("--narrow-geometry and --narrow-map-list must be supplied together")
@@ -298,7 +307,7 @@ def main() -> int:
             "--geometry", *(item.geometry or tuple(args.geometry)),
             "--wind", args.wind,
             "--map-list", item.map_list or args.map_list,
-            "--model", args.model,
+            *final_cnn_cli_args(ROOT),
             "--planners", *item.planners,
             "--reference", item.reference,
             "--num-maps", str(args.num_maps),

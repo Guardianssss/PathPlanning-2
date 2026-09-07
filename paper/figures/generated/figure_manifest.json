@@ -34,7 +34,7 @@
   {
     "figure": 3,
     "status": "complete",
-    "source": "planner_suite_summary.csv"
+    "source": "first-solution planner comparison data"
   },
   {
     "figure": 4,
@@ -42,18 +42,18 @@
     "source": "validated path_archive runs with path_json"
   },
   {
+    "figure": "4b",
+    "status": "complete",
+    "source": "three fixed-endpoint held-out map reruns; one seed; 1,000 iterations"
+  },
+  {
+    "figure": "4c",
+    "status": "complete",
+    "source": "validated path archive; maximum Frontier-to-CNN gap within each endpoint-height class"
+  },
+  {
     "figure": 5,
     "status": "complete",
-    "source": "validated fixed-budget and optimality reruns"
-  },
-  {
-    "figure": 6,
-    "status": "complete",
-    "source": "density main tables; planner suite; ablation-90"
-  },
-  {
-    "figure": 7,
-    "status": "complete",
-    "source": "validated p3/p6/p9/p12/p15 reruns; 600 iterations; runs=1"
+    "source": "current fixed-iteration reruns plus deterministic discrete Energy A* reference"
   }
 ]

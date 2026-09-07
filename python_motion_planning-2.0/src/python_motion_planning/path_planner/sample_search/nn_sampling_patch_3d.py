@@ -1,8 +1,4 @@
-"""Feature extraction and the production V5A0 3D patch prefilter.
-
-Historical architecture experiments were retired after selecting Optimized
-V7-3; their conclusions remain in ``3D/ABLATION_CONCLUSIONS_ARCHIVE.md``.
-"""
+"""Feature extraction and the final V5A-0 3D candidate-ranking network."""
 
 from __future__ import annotations
 
@@ -11,6 +7,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 import numpy as np
+from scipy.ndimage import map_coordinates
 
 from python_motion_planning.common import Grid, TYPES
 
@@ -33,6 +30,7 @@ N_CHANNELS = len(CHANNEL_NAMES)
 DEFAULT_PATCH_SIZE = 9
 DEFAULT_WIND_REFERENCE_SPEED = 15.0
 SUPPORTED_PATCH_SIZES = (9,)
+SUPPORTED_CONTEXT_WINDOW_SIZES = (3, 6, 9, 12, 15)
 ARCHITECTURE_NAMES = ("v5a0",)
 ARCHITECTURE_DESCRIPTIONS = {
     "v5a0": "odd-aligned 8-channel environment backbone plus 4D goal embedding",
@@ -75,7 +73,7 @@ if nn is not None:
 
 
     class PatchCNN3DV5A0(nn.Module):
-        """Production prefilter with an environment tensor and goal vector."""
+        """Final candidate ranker with an environment tensor and goal vector."""
 
         architecture = "v5a0"
         spatial_channels = SPATIAL_CHANNELS
@@ -150,13 +148,27 @@ else:
 
 
 class PatchFeatureExtractor3D:
-    def __init__(self, patch_size=9, wind_reference_speed=15.0, masked_channels=()):
+    def __init__(
+        self,
+        patch_size=9,
+        wind_reference_speed=15.0,
+        masked_channels=(),
+        context_window_size=None,
+    ):
         if patch_size not in SUPPORTED_PATCH_SIZES:
             raise ValueError(f"patch_size must be one of {SUPPORTED_PATCH_SIZES}.")
+        if context_window_size is None:
+            context_window_size = patch_size
+        if context_window_size not in SUPPORTED_CONTEXT_WINDOW_SIZES:
+            raise ValueError(
+                "context_window_size must be one of "
+                f"{SUPPORTED_CONTEXT_WINDOW_SIZES}."
+            )
         if wind_reference_speed <= 0:
             raise ValueError("wind_reference_speed must be positive.")
         self.patch_size = int(patch_size)
         self.half = self.patch_size // 2
+        self.context_window_size = int(context_window_size)
         self.wind_reference_speed = float(wind_reference_speed)
         requested = set(masked_channels)
         unknown = sorted(requested - set(CHANNEL_NAMES))
@@ -176,6 +188,7 @@ class PatchFeatureExtractor3D:
             "channel_names": list(CHANNEL_NAMES),
             "in_channels": N_CHANNELS,
             "patch_size": self.patch_size,
+            "context_window_size": self.context_window_size,
             "wind_reference_speed": self.wind_reference_speed,
             "masked_channels": list(self.masked_channels),
         }
@@ -244,6 +257,8 @@ class PatchFeatureExtractor3D:
     def extract_patch(self, cx, cy, cz):
         if self._full_features is None:
             raise RuntimeError("build_full_features() must be called first.")
+        if self.context_window_size != self.patch_size:
+            return self._extract_resampled_context(cx, cy, cz)
         channels, width, height, depth = self._full_features.shape
         starts = [int(cx) - self.half, int(cy) - self.half, int(cz) - self.half]
         sizes = (width, height, depth)
@@ -263,6 +278,43 @@ class PatchFeatureExtractor3D:
             source_start[2]:source_end[2],
         ]
         return patch
+
+    def _extract_resampled_context(self, cx, cy, cz):
+        """Sample a centred physical context into the fixed 9-cube model input.
+
+        V5A-0 is frozen at a 9x9x9 tensor input.  Sensitivity experiments vary
+        only the physical context span and use trilinear interpolation to keep
+        the candidate exactly at the central output voxel.  The P9 path above
+        remains byte-for-byte identical to the production extractor.
+        """
+        center = np.asarray((int(cx), int(cy), int(cz)), dtype=np.float32)
+        radius = (self.context_window_size - 1) / 2.0
+        offsets = np.linspace(
+            -radius, radius, self.patch_size, dtype=np.float32,
+        )
+        coordinates = np.meshgrid(
+            center[0] + offsets,
+            center[1] + offsets,
+            center[2] + offsets,
+            indexing="ij",
+        )
+        spatial_coordinates = np.stack(coordinates, axis=0)
+        channels = self._full_features.shape[0]
+        sample_coordinates = np.empty(
+            (4, channels) + (self.patch_size,) * 3, dtype=np.float32,
+        )
+        sample_coordinates[0] = np.arange(channels, dtype=np.float32)[
+            :, None, None, None
+        ]
+        sample_coordinates[1:] = spatial_coordinates[:, None]
+        return map_coordinates(
+            self._full_features,
+            sample_coordinates,
+            order=1,
+            mode="constant",
+            cval=0.0,
+            prefilter=False,
+        ).astype(np.float32, copy=False)
 
     def extract(self, map_, start, goal, cx, cy, cz):
         self.build_full_features(map_, start, goal)
@@ -324,7 +376,8 @@ class PatchCNNSampler3D:
 
 __all__ = [
     "FEATURE_VERSION", "CHANNEL_NAMES", "NO_WIND_CHANNELS", "N_CHANNELS",
-    "SUPPORTED_PATCH_SIZES", "ARCHITECTURE_NAMES", "ARCHITECTURE_DESCRIPTIONS",
+    "SUPPORTED_PATCH_SIZES", "SUPPORTED_CONTEXT_WINDOW_SIZES",
+    "ARCHITECTURE_NAMES", "ARCHITECTURE_DESCRIPTIONS",
     "SPATIAL_CHANNELS", "GOAL_CHANNELS", "PatchCNN3D", "PatchCNN3DV5A0",
     "build_patch_cnn_3d", "PatchFeatureExtractor3D", "PatchCNNSampler3D",
     "load_patch_cnn_checkpoint",

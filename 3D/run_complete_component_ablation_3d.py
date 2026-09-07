@@ -11,6 +11,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from final_cnn_rrt_star_config import (
+    cli_args as final_cnn_cli_args,
+    validate_checkpoint,
+)
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PLANNERS = (
@@ -49,8 +54,11 @@ def parse_args(argv=None):
     parser.add_argument("--num-maps", type=int, default=30)
     parser.add_argument("--pairs-per-map", type=int, default=3)
     parser.add_argument(
-        "--runs", type=int, default=1,
-        help="One run reproduces the manuscript's 90 attempts per planner.",
+        "--runs", type=int, default=3,
+        help=(
+            "Three runs with all three wind speeds produce 810 attempts per "
+            "planner (30 geometries x 3 winds x 3 endpoints x 3 seeds)."
+        ),
     )
     parser.add_argument("--sample-steps", type=int, default=600)
     parser.add_argument("--workers", type=int, default=6)
@@ -169,15 +177,9 @@ def balanced_selection_maps(args) -> tuple[Path, int]:
 
 
 def common_cnn_args(args, no_wind_prefilter: Path) -> list[object]:
-    production = PROJECT_ROOT / "3D" / "models" / "optimized_v73"
     return [
-        "--cnn-prefilter-model", production / "prefilter_v5a0.pt",
+        *final_cnn_cli_args(PROJECT_ROOT),
         "--no-wind-prefilter-model", no_wind_prefilter,
-        "--cnn-two-stage-top-k", "8", "--cnn-score-location", "steered",
-        "--cnn-candidate-execution", "requested", "--cnn-rate", "0.80",
-        "--cnn-direct-frontier-rate", "0.0", "--global-rate", "0.15",
-        "--stagnation-steps", "100", "--stagnation-global-rate", "0.30",
-        "--candidates", "30", "--queue-size", "6",
     ]
 
 
@@ -263,21 +265,22 @@ def formal_command(args, no_wind_prefilter: Path, audit_only=False):
     if audit_only:
         return [*command, "--audit-only"]
     output_dir = absolute(args.output_dir)
-    budget = output_dir / f"complete_components_budget_b{args.sample_steps}.csv"
     first = output_dir / f"complete_components_first_b{args.sample_steps}cap.csv"
     return [
-        *command, "--map-list", absolute(args.map_list), "--one-wind-per-map",
+        *command, "--map-list", absolute(args.map_list),
+        "--wind-speeds", "2", "5", "8",
         "--num-maps", args.num_maps, "--pairs-per-map", args.pairs_per_map,
         "--runs", args.runs, "--sample-steps", args.sample_steps,
-        "--stop-policy", "budget", "--workers", args.workers,
+        "--stop-policy", "first", "--workers", args.workers,
         "--torch-threads", args.torch_threads, "--seed", args.seed,
         "--bootstrap-samples", args.bootstrap_samples,
-        "--first-snapshot-output", first, "--output", budget,
+        "--output", first,
     ]
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    validate_checkpoint(PROJECT_ROOT)
     counts = (
         args.num_maps, args.pairs_per_map, args.runs, args.sample_steps,
         args.workers, args.torch_threads, args.epochs, args.early_stop,
@@ -321,9 +324,8 @@ def main(argv=None) -> int:
     if "run" in args.stages:
         output_dir = absolute(args.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        budget = output_dir / f"complete_components_budget_b{args.sample_steps}.csv"
         first = output_dir / f"complete_components_first_b{args.sample_steps}cap.csv"
-        if args.execute and not args.overwrite and (budget.exists() or first.exists()):
+        if args.execute and not args.overwrite and first.exists():
             raise FileExistsError(
                 f"Formal output already exists under {output_dir}; pass --overwrite to replace it"
             )

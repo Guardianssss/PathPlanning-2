@@ -531,7 +531,17 @@ def _write_csv_records(path: Path, records: list[dict]) -> None:
             )
             writer.writeheader()
             writer.writerows(records)
-    temporary.replace(path)
+    # On Windows, Excel, Explorer preview, Defender, or the indexing service can
+    # briefly hold the destination between close() and os.replace().  Treat that
+    # as a transient checkpoint-write condition instead of losing a long batch.
+    for attempt in range(12):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if attempt == 11:
+                raise
+            time.sleep(min(0.25 * (2 ** attempt), 2.0))
 
 
 def _save_raw_checkpoint(
@@ -555,8 +565,8 @@ def main():
     parser.add_argument("--wind", type=str, default="3D/fluent_batch/wind_fields")
     parser.add_argument(
         "--model", type=str,
-        default="models/patch_cnn_3d_u258_quality_p9_seed42.pt",
-        help="Current 12-channel PatchCNN checkpoint.",
+        default="3D/models/final_cnn_rrt_star/prefilter_v5a0.pt",
+        help="Final V5A-0 candidate-ranking checkpoint.",
     )
     parser.add_argument("--map-list", type=str, required=True,
                         help="独立测试建筑清单，例如数据集目录中的 test_maps.txt")

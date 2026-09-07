@@ -8,6 +8,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from final_cnn_rrt_star_config import (
+    cli_args as final_cnn_cli_args,
+    validate_checkpoint,
+)
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PLANNERS = (
@@ -53,24 +58,12 @@ def run(command: list[object], execute: bool) -> None:
 
 
 def benchmark_command(args, audit_only=False):
-    model_dir = PROJECT_ROOT / "3D" / "models" / "optimized_v73"
     command: list[object] = [
         sys.executable,
         PROJECT_ROOT / "3D" / "benchmark_planner_suite_3d.py",
         "--planners", *PLANNERS,
         "--reference", "cnn_rrt_star",
-        "--model", model_dir / "ranker_v73.pt",
-        "--cnn-prefilter-model", model_dir / "prefilter_v5a0.pt",
-        "--cnn-two-stage-top-k", "8",
-        "--cnn-score-location", "steered",
-        "--cnn-candidate-execution", "requested",
-        "--cnn-rate", "0.80",
-        "--cnn-direct-frontier-rate", "0.0",
-        "--global-rate", "0.15",
-        "--stagnation-steps", "100",
-        "--stagnation-global-rate", "0.30",
-        "--candidates", "30",
-        "--queue-size", "6",
+        *final_cnn_cli_args(PROJECT_ROOT),
         "--device", args.device,
     ]
     if audit_only:
@@ -100,10 +93,7 @@ def main(argv=None):
     )
     if min(counts) < 1:
         raise ValueError("Counts, cap, workers and bootstrap samples must be positive")
-    model_dir = PROJECT_ROOT / "3D" / "models" / "optimized_v73"
-    for name in ("ranker_v73.pt", "prefilter_v5a0.pt"):
-        if not (model_dir / name).is_file():
-            raise FileNotFoundError(model_dir / name)
+    validate_checkpoint(PROJECT_ROOT)
     if "test" in args.stages:
         run(benchmark_command(args, audit_only=True), args.execute)
     if "run" in args.stages:

@@ -1,0 +1,26 @@
+{
+  "rates": [
+    0.5,
+    0.65,
+    0.8,
+    0.95
+  ],
+  "reference_rate": 0.8,
+  "cnn_algorithm_id": "final_cnn_rrt_star_v1",
+  "stop_policy": "first solution",
+  "failure_step_cap": 600,
+  "independent_unit": "held-out building map",
+  "attempts_per_rate": 810,
+  "design": "30 held-out geometries x 3 wind speeds x 3 endpoint scenarios x 3 stochastic repeats",
+  "common_success_runs": 810,
+  "success_cohort": "all attempts",
+  "path_metric_cohort": "same run identities successful at all four rates",
+  "omnibus_test": "Friedman on map means",
+  "planned_contrasts": "each non-reference rate versus 0.80",
+  "pairwise_test": "two-sided Wilcoxon signed-rank on map means",
+  "multiple_comparisons": "Holm within each metric across three contrasts",
+  "confidence_interval": "map bootstrap, 10000 samples",
+  "wall_clock_inference": "excluded because maps were run in parallel",
+  "search_time_summary": "descriptive map means over all 810 attempts per rate",
+  "missing_data": "failed runs excluded only from the predeclared four-rate common-success path cohort"
+}

@@ -17,12 +17,13 @@ import pandas as pd
 from result_cohorts import (
     fixed_budget_common_success_runs,
     reused_energy_astar_fixed_budget_common_scenarios,
+    validate_final_result_metadata,
 )
 
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "3D" / "benchmark_results"
-RERUN = RESULTS / "paper_rerun_2026"
+RERUN = RESULTS / "paper_final_2026"
 OUT = ROOT / "paper" / "figures" / "generated"
 COLORS = {
     "gray": "#6B7280", "blue": "#2F6B9A", "teal": "#2A9D8F",
@@ -70,6 +71,123 @@ def box(ax, xy, width, height, text, color, size=7.5) -> None:
 def arrow(ax, start, end) -> None:
     ax.add_patch(FancyArrowPatch(start, end, arrowstyle="-|>", mutation_scale=11,
                                 linewidth=1.0, color=COLORS["dark"]))
+
+
+def figure_concept_role_separation() -> dict:
+    """Broad-audience concept: learning suggests, the planner decides."""
+    fig, ax = plt.subplots(figsize=(7.2, 2.45))
+    ax.set(xlim=(0, 1), ylim=(0, 1))
+    ax.axis("off")
+    chinese_font = "Microsoft YaHei"
+
+    ax.text(
+        0.50, 0.94, "网络提供搜索先验，规划器保留最终裁决",
+        ha="center", va="center", size=10.5, weight="bold",
+        color=COLORS["dark"], fontfamily=chinese_font,
+    )
+    ax.text(
+        0.50, 0.875, "从建议到可执行路径的三层职责分离",
+        ha="center", va="center", size=7.0, color="#667583",
+        fontfamily=chinese_font,
+    )
+
+    def role_box(x, width, face, accent, eyebrow, title, detail):
+        y, height = 0.37, 0.39
+        ax.add_patch(FancyBboxPatch(
+            (x, y), width, height,
+            boxstyle="round,pad=0.012,rounding_size=0.025",
+            facecolor=face, edgecolor="#AAB6C2", linewidth=0.8,
+        ))
+        ax.add_patch(FancyBboxPatch(
+            (x + 0.016, y + height - 0.080), 0.070, 0.047,
+            boxstyle="round,pad=0.008,rounding_size=0.012",
+            facecolor=accent, edgecolor="none",
+        ))
+        ax.text(
+            x + 0.051, y + height - 0.056, eyebrow,
+            ha="center", va="center", size=5.7, color="white", weight="bold",
+            fontfamily=chinese_font,
+        )
+        ax.text(
+            x + width / 2, y + 0.225, title,
+            ha="center", va="center", size=8.3, weight="bold", color=accent,
+            fontfamily=chinese_font,
+        )
+        ax.text(
+            x + width / 2, y + 0.105, detail,
+            ha="center", va="center", size=6.5, color="#43515E",
+            linespacing=1.35, fontfamily=chinese_font,
+        )
+
+    # Planning state is intentionally compact: it provides context, not a fourth role.
+    ax.add_patch(FancyBboxPatch(
+        (0.018, 0.405), 0.145, 0.32,
+        boxstyle="round,pad=0.012,rounding_size=0.022",
+        facecolor="#F5F7F9", edgecolor="#AAB6C2", linewidth=0.8,
+    ))
+    ax.text(
+        0.0905, 0.640, "规划状态", ha="center", va="center",
+        size=7.5, weight="bold", color=COLORS["dark"], fontfamily=chinese_font,
+    )
+    ax.text(
+        0.0905, 0.525, "局部风场 · 障碍\n目标 · 当前搜索树",
+        ha="center", va="center", size=6.2, color="#52616E",
+        linespacing=1.35, fontfamily=chinese_font,
+    )
+
+    role_box(
+        0.205, 0.205, "#F2EAF6", COLORS["purple"], "建议",
+        "学习建议", "CNN 排序候选位置\n不直接生成路径",
+    )
+    role_box(
+        0.452, 0.225, "#E8F1F7", COLORS["blue"], "验证",
+        "物理/几何验证", "有限步长扩展 · 碰撞检测\n环境约束过滤",
+    )
+    role_box(
+        0.719, 0.205, "#E7F3EE", COLORS["teal"], "裁决",
+        "搜索优化", "能耗父节点 · 邻域重布线\n更新可行路径",
+    )
+
+    arrow(ax, (0.165, 0.565), (0.198, 0.565))
+    arrow(ax, (0.412, 0.565), (0.445, 0.565))
+    arrow(ax, (0.679, 0.565), (0.712, 0.565))
+
+    ax.add_patch(FancyBboxPatch(
+        (0.936, 0.445), 0.055, 0.24,
+        boxstyle="round,pad=0.010,rounding_size=0.020",
+        facecolor="#FFF4DE", edgecolor=COLORS["orange"], linewidth=0.9,
+    ))
+    ax.text(
+        0.9635, 0.565, "安全\n节能\n路径", ha="center", va="center",
+        size=6.2, weight="bold", color="#805B00", linespacing=1.15,
+        fontfamily=chinese_font,
+    )
+    arrow(ax, (0.926, 0.565), (0.932, 0.565))
+
+    # Independent exploration bypasses learned ranking and enters validation directly.
+    ax.add_patch(FancyArrowPatch(
+        (0.090, 0.395), (0.555, 0.355),
+        connectionstyle="arc3,rad=0.18", arrowstyle="-|>", mutation_scale=10,
+        linewidth=1.0, linestyle=(0, (4, 3)), color=COLORS["gray"],
+    ))
+    ax.text(
+        0.305, 0.145, "独立全局探索：不经过学习排序的替代支路",
+        ha="center", va="center", size=6.3, color=COLORS["gray"],
+        fontfamily=chinese_font,
+    )
+    ax.text(
+        0.50, 0.045, "学习负责优先级；约束负责可执行性；RRT* 负责累计代价与路径更新",
+        ha="center", va="center", size=6.7, color="#3F4C58",
+        fontfamily=chinese_font,
+    )
+
+    save(fig, "figure_concept_role_separation_zh")
+    return {
+        "figure": "concept",
+        "status": "complete",
+        "source": "method responsibility specification",
+        "layout": "single-panel suggest-verify-decide concept schematic",
+    }
 
 
 def figure1() -> dict:
@@ -629,53 +747,126 @@ def figure2_parent_rewiring() -> dict:
 
 
 def figure3() -> dict:
-    main = pd.read_csv(RESULTS / "planner_suite_summary.csv").set_index("planner")
-    energy_astar = pd.read_csv(
-        RERUN / "optimality__energy_bound_summary.csv"
-    ).set_index("planner").loc[["energy_astar"]]
-    wind_cone = pd.read_csv(
-        RERUN / "fixed_budget__b300_summary.csv"
-    ).set_index("planner").loc[["wind_cone_rrt_star"]]
-    data = pd.concat([main, energy_astar, wind_cone], axis=0)
+    stage2 = RESULTS / "stage2_new_comparisons"
+    paper_final = RESULTS / "paper_final_2026"
+    validate_final_result_metadata(stage2 / "stage2_combined_main_metadata.json")
+    validate_final_result_metadata(paper_final / "fixed_budget__b1000_metadata.json")
+    main = pd.read_csv(
+        stage2 / "stage2_combined_main_summary.csv"
+    ).set_index("planner")
+    fixed = pd.read_csv(
+        paper_final / "fixed_budget__b1000_summary.csv"
+    ).set_index("planner")
+    energy_astar = fixed.loc["energy_astar"].copy()
+    wind_cone = fixed.loc["wind_cone_rrt_star"].copy()
+    for target, source in (
+        ("energy_mean", "first_solution_energy_mean"),
+        ("energy_sd", "first_solution_energy_sd"),
+        ("length_mean", "first_solution_length_mean"),
+        ("length_sd", "first_solution_length_sd"),
+        ("search_time_mean", "first_solution_time_mean"),
+        ("search_time_sd", "first_solution_time_sd"),
+    ):
+        if pd.isna(wind_cone.get(source)):
+            raise ValueError(f"Missing Wind-Cone first-solution field: {source}")
+        wind_cone[target] = wind_cone[source]
+    main = pd.concat([
+        main,
+        pd.DataFrame([energy_astar], index=["energy_astar"]),
+        pd.DataFrame([wind_cone], index=["wind_cone_rrt_star"]),
+    ])
+    main.index.name = "planner"
     order = [
         "distance_astar", "energy_astar", "rrt", "rrt_connect", "rrt_star",
-        "energy_rrt_star", "energy_frontier_rrt_star", "wind_cone_rrt_star",
+        "heuristic_bidirectional_rrt_star", "rrt_sharp", "vfrrt",
+        "wind_cone_rrt_star", "nrrt_star_3d", "rrtformer_3d",
         "cnn_rrt_star",
     ]
-    data = data.loc[order].reset_index()
-    labels = [
-        "Dist. A*", "Energy A*", "RRT", "RRT-Conn.", "RRT*",
-        "Energy-RRT*", "Frontier", "Wind-Cone", "CNN-RRT*",
-    ]
-    metrics = [("success_rate", "Success (%)", 100), ("energy_mean", "Energy (J)", 1),
-               ("length_mean", "Length (m)", 1), ("search_time_mean", "Search time (s)", 1),
-               ("expanded_nodes_mean", "Expanded nodes", 1)]
-    fig = plt.figure(figsize=(7.2, 4.9))
-    grid = fig.add_gridspec(2, 6, hspace=0.78, wspace=0.85)
-    axes = [
-        fig.add_subplot(grid[0, 0:2]), fig.add_subplot(grid[0, 2:4]),
-        fig.add_subplot(grid[0, 4:6]), fig.add_subplot(grid[1, 0:3]),
-        fig.add_subplot(grid[1, 3:6]),
-    ]
-    colors = [COLORS["gray"]] * 8 + [COLORS["orange"]]
-    for i,(ax,(column,title,scale)) in enumerate(zip(axes,metrics)):
-        panel(ax, chr(97+i)); values=data[column].to_numpy(float)*scale
-        ax.bar(
-            np.arange(len(values)), values, color=colors,
-            edgecolor="white", linewidth=.45,
+    data = main.loc[order].reset_index()
+    labels = {
+        "distance_astar": "Distance A*", "energy_astar": "Energy A*",
+        "rrt": "RRT",
+        "rrt_connect": "RRT-Connect", "rrt_star": "RRT*",
+        "heuristic_bidirectional_rrt_star": "Heuristic Bi-RRT*",
+        "rrt_sharp": "RRT#", "vfrrt": "Energy-Goal VFRRT",
+        "wind_cone_rrt_star": "Wind-Cone-RRT*",
+        "nrrt_star_3d": "NRRT*-3D",
+        "rrtformer_3d": "RRT*former-3D",
+        "cnn_rrt_star": "CNN-RRT*",
+    }
+    families = {
+        "distance_astar": "Graph search", "energy_astar": "Graph search",
+        "rrt": "Geometric sampling", "rrt_connect": "Geometric sampling",
+        "rrt_star": "Geometric sampling",
+        "heuristic_bidirectional_rrt_star": "Geometric sampling",
+        "rrt_sharp": "Geometric sampling",
+        "vfrrt": "Energy / wind guided",
+        "wind_cone_rrt_star": "Energy / wind guided",
+        "nrrt_star_3d": "Learning guided",
+        "rrtformer_3d": "Learning guided",
+        "cnn_rrt_star": "Proposed",
+    }
+    style = {
+        "Graph search": (COLORS["dark"], "s", 45),
+        "Geometric sampling": (COLORS["gray"], "o", 38),
+        "Energy / wind guided": (COLORS["teal"], "D", 42),
+        "Learning guided": (COLORS["purple"], "^", 48),
+        "Proposed": (COLORS["orange"], "*", 95),
+    }
+    offsets = {
+        "distance_astar": (6, 8), "energy_astar": (-52, 9),
+        "rrt": (6, 5),
+        "rrt_connect": (6, -12), "rrt_star": (6, 7),
+        "heuristic_bidirectional_rrt_star": (6, -12),
+        "rrt_sharp": (-34, 8), "vfrrt": (6, 13),
+        "wind_cone_rrt_star": (10, 14),
+        "nrrt_star_3d": (-55, 8),
+        "rrtformer_3d": (8, -20),
+        "cnn_rrt_star": (7, -14),
+    }
+    search_values = data["search_time_mean"].to_numpy(float)
+    if not np.all(np.isfinite(search_values)):
+        raise ValueError("search_time_mean must be finite for log scaling")
+    if np.any(search_values <= 0):
+        raise ValueError("search_time_mean must be finite and positive for log scaling")
+    fig, ax = plt.subplots(figsize=(7.2, 3.45))
+    for family, (color, marker, size) in style.items():
+        rows = data.loc[data["planner"].map(families).eq(family)]
+        ax.scatter(
+            rows["search_time_mean"], rows["energy_mean"], s=size,
+            color=color, marker=marker, edgecolor="white", linewidth=.65,
+            zorder=4, label=family,
         )
-        if column in {"search_time_mean", "expanded_nodes_mean"}:
-            if not np.all(np.isfinite(values) & (values > 0)):
-                raise ValueError(f"{column} must contain finite positive values for log scaling")
-            ax.set_yscale("log")
-            title += " (log scale)"
-        ax.set_title(title)
-        ax.set_xticks(np.arange(len(values)))
-        ax.set_xticklabels(labels, rotation=52, ha="right", fontsize=6.2)
-        ax.grid(axis="y", which="both", alpha=.2)
-        ax.set_axisbelow(True)
-    fig.subplots_adjust(left=.07, right=.99, top=.95, bottom=.16)
-    source_columns = ["planner", *[item[0] for item in metrics]]
+    for _, row in data.iterrows():
+        dx, dy = offsets[row["planner"]]
+        ax.annotate(
+            labels[row["planner"]],
+            (row["search_time_mean"], row["energy_mean"]),
+            xytext=(dx, dy), textcoords="offset points", fontsize=6.6,
+            color=COLORS["dark"],
+            weight="bold" if row["planner"] == "cnn_rrt_star" else "normal",
+        )
+    ax.set_xscale("log")
+    ax.set_ylim(175, 855)
+    ax.set_xlabel("First-solution search time (s, log scale)")
+    ax.set_ylabel("Modelled energy (J)")
+    ax.set_title("Energy–time trade-off at first solution")
+    ax.grid(color="#D5DCE3", linewidth=.55, alpha=.65)
+    ax.set_axisbelow(True)
+    ax.text(
+        .015, .97, "lower is better", transform=ax.transAxes,
+        va="top", color="#68747F", fontsize=6.4,
+    )
+    ax.legend(
+        loc="upper right", ncol=2, columnspacing=.8, handletextpad=.35,
+        fontsize=6.2,
+    )
+    fig.tight_layout()
+    data["family"] = data["planner"].map(families)
+    source_columns = [
+        "planner", "family", "success_rate", "energy_mean", "energy_sd",
+        "search_time_mean", "search_time_sd",
+    ]
     OUT.mkdir(parents=True, exist_ok=True)
     data[source_columns].to_csv(
         OUT / "figure_3_main_benchmark_source_data.csv", index=False
@@ -684,7 +875,7 @@ def figure3() -> dict:
     return {
         "figure": 3,
         "status": "complete",
-        "source": "reported planner comparison data",
+        "source": "first-solution planner comparison data",
     }
 
 
@@ -715,6 +906,9 @@ def _errorbar(ax, x, mean, interval, **kwargs) -> None:
 
 def figure4() -> dict:
     """Plot three non-cherry-picked representative path comparisons."""
+    validate_final_result_metadata(
+        RERUN / "representative_paths__path_archive_metadata.json"
+    )
     runs = pd.read_csv(RERUN / "representative_paths__path_archive_runs.csv")
     successful = runs[runs["success"].astype(str).str.lower().eq("true")].copy()
     scenario_energy = successful.pivot_table(
@@ -879,6 +1073,7 @@ def _additional_path_panel(
 
 def figure4_density_fixed_endpoints() -> dict:
     """Compare held-out density classes using identical endpoints and wind speed."""
+    validate_final_result_metadata(RERUN / "fixed_endpoint_path_cases_metadata.json")
     runs = pd.read_csv(RERUN / "fixed_endpoint_path_cases_runs.csv")
     if len(runs) != 9 or not runs["success"].astype(str).str.lower().eq("true").all():
         raise ValueError("Fixed-endpoint path archive is incomplete")
@@ -911,6 +1106,9 @@ def figure4_density_fixed_endpoints() -> dict:
 
 def figure4_dense_endpoint_types() -> dict:
     """Show large dense-map path differences for level, climb and descent endpoints."""
+    validate_final_result_metadata(
+        RERUN / "representative_paths__path_archive_metadata.json"
+    )
     runs = pd.read_csv(RERUN / "representative_paths__path_archive_runs.csv")
     successful = runs.loc[runs["success"].astype(str).str.lower().eq("true")].copy()
     selections = (
@@ -991,14 +1189,19 @@ def figure5() -> dict:
     handles, legend_labels = axes[0].get_legend_handles_labels()
 
     panel(axes[1], "b")
-    summary = reused_energy_astar_fixed_budget_common_scenarios(RERUN)
+    summary = reused_energy_astar_fixed_budget_common_scenarios(
+        RERUN
+    )
     order = ["energy_astar", *planners]
     names = ["Energy\nA*", "Informed\nRRT*", "RRT#", "Energy-Goal\nVFRRT", "Wind-\nCone", "CNN-\nRRT*"]
     values = summary.loc[order, "energy_mean"].to_numpy(float)
     axes[1].bar(np.arange(len(order)), values,
                 color=[COLORS["dark"], *colors])
     axes[1].set_xticks(np.arange(len(order)), names)
-    axes[1].set(ylabel="Modelled energy (J)", title="1,000 iterations and Energy A* bound")
+    axes[1].set(
+        ylabel="Modelled energy (J)",
+        title="1,000 iterations and discrete Energy A* reference",
+    )
     axes[1].grid(axis="y", alpha=.2)
     fig.legend(handles, legend_labels, loc="lower center", bbox_to_anchor=(.5, -.015),
                ncol=5, fontsize=5.5, frameon=False, handlelength=2.0,
@@ -1008,71 +1211,14 @@ def figure5() -> dict:
     return {
         "figure": 5,
         "status": "complete",
-        "source": "current fixed-budget reruns plus unchanged deterministic Energy A* reference",
+        "source": "current fixed-iteration reruns plus deterministic discrete Energy A* reference",
     }
-
-
-def figure7() -> dict:
-    sizes = (3, 6, 9, 12, 15)
-    frames = {size: pd.read_csv(RERUN / f"patch_size__p{size}.csv") for size in sizes}
-    fig, axes = plt.subplots(1, 3, figsize=(9.3, 2.8))
-    specs = [
-        ("cnn_rrt_star_energy", "Modelled energy (J)", "Energy", COLORS["orange"]),
-        ("cnn_rrt_star_search_time", "Search time (s)", "End-to-end search", COLORS["blue"]),
-        ("cnn_rrt_star_cnn_inference_time", "CNN inference time (s)", "CNN inference", COLORS["teal"]),
-    ]
-    for index, (ax, (column, ylabel, title, color)) in enumerate(zip(axes, specs)):
-        panel(ax, chr(97 + index))
-        means, lows, highs = [], [], []
-        for size in sizes:
-            values = frames[size][column]
-            means.append(values.mean())
-            low, high = _map_bootstrap_ci(frames[size], column, seed=420 + size)
-            lows.append(low); highs.append(high)
-        ax.errorbar(sizes, means, yerr=[np.asarray(means)-lows, np.asarray(highs)-means],
-                    color=color, marker="o", linewidth=1.4, capsize=2.5)
-        ax.axvline(9, color=COLORS["purple"], linestyle="--", linewidth=.8)
-        ax.set(xlabel="Patch edge length", ylabel=ylabel, title=title)
-        ax.set_xticks(sizes); ax.grid(alpha=.2)
-    axes[0].text(9.3, max(axes[0].get_ylim()) * .98, "Prespecified P9", color=COLORS["purple"], size=6, va="top")
-    fig.tight_layout(w_pad=1.0)
-    save(fig, "figure_7_patch_tradeoff_zh")
-    return {"figure": 7, "status": "complete", "source": "validated p3/p6/p9/p12/p15 reruns; 600 iterations; runs=1"}
-
-
-def figure6() -> dict:
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.7))
-    panel(axes[0],"a")
-    density=[]
-    for name in ("sparse","normal","dense"):
-        d=pd.read_csv(RESULTS/f"benchmark_{name}_main_table.csv").set_index("algorithm")
-        density.append(float(d.loc["CNN-RRT*","energy_mean"]))
-    axes[0].bar(["Sparse","Normal","Dense"],density,color=COLORS["teal"])
-    axes[0].set_title("Held-out geometry density"); axes[0].set_ylabel("CNN-RRT* energy (J)")
-    panel(axes[1],"b")
-    main=pd.read_csv(RESULTS/"planner_suite_summary.csv").set_index("planner")
-    selected=["rrt_star","energy_frontier_rrt_star","cnn_rrt_star"]
-    labels=["RRT*","Energy\nFrontier","CNN-RRT*"]
-    aero=main.loc[selected,"aerodynamic_energy_mean"].to_numpy(float)
-    climb=main.loc[selected,"climb_energy_mean"].to_numpy(float)
-    axes[1].bar(labels,aero,label="Aerodynamic",color=COLORS["blue"])
-    axes[1].bar(labels,climb,bottom=aero,label="Climb",color=COLORS["orange"])
-    axes[1].set_title("Energy decomposition"); axes[1].set_ylabel("Energy (J)"); axes[1].legend(frameon=False)
-    panel(axes[2],"c")
-    ab=pd.read_csv(RESULTS/"planner_ablation_90_summary.csv")
-    keep=["cnn_rrt_star","cnn_rrt_star_random_rank","cnn_rrt_star_no_frontier","cnn_rrt_star_no_wind"]
-    ab=ab.set_index("planner").loc[keep]
-    axes[2].barh(["Full","Random rank","No frontier","No wind"],ab["energy_mean"],color=[COLORS["orange"],COLORS["gray"],COLORS["gray"],COLORS["gray"]])
-    axes[2].invert_yaxis(); axes[2].set_title("Component ablation"); axes[2].set_xlabel("Energy (J)")
-    for ax in axes: ax.grid(axis="y",alpha=.2); ax.set_axisbelow(True)
-    fig.tight_layout(w_pad=1.2); save(fig,"figure_6_generalization_ablation")
-    return {"figure": 6, "status": "complete", "source": "density main tables; planner suite; ablation-90"}
 
 
 def main() -> int:
     setup()
     manifest=[
-        figure1(), figure2(), figure2_feature_extraction(),
+        figure_concept_role_separation(), figure1(), figure2(), figure2_feature_extraction(),
         figure2_frontier_sampling(), figure2_model_architecture(),
         figure2_parent_rewiring(), figure3(),
     ]
@@ -1080,8 +1226,6 @@ def main() -> int:
     manifest.append(figure4_density_fixed_endpoints())
     manifest.append(figure4_dense_endpoint_types())
     manifest.append(figure5())
-    manifest.append(figure6())
-    manifest.append(figure7())
     (OUT/"figure_manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     print(f"Saved {len(manifest)} figure bundles to {OUT}")
     return 0

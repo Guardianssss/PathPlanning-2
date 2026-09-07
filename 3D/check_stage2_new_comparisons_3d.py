@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import importlib.util
-import json
 import sys
 from collections import Counter
 from pathlib import Path
@@ -14,6 +12,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 sys.path.insert(0, str(PROJECT_ROOT / "3D"))
+
+from final_cnn_rrt_star_config import validate_checkpoint  # noqa: E402
 
 FROZEN_PLANNERS = [
     "distance_astar", "rrt", "rrt_connect", "rrt_star",
@@ -27,14 +27,6 @@ RERUN_PLANNERS = [
 def read_csv(path: Path) -> list[dict]:
     with path.open("r", encoding="utf-8-sig", newline="") as file:
         return list(csv.DictReader(file))
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest().upper()
 
 
 def main() -> int:
@@ -56,14 +48,7 @@ def main() -> int:
     if any(run_counts[name] != count for name, count in expected.items()):
         raise AssertionError(f"Frozen run counts differ from the main protocol: {run_counts}")
 
-    config_path = PROJECT_ROOT / "3D/models/optimized_v73/baseline_config.json"
-    config = json.loads(config_path.read_text(encoding="utf-8"))
-    for key in ("ranker", "prefilter"):
-        model = PROJECT_ROOT / config[key]["path"]
-        if not model.is_file():
-            raise FileNotFoundError(model)
-        if file_sha256(model) != config[key]["sha256"].upper():
-            raise AssertionError(f"Checkpoint hash mismatch: {model}")
+    validate_checkpoint(PROJECT_ROOT)
 
     spec = importlib.util.spec_from_file_location(
         "benchmark_planner_suite_3d_stage2_check",

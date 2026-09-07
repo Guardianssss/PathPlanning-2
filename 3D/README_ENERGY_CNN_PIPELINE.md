@@ -1,314 +1,258 @@
-# 3D energy-aware CNN-RRT* pipeline
+# 3D wind-energy CNN-RRT* pipeline
 
-The maintained baseline is **Optimized CNN-RRT***: V5A-0 ranks a Top-8
-shortlist and retains up to six valid, separated candidates in a reuse queue.
-The V7-3 learned residual and explicit-physics candidate reranker were removed
-from production after paired ablations found no meaningful online benefit.
-Historical V0--V7
-ablation runners, intermediate checkpoints and duplicated datasets were removed
-after their conclusions were frozen in `3D/ABLATION_CONCLUSIONS_ARCHIVE.md`.
+This directory maintains one production learned planner:
 
-## Final components
+> **V5A-0 local 3D CNN candidate ranking + tree-crown-anchored multi-scale
+> candidate generation + Top-8 screening + Top-6 candidate queue + wind-energy
+> parent selection and rewiring.**
 
-- `energy_dijkstra_teacher_3d.py`: discrete energy-optimal teacher.
-- `generate_dataset_3d.py`: held-out 3D CFD scenario generation.
-- `extract_shards.py`: versioned 12-channel P9 patch extraction.
-- `train_patch_cnn_3d.py`: V5A-0 prefilter training.
-- `generate_online_energy_candidate_dataset_3d.py`: planner-aligned candidate groups.
-- `train_online_energy_candidate_ranker_3d.py`: archived V7-3 training and
-  calibration of the four retained physics weights.
-- `benchmark_planner_suite_3d.py`: paired multi-planner evaluation.
-- `run_optimized_v73_3d.py`: maintained final-baseline entry point.
-- `rrt_star_cnn_3d.py`: optimized online planner.
+The frozen checkpoint is
+`3D/models/final_cnn_rrt_star/prefilter_v5a0.pt`; its hash and planner settings
+are recorded in `3D/models/final_cnn_rrt_star/baseline_config.json`.
 
-The shared edge cost is measured in joules. Wind is sampled along each edge;
-the propulsion term is proportional to airspeed cubed and flight time, and
-positive altitude change adds gravitational climb energy. Descent does not
-assume energy recovery.
+## Core files
 
-## Standard optimized production run
+- `benchmark_planner_suite_3d.py`: unified held-out-map comparison and component
+  ablations.
+- `run_final_cnn_rrt_star_3d.py`: single supported production entry point.
+- `train_patch_cnn_3d.py`: V5A-0 training implementation.
+- `nn_sampling_patch_3d.py`: 12-channel P9 feature extraction and V5A-0 model.
+- `rrt_star_cnn_3d.py`: final sampler, Top-8 screening, Top-6 queue and
+  wind-energy RRT* integration.
+- `run_final_tree_ablation_3d.py`: parent-selection and rewiring ablations.
+- `run_complete_component_ablation_3d.py`: maintained full component-ablation
+  driver, including optional matched no-wind retraining.
+
+## Final online flow
+
+Each guided refill constructs 30 candidate targets from the current tree crown:
+14 local, 8 medium-range, 4 long-range and 4 globally uniform. V5A-0 scores the
+30 P9 patches in one batch. The planner projects and collision-checks only the
+Top-8, then retains up to six valid, spatially separated requested targets. A
+queued target is re-steered when consumed so its extension starts from the live
+tree rather than a stale parent.
+
+Sampling uses 5% direct goal, 80% CNN-ranked tree-crown candidates and 15%
+uniform global exploration. After 100 iterations without goal progress, 15
+percentage points shift from CNN sampling to the global branch. Parent choice,
+goal connection and rewiring minimize the shared directional UAV wind-energy
+edge cost.
+
+## Run the final planner
 
 ```powershell
-python 3D/run_optimized_v73_3d.py `
+python 3D/run_final_cnn_rrt_star_3d.py `
+  --num-maps 30 `
+  --pairs-per-map 3 `
+  --runs 1 `
+  --sample-steps 600 `
+  --stop-policy first `
+  --workers 6
+```
+
+Direct unified-suite invocation:
+
+```powershell
+python 3D/benchmark_planner_suite_3d.py `
+  --map-list 3D/benchmark_results/test_maps_30.txt `
+  --one-wind-per-map `
+  --planners cnn_rrt_star `
+  --reference cnn_rrt_star `
+  --cnn-prefilter-model 3D/models/final_cnn_rrt_star/prefilter_v5a0.pt `
+  --cnn-context-window-size 9 `
+  --cnn-two-stage-top-k 8 `
+  --cnn-candidate-execution requested `
+  --candidates 30 `
+  --queue-size 6 `
+  --cnn-rate 0.80 `
+  --cnn-direct-frontier-rate 0.0 `
+  --global-rate 0.15 `
+  --sample-steps 600 `
+  --stop-policy first `
+  --workers 6 `
+  --output 3D/benchmark_results/final_cnn_rrt_star/baseline.csv
+```
+
+Use `--workers 1` when reporting single-plan latency. Multiple workers reduce
+batch wall-clock time but do not define the latency of one plan.
+
+`--cnn-context-window-size` changes the centred physical context span while
+retaining the frozen 9 x 9 x 9 V5A-0 tensor input. Its production value is 9;
+3/6/12/15 are reserved for controlled sensitivity experiments.
+
+## Maintained ablations
+
+The unified suite retains ablations that directly test components of the final
+algorithm: random candidate ranking, no queue reuse, global rather than
+tree-crown candidate generation, no stagnation fallback, masked/no-wind local
+features, no energy parent selection and no rewiring. Retired experimental
+neural rerankers are not selectable.
+
+Historical numerical conclusions are frozen in
+`3D/ABLATION_CONCLUSIONS_ARCHIVE.md`. They are evidence records, not runnable
+production configurations.
+
+## RRT*former-3D learning baseline (experimental)
+
+The official RRT*former 3D source is located at
+`3D/external/RRTformer/3d`.  The local experimental revision fixes the original
+3D coordinate normalization, represents all three axes, masks padded tree
+tokens, adds explicit goal conditioning, bounds normalized output coordinates,
+and caches the static occupancy-volume encoding during online planning.  It is
+therefore reported as an adapted RRT*former-3D baseline, not as an unchanged
+execution of the authors' release.
+
+Prepare the project Energy-A* paths, train, and evaluate next-point prediction:
+
+```powershell
+python 3D/external/RRTformer/3d/project_pipeline_3d.py `
+  --stages prepare train evaluate `
+  --source datasets/scenarios_3d_all_u258_quality_seed42/scenarios `
+  --dataset datasets/rrtformer_3d_energy_teacher_g32_seed42 `
+  --checkpoint 3D/models/learning_baselines/rrtformer_3d.pt `
+  --grid-size 32 `
+  --samples-per-scene 8 `
+  --epochs 40 `
+  --early-stop 8 `
+  --batch-size 8 `
+  --loader-workers 0 `
+  --device auto
+```
+
+Run a held-out first-solution planning screen:
+
+```powershell
+python 3D/benchmark_planner_suite_3d.py `
+  --map-list 3D/benchmark_results/test_maps_30.txt `
+  --one-wind-per-map `
+  --planners energy_rrt_star rrtformer_3d `
+  --reference rrtformer_3d `
+  --rrtformer-model 3D/models/learning_baselines/rrtformer_3d.pt `
+  --rrtformer-rate 0.65 `
+  --rrtformer-sampling-std 0.06 `
   --num-maps 30 `
   --pairs-per-map 3 `
   --runs 3 `
   --sample-steps 600 `
   --stop-policy first `
   --workers 1 `
-  --output 3D/benchmark_results/optimized_v73/baseline.csv
+  --torch-threads 1 `
+  --device cpu `
+  --output 3D/benchmark_results/learning_baselines/rrtformer_first.csv
 ```
 
-The wrapper fixes the following deployment configuration:
+Use one worker for latency reporting. Multiple CPU workers each load a separate
+model and are appropriate only after checking available RAM.
 
-- V5A-0 prefilter scores 30 requested candidates;
-- the top eight are projected against the live tree;
-- four calibrated physical-state weights rank the projected extensions;
-- no V7 Conv3D encoder, fusion layer, feasibility head or learned residual is
-  constructed or executed in the production path;
-- original targets are queued and re-steered when consumed;
-- admissible neighbor rejection and directed collision/energy caches are on;
-- collision supercover and dense-wind segment sampling use optimized Grid code.
+## NRRT*-3D learning baseline (experimental)
 
-Use one worker for single-query latency evidence. Six workers reduce batch wall
-time but introduce CPU and memory contention.
+The official MIT-licensed NRRT*/NIRRT* source is vendored at
+`3D/external/nirrt_star` from commit
+`285dd248b7e9c0c23e4b6362fcd6bdc8166457e7`.  The project adapter preserves the
+official PointNet++ path-region segmentation idea while replacing Open3D point
+sampling with a NumPy implementation and connecting the predicted region to the
+same voxel collision, directional energy cost, parent-selection and rewiring
+backend used by the other 3D planners.
 
-## Direct unified benchmark
+For every teacher scenario the preparation stage draws a uniform free-space
+point cloud.  Its six input channels are normalized xyz, start mask, goal mask
+and remaining-free-space mask.  A point is positive when it lies within the
+configured radius of the Energy-A* teacher path.  PointNet++ predicts the
+path-region score once per planning query; online NRRT* mixes samples from that
+region with direct-goal and uniform-global samples.
 
-`benchmark_planner_suite_3d.py` now defaults to the lightweight physical scorer,
-V5A-0 prefilter, top-eight two-stage ranking, steered scoring and requested-point
-execution. The retained `ranker_v73.pt` checkpoint supplies only its four
-calibrated physical weights in this mode. A representative comparison is:
+Prepare, train and evaluate NRRT*-3D alone:
 
 ```powershell
-python 3D/benchmark_planner_suite_3d.py `
-  --map-list 3D/benchmark_results/test_maps_30.txt `
-  --one-wind-per-map `
-  --planners distance_astar rrt_connect rrt_star energy_rrt_star `
-             energy_frontier_rrt_star cnn_rrt_star `
-  --reference cnn_rrt_star `
-  --num-maps 30 --pairs-per-map 3 --runs 3 `
-  --sample-steps 600 --stop-policy first --workers 1 `
-  --output 3D/benchmark_results/optimized_v73/comparison.csv
+python 3D/external/nirrt_star/project_pipeline_3d.py `
+  --stages prepare train evaluate `
+  --source datasets/scenarios_3d_all_u258_quality_seed42/scenarios `
+  --dataset datasets/nrrt_star_3d_pointcloud_seed42 `
+  --checkpoint 3D/models/learning_baselines/nrrt_star_3d.pt `
+  --n-points 2048 `
+  --path-radius 10 `
+  --endpoint-radius 10 `
+  --epochs 40 `
+  --early-stop 8 `
+  --val-every 2 `
+  --batch-size 2 `
+  --preload-data `
+  --loader-workers 0 `
+  --device auto
 ```
 
-Outputs include `*_runs.csv`, `*_summary.csv`, `*_paired.csv`, `*_tests.csv`
-and `*_metadata.json`. Timing comparisons require identical maps, endpoints,
-seeds, stop policy and worker count, with `--cnn-detailed-timing` disabled.
+NRRT* trains in FP32 by default because the official PointNet++ operations can
+overflow in FP16. `--amp` is available only as an explicit hardware-dependent
+opt-in. The maintained adapter scripts farthest-point sampling, reuses MSG
+distance tensors, replaces full neighbor sorting with exact top-k selection,
+preloads the roughly 100 MB training/validation tensors into RAM, and validates
+every two epochs. `--resume` continues from `*_last.pt` when available, or
+warm-starts an older best-only checkpoint. A 1024-point, few-scene smoke test
+verifies the pipeline but must not be used as a reported model.
 
-## P0 external-planner screening
+## Train both learned comparison baselines
 
-`run_p0_planner_screening_3d.py` first runs the Informed RRT* and P0 planner
-regression tests, then evaluates RRT*, repaired Informed RRT*, Bidirectional
-RRT*, Heuristic Bidirectional RRT*, RRT*-Smart, RRT#, SORRT*, BIT*-ordered
-RRT*, VFRRT and TRRT on the same held-out cases. The BIT* entry is explicitly
-an ordered-batch adaptation with bounded RRT* steering, not OMPL's full
-implicit-graph implementation.
+The sequential driver runs NRRT*-3D first and RRT*former-3D second, preventing
+the two models from competing for GPU memory.  Each model still writes its own
+dataset, checkpoint, history and test metrics; the driver additionally writes a
+bundle manifest containing the exact child commands and elapsed times.
 
 ```powershell
-python 3D/run_p0_planner_screening_3d.py `
-  --stages test screen `
-  --num-maps 30 --pairs-per-map 3 --runs 1 `
-  --sample-steps 600 --stop-policy first `
-  --workers 6 `
-  --execute
+python 3D/run_learning_guided_baseline_training_3d.py `
+  --models nrrt rrtformer `
+  --stages prepare train evaluate `
+  --source datasets/scenarios_3d_all_u258_quality_seed42/scenarios `
+  --nrrt-dataset datasets/nrrt_star_3d_pointcloud_seed42 `
+  --nrrt-checkpoint 3D/models/learning_baselines/nrrt_star_3d.pt `
+  --nrrt-n-points 2048 `
+  --nrrt-epochs 40 `
+  --nrrt-early-stop 8 `
+  --nrrt-val-every 2 `
+  --nrrt-batch-size 2 `
+  --rrtformer-dataset datasets/rrtformer_3d_energy_teacher_g32_seed42 `
+  --rrtformer-checkpoint 3D/models/learning_baselines/rrtformer_3d.pt `
+  --rrtformer-grid-size 32 `
+  --rrtformer-samples-per-scene 8 `
+  --rrtformer-epochs 40 `
+  --rrtformer-batch-size 8 `
+  --loader-workers 0 `
+  --device auto
 ```
 
-Omit `--execute` to inspect both generated commands without running them.
-If `pytest` is unavailable in the active Python environment, the runner
-automatically uses `check_p0_planners_3d.py`; installing pytest is optional.
+Omit `--overwrite-data` to resume from validated prepared datasets.  Supplying
+it deliberately recreates both generated datasets before training.
 
-### VFRRT redesign retest
+If an older NRRT* run is interrupted after at least one validation, restart the
+combined command with `--nrrt-resume`. The first restart may warm-start from the
+best checkpoint because the old runner did not write `*_last.pt`; every epoch
+completed by the accelerated runner writes a full optimizer-aware last
+checkpoint thereafter.
 
-The maintained `vfrrt` now uses a goal-progress-constrained field combining
-goal direction, bounded local-wind correction and an ESDF clearance gradient,
-plus a 20% global branch. The former wind-only implementation remains available
-as `vfrrt_legacy`. Run their paired first-solution comparison with:
+## Full manuscript experiment protocol
 
-```powershell
-python 3D/run_vfrrt_redesign_3d.py `
-  --stages test screen `
-  --num-maps 30 --pairs-per-map 3 --runs 1 `
-  --sample-steps 600 --stop-policy first --workers 6 `
-  --execute
-```
+Fixed-iteration convergence, CNN-rate sensitivity and the retained component
+ablation use the same held-out scale as the main planning benchmark: 30
+geometries x 3 inlet wind speeds x 3 endpoint pairs = 270 scenes. Every
+stochastic planner/configuration uses three seeds, giving 810 runs. Energy A*
+is deterministic and therefore runs once per scene (270 runs) as the discrete
+reference at 1,000 iterations. Fixed-iteration convergence alone runs to
+300/600/1,000 iterations. CNN-rate, context-window and component ablations stop
+at the first feasible solution, using 600 iterations only as the failure cap.
 
-### Stage-2 new-comparator main-table rerun
+### Selective learned-baseline main-table rerun
 
-This runner follows the frozen main-table protocol: 30 held-out geometries,
-all u2/u5/u8 wind fields, three endpoint pairs, three random runs,
-first-solution stopping and a 3,000-sample cap. It runs only Heuristic
-Bidirectional RRT*, RRT#, Energy-Goal VFRRT and the then-current CNN-RRT*
-baseline. Frozen table algorithms are not rerun. The merge stage replaces the
-old CNN records and recomputes every pairwise statistic against the new CNN.
+The existing stage-2 main-table entry point can run only NRRT*-3D and
+RRT*former-3D, reuse all completed algorithms, and merge the two new columns
+into the combined first-solution table. It reads the final CNN main-table batch
+as an endpoint source so every map, wind, start and goal is identical. `--resume`
+loads compatible wide and `_runs.csv` checkpoints and skips complete map-wind
+cases. Atomic CSV writes retry transient Windows sharing violations.
 
 ```powershell
 python 3D/run_stage2_new_comparisons_3d.py `
   --stages test run merge `
+  --planners nrrt_star_3d rrtformer_3d `
+  --resume `
   --workers 6 `
   --execute
 ```
-
-## Runtime-equivalence control
-
-To disable the planner-level runtime optimizations while keeping the current
-Grid implementation:
-
-```powershell
---no-cnn-admissible-neighbor-prefilter `
---cnn-collision-cache-size 0 `
---cnn-edge-energy-cache-size 0
-```
-
-The final paired 90-run control found no path or metric differences and reduced
-mean search time from 2.110 s to 1.490 s.
-
-## Retained training inputs
-
-- `datasets/scenarios_3d_all_u258_quality_seed42`
-- `datasets/shards_3d_all_u258_quality_seed42`
-- `datasets/shards_3d_v7_phase_candidate_groups_seed42`
-
-These retain source scenarios, the P9 prefilter dataset and the planner-aligned
-V7 candidate groups. Patch-size replicas and V5/V6 intermediate group datasets
-are no longer part of the maintained pipeline.
-
-## Re-training the retained prefilter and physics-weight source
-
-V5A-0 prefilter:
-
-```powershell
-python 3D/train_patch_cnn_3d.py `
-  --dataset datasets/shards_3d_all_u258_quality_seed42 `
-  --architecture v5a0 `
-  --output 3D/models/optimized_v73/prefilter_v5a0.pt `
-  --epochs 80 --batch-size 64 --loader-workers 0 --device auto
-```
-
-Legacy V7-3 ranker (its four physical weights can be reused by production):
-
-```powershell
-python 3D/train_online_energy_candidate_ranker_3d.py `
-  --dataset datasets/shards_3d_v7_phase_candidate_groups_seed42 `
-  --architecture v7_relative --loss-mode v7_composite `
-  --output 3D/models/optimized_v73/ranker_v73.pt `
-  --epochs 40 --device auto --seed 42
-```
-
-Re-training creates a new candidate baseline and must not silently overwrite the
-frozen checkpoints without a new paired validation. The production planner does
-not execute the learned residual even when this full checkpoint is supplied.
-
-For historical reproduction, select `cnn_rrt_star_legacy_residual`; this is the
-only main-wind planner entry that loads and executes the complete V7-3 network.
-
-## Historical V7 score/wind ablation training
-
-This section is retained only to reproduce the pre-simplification V7 evidence;
-it is not the current Strict NoWind protocol. `run_v7_score_wind_training_3d.py`
-reuses the frozen V7 candidate groups and
-trains each model once. `neural_only` retains the V7-3 modules but removes the
-explicit physics score. `no_wind` trains both a V5A-0 prefilter and V7-3 ranker;
-the latter masks the four wind Patch channels plus the wind-energy-derived
-candidate-state entries. Checkpoints record the masks and apply them again at
-runtime.
-
-```powershell
-python 3D/run_v7_score_wind_training_3d.py `
-  --models neural_only no_wind `
-  --ranker-epochs 50 --prefilter-epochs 80 `
-  --batch-groups 128 --prefilter-batch-size 128 `
-  --device auto --execute
-```
-
-Use `--resume` to continue from `.last.pt` checkpoints. Omit `--execute` to
-inspect all child commands without starting training.
-
-## Complete final component ablation
-
-`run_complete_component_ablation_3d.py` supersedes the older split component
-runners. It first regenerates the same grouped multitask P9 dataset used by the
-selected V5A-0 line, then trains only a matched Strict NoWind V5A-0 with the
-same seed, initialization protocol, composite loss, batch sizes, optimizer and
-Top-3 validation-checkpoint selection. No NoWind V7 residual ranker is trained.
-During planning, Strict NoWind masks the four wind channels in its matched
-V5A-0 prefilter; downstream energy-aware parent selection and rewiring remain
-unchanged.
-
-The formal run contains the complete CNN-RRT*, both unlearned planning
-baselines, the remaining component controls, and the 2x2 parent-selection/
-rewiring controls. One 600-step trajectory exports both first
-solution and fixed-budget bundles. The default `--runs 1` preserves the
-manuscript protocol of 90 attempts per planner.
-
-```powershell
-python 3D/run_complete_component_ablation_3d.py `
-  --stages prepare train select test run `
-  --workers 6 --device auto --planner-device cpu `
-  --execute
-```
-
-If training is interrupted, repeat the command with `--resume-training`. The
-selected model is stored under `3D/models/final_component_ablation`, and formal
-results under `3D/benchmark_results/final_component_ablation_8015`.
-
-## P0 tree-optimization ablation (first solution only)
-
-`run_p0_tree_ablation_first_3d.py` compares the production CNN-RRT* with
-three independently controlled variants: no energy-aware parent reselection,
-no neighborhood rewiring, and neither mechanism. All four planners retain the
-same frozen CNNs and the 5% goal / 80% CNN-tree-crown / 15% global sampling
-mixture. A run stops as soon as its first feasible path is found; 600 samples
-is only the failure cutoff and no fixed-budget snapshot is produced.
-
-```powershell
-python 3D/run_p0_tree_ablation_first_3d.py `
-  --stages test run `
-  --sample-steps 600 `
-  --workers 6 `
-  --overwrite `
-  --execute
-```
-
-Omit `--execute` to print and inspect the child commands without running them.
-
-## Final production tree-mechanism ablation
-
-After removal of the learned residual, use `run_final_tree_ablation_3d.py` for
-the maintained explicit-score control and 2x2 factorial experiment. The score
-control keeps the V5A-0 Top-8 order and removes only explicit physical
-reranking. The other four conditions independently switch energy-aware parent
-reselection and energy-aware rewiring on/off while keeping every sampling
-setting fixed. Each search runs once to 600 samples and exports both its first
-feasible solution and its final fixed-budget solution.
-
-```powershell
-python 3D/run_final_tree_ablation_3d.py `
-  --stages test run `
-  --num-maps 30 --pairs-per-map 3 --runs 3 `
-  --sample-steps 600 --workers 6 `
-  --execute
-```
-
-Formal outputs are written under
-`3D/benchmark_results/final_component_ablation_8015`. Add `--overwrite` only when an
-existing result bundle should intentionally be replaced.
-
-## Remaining P0 ablations
-
-`run_p0_remaining_ablation_3d.py` first repeats the parent-selection/rewiring
-factorial ablation through the complete 600-step budget. It then runs a
-first-solution suite comparing the archived full V7-3, the production
-lightweight physical scorer, a matched Neural-Only ranker, and strict NoWind
-legacy V7-3. The
-NoWind condition uses both independently trained wind-masked checkpoints and
-also masks the wind-energy-derived candidate-state entries.
-
-```powershell
-python 3D/run_p0_remaining_ablation_3d.py `
-  --stages test tree_budget score_wind `
-  --sample-steps 600 `
-  --workers 6 `
-  --execute
-```
-
-The two formal outputs are `tree_mechanisms_budget_b600.csv` and
-`score_wind_first_b600cap.csv` under
-`3D/benchmark_results/p0_remaining_ablation`. Add `--overwrite` only when an
-existing formal result should intentionally be replaced.
-
-## Paper and sensitivity experiments
-
-The maintained paper rerun entry remains `run_paper_experiments_3d.py`. List
-available jobs before execution:
-
-```powershell
-python 3D/run_paper_experiments_3d.py --list-experiments
-python 3D/run_paper_experiments_3d.py --experiments optimality --workers 6 --execute
-python 3D/run_paper_experiments_3d.py --experiments cnn_rate --workers 6 --runs 3 --execute
-```
-
-Previously completed formal outputs under `3D/benchmark_results/paper_rerun_2026`
-are retained because they support the manuscript. Future method improvements
-must add the lightweight-physics production CNN-RRT* as the paired reference
-rather than reviving a retired model line.

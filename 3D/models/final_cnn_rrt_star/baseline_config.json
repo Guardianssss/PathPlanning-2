@@ -1,0 +1,44 @@
+{
+  "name": "Final CNN-RRT*",
+  "algorithm_id": "final_cnn_rrt_star_v1",
+  "status": "final_algorithm",
+  "canonical_definition": "V5A-0 local 3D CNN candidate ranking + tree-crown anchored multi-scale candidate generation + Top-8 screening + Top-6 candidate queue + wind-energy parent selection and rewiring",
+  "candidate_ranker": {
+    "path": "3D/models/final_cnn_rrt_star/prefilter_v5a0.pt",
+    "sha256": "5322C21031A59B595FB339E09CB1184A990D1FF9464E8D30E9E143705562EED1",
+    "architecture": "v5a0",
+    "parameters": 84193,
+    "output_semantics": "candidate_ranking_logit"
+  },
+  "context_window": {
+    "production_physical_span": 9,
+    "model_input_size": 9,
+    "sensitivity_physical_spans": [3, 6, 9, 12, 15],
+    "resampling": "center_aligned_trilinear"
+  },
+  "planner": {
+    "candidates": 30,
+    "candidate_split": {
+      "local": 14,
+      "medium": 8,
+      "long_range": 4,
+      "global": 4
+    },
+    "top_k_screening": 8,
+    "queue_size": 6,
+    "candidate_execution": "requested",
+    "sampling": {
+      "goal_rate": 0.05,
+      "cnn_ranked_rate": 0.80,
+      "direct_frontier_rate": 0.0,
+      "global_rate": 0.15,
+      "stagnation_cnn_rate": 0.65,
+      "stagnation_global_rate": 0.30
+    },
+    "energy_parent_selection": true,
+    "energy_rewiring": true,
+    "admissible_neighbor_prefilter": true,
+    "collision_cache_size": 100000,
+    "edge_energy_cache_size": 100000
+  }
+}

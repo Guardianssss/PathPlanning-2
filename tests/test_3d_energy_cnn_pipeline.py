@@ -26,13 +26,6 @@ from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d impo
     build_patch_cnn_3d,
     load_patch_cnn_checkpoint,
 )
-from python_motion_planning.path_planner.sample_search.energy_candidate_ranker_3d import (
-    STATE_FEATURES,
-    PhysicsOnlyCandidateScorer3D,
-    build_energy_candidate_ranker,
-    load_energy_candidate_checkpoint,
-    load_physics_only_candidate_checkpoint,
-)
 from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
 
 TRAIN_SPEC = importlib.util.spec_from_file_location(
@@ -133,6 +126,36 @@ def test_12_channel_semantics_and_patch_shape():
     assert extractor.extract_patch(*point).shape == (12, 9, 9, 9)
 
 
+def test_context_window_resampling_keeps_fixed_shape_and_center_alignment():
+    map_ = make_map(21)
+    center = (10, 10, 10)
+    extractors = {
+        context: PatchFeatureExtractor3D(
+            patch_size=9, context_window_size=context,
+        )
+        for context in (3, 6, 9, 12, 15)
+    }
+    patches = {}
+    for context, extractor in extractors.items():
+        features = extractor.build_full_features(map_, (1, 1, 1), (19, 19, 19))
+        # A linear synthetic channel makes the sampled physical extent explicit.
+        features[0] = np.arange(map_.shape[0], dtype=np.float32)[:, None, None]
+        patches[context] = extractor.extract_patch(*center)
+        assert patches[context].shape == (N_CHANNELS, 9, 9, 9)
+        assert patches[context][0, 4, 4, 4] == pytest.approx(10.0)
+
+    assert patches[3][0, 0, 4, 4] == pytest.approx(9.0)
+    assert patches[15][0, 0, 4, 4] == pytest.approx(3.0)
+    # Explicit P9 sensitivity mode must be identical to the production path.
+    default = PatchFeatureExtractor3D(patch_size=9)
+    explicit = PatchFeatureExtractor3D(patch_size=9, context_window_size=9)
+    default.build_full_features(map_, (1, 1, 1), (19, 19, 19))
+    explicit.build_full_features(map_, (1, 1, 1), (19, 19, 19))
+    assert np.array_equal(
+        default.extract_patch(*center), explicit.extract_patch(*center),
+    )
+
+
 def test_no_wind_extractor_masks_only_wind_channels():
     map_ = make_map(9, wind=(15.0, 5.0, -2.0))
     extractor = PatchFeatureExtractor3D(
@@ -205,68 +228,7 @@ def test_v5a0_dual_input_matches_automatic_12_channel_adapter():
     assert torch.equal(automatic, explicit)
 
 
-def test_lightweight_physics_scorer_matches_legacy_physics_branch(tmp_path):
-    torch = pytest.importorskip("torch")
-    legacy = build_energy_candidate_ranker("v7_relative", score_mode="full")
-    checkpoint = tmp_path / "ranker.pt"
-    torch.save({
-        "state_dict": legacy.state_dict(),
-        "model_config": {
-            "model_family": "energy_candidate_ranker3d",
-            "feature_version": FEATURE_VERSION,
-            "architecture": "v7_relative",
-            "score_mode": "full",
-            "patch_size": 9,
-            "wind_reference_speed": 15.0,
-        },
-    }, checkpoint)
-
-    legacy_loaded, _, _ = load_energy_candidate_checkpoint(checkpoint)
-    legacy_loaded.score_mode = "physics_only"
-    lightweight, _, config = load_physics_only_candidate_checkpoint(checkpoint)
-    patches = torch.randn(2, 8, N_CHANNELS, 9, 9, 9)
-    states = torch.randn(2, 8, STATE_FEATURES)
-    with torch.inference_mode():
-        expected = legacy_loaded.score_group(patches, states)
-        actual = lightweight.score_group(None, states)
-
-    assert torch.equal(actual, expected)
-    assert isinstance(lightweight, PhysicsOnlyCandidateScorer3D)
-    assert sum(parameter.numel() for parameter in lightweight.parameters()) == 0
-    assert lightweight.physics_raw_weights.numel() == 4
-    assert config["physics_only_lightweight"] is True
-    assert config["use_physics_residual"] is False
-
-
-def test_production_ranker_loads_no_learned_residual_modules(tmp_path):
-    torch = pytest.importorskip("torch")
-    legacy = build_energy_candidate_ranker("v7_relative", score_mode="full")
-    checkpoint = tmp_path / "ranker.pt"
-    torch.save({
-        "state_dict": legacy.state_dict(),
-        "model_config": {
-            "model_family": "energy_candidate_ranker3d",
-            "feature_version": FEATURE_VERSION,
-            "architecture": "v7_relative",
-            "score_mode": "full",
-            "patch_size": 9,
-            "wind_reference_speed": 15.0,
-        },
-    }, checkpoint)
-    planner = CNNRRTStar3D(
-        model_path=checkpoint,
-        runtime_ranker_score_mode="physics_only",
-        map_=make_map(9), start=(1, 1, 1), goal=(7, 7, 7),
-        max_sample_step=2, use_faiss=False,
-    )
-
-    assert planner._physics_only_ranker
-    assert isinstance(planner._model, PhysicsOnlyCandidateScorer3D)
-    assert not hasattr(planner._model, "environment")
-    assert not hasattr(planner._model, "pre_solution_head")
-
-
-def test_production_prefilter_only_path_does_not_load_final_ranker(tmp_path):
+def test_final_planner_loads_v5a0_as_its_only_network(tmp_path):
     torch = pytest.importorskip("torch")
     prefilter = build_patch_cnn_3d("v5a0", N_CHANNELS, 9)
     checkpoint = tmp_path / "prefilter.pt"
@@ -283,20 +245,44 @@ def test_production_prefilter_only_path_does_not_load_final_ranker(tmp_path):
         },
     }, checkpoint)
     planner = CNNRRTStar3D(
-        model_path=None,
-        prefilter_model_path=checkpoint,
+        model_path=checkpoint,
         two_stage_top_k=8,
         candidate_queue_size=6,
-        explicit_physics_ranking=False,
         map_=make_map(9), start=(1, 1, 1), goal=(7, 7, 7),
         max_sample_step=2, use_faiss=False,
     )
 
-    assert planner._model is None
-    assert planner._prefilter_model is not None
-    assert planner.model_config["architecture"] == "prefilter_only"
+    assert planner._model.architecture == "v5a0"
+    assert planner.model_config["architecture"] == "v5a0"
     assert planner.two_stage_top_k == 8
     assert planner.candidate_queue_size == 6
+
+
+def test_final_planner_can_override_only_physical_context_window(tmp_path):
+    torch = pytest.importorskip("torch")
+    prefilter = build_patch_cnn_3d("v5a0", N_CHANNELS, 9)
+    checkpoint = tmp_path / "prefilter.pt"
+    torch.save({
+        "state_dict": prefilter.state_dict(),
+        "model_config": {
+            "feature_version": FEATURE_VERSION,
+            "channel_names": list(CHANNEL_NAMES),
+            "in_channels": N_CHANNELS,
+            "patch_size": 9,
+            "wind_reference_speed": 15.0,
+            "architecture": "v5a0",
+            "masked_channels": [],
+        },
+    }, checkpoint)
+    planner = CNNRRTStar3D(
+        model_path=checkpoint,
+        context_window_size=15,
+        map_=make_map(21), start=(1, 1, 1), goal=(19, 19, 19),
+        max_sample_step=2, use_faiss=False,
+    )
+    assert planner._model.patch_size == 9
+    assert planner._extractor.patch_size == 9
+    assert planner._extractor.context_window_size == 15
 
 
 @pytest.mark.parametrize("architecture", ARCHITECTURE_NAMES)
@@ -408,11 +394,22 @@ def test_candidate_ranking_ablation_is_seeded_and_preserves_cnn_order(tmp_path):
     assert random_a._rank_candidate_indices(logits).tolist() == random_b._rank_candidate_indices(logits).tolist()
 
 
-def test_cnn_rrt_reuses_directed_collision_and_energy_edges():
-    pytest.importorskip("torch")
+def test_cnn_rrt_reuses_directed_collision_and_energy_edges(tmp_path):
+    torch = pytest.importorskip("torch")
+    model = PatchCNN3D(N_CHANNELS, 9)
+    checkpoint = tmp_path / "model.pt"
+    torch.save({
+        "state_dict": model.state_dict(),
+        "model_config": {
+            "feature_version": FEATURE_VERSION,
+            "channel_names": list(CHANNEL_NAMES), "in_channels": N_CHANNELS,
+            "patch_size": 9, "wind_reference_speed": 15.0,
+            "architecture": "v5a0",
+        },
+    }, checkpoint)
     map_ = make_map(9, wind=(3.0, 0.0, 0.0))
     planner = CNNRRTStar3D(
-        model_path=None, ranking_mode="random", map_=map_,
+        model_path=checkpoint, ranking_mode="random", map_=map_,
         start=(1, 1, 1), goal=(7, 7, 7), max_sample_step=2,
         use_faiss=False,
     )

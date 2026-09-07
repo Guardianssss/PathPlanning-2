@@ -1,8 +1,9 @@
 # Cleanup manifest — 2026-08-21
 
-The project baseline was frozen as **Optimized V7-3 CNN-RRT*** before cleanup.
-The final ranker and prefilter were copied to `3D/models/optimized_v73` and
-verified against their source SHA-256 hashes.
+This manifest records the 2026-08-21 cleanup and the final 2026-08-27
+retirement of the intermediate V7-3 line. The production baseline is now
+**Final CNN-RRT***, and its only neural checkpoint is stored in
+`3D/models/final_cnn_rrt_star` with a verified SHA-256 hash.
 
 ## Permanently removed result trees
 
@@ -14,8 +15,11 @@ verified against their source SHA-256 hashes.
 - `3D/benchmark_results/v7_planner_aligned_ablation`
 - `3D/benchmark_results/runtime_ab`
 
-Formal manuscript results in `paper_rerun_2026`, the test-map manifest, and
-unrelated sensitivity/CFD outputs were retained.
+The existing manuscript files in `paper_rerun_2026` were retained only as
+legacy comparator/source records. Their CNN columns were produced before the
+final baseline was frozen and are rejected by the current paper result scripts
+until the Final CNN-RRT* jobs are rerun and their metadata contains
+`final_cnn_rrt_star_v1`.
 
 ## Permanently removed generated datasets
 
@@ -40,10 +44,14 @@ datasets are not recoverable from Git and must be regenerated if needed.
 The V0--V5A5 architecture runners, V5/V5A refinement runners, E-series runner,
 V6/V7 ablation runners, their comparison/finalization utilities, obsolete
 experiment notes, and the architecture-ablation-only test were removed. The
-runtime model registries were reduced to the production pair:
+runtime model registry was reduced to one production network:
 
-- prefilter architecture: `v5a0`;
-- candidate-ranker architecture: `v7_relative` (V7-3).
+- candidate-ranking architecture: `v5a0`.
+
+On 2026-08-27 the remaining V7-3 ranker implementation, training and dataset
+generators, checkpoints, score/wind ablation models, result folder and
+candidate-group dataset were also deleted. The supported entry point became
+`3D/run_final_cnn_rrt_star_3d.py`.
 
 Generic dataset generation, production training, planner benchmarking, paper
 experiments, sensitivity analysis, and fine-grained timing utilities remain.
@@ -52,7 +60,6 @@ experiments, sensitivity analysis, and fine-grained timing utilities remain.
 
 - `datasets/scenarios_3d_all_u258_quality_seed42`
 - `datasets/shards_3d_all_u258_quality_seed42`
-- `datasets/shards_3d_v7_phase_candidate_groups_seed42`
 
 ## Retained conclusions
 

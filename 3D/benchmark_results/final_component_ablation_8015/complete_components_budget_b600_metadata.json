@@ -8,20 +8,14 @@
     "wind": "3D/fluent_batch/wind_fields",
     "wind_speeds": null,
     "one_wind_per_map": true,
-    "model": "D:\\UAV\\PathPlanning-2\\3D\\models\\optimized_v73\\ranker_v73.pt",
-    "no_wind_model": "auto",
-    "neural_only_model": "3D/models/v7_score_wind_ablation/neural_only/ranker_v73_neural_only.pt",
-    "no_wind_prefilter_model": "D:\\UAV\\PathPlanning-2\\3D\\models\\final_component_ablation\\strict_no_wind\\prefilter_v5a0_strict_no_wind.pt",
+    "no_wind_prefilter_model": "",
     "map_list": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\test_maps_30.txt",
     "planners": [
       "cnn_rrt_star",
       "energy_rrt_star",
       "energy_frontier_rrt_star",
       "cnn_rrt_star_random_rank",
-      "cnn_rrt_star_no_stagnation",
       "cnn_rrt_star_no_queue",
-      "cnn_rrt_star_no_wind",
-      "cnn_rrt_star_no_physics_score",
       "cnn_rrt_star_no_energy_parent",
       "cnn_rrt_star_no_rewire",
       "cnn_rrt_star_no_parent_no_rewire"
@@ -66,9 +60,8 @@
     "cnn_rate": 0.8,
     "cnn_direct_frontier_rate": 0.0,
     "cnn_frontier_mode": "euclidean",
-    "cnn_score_location": "steered",
     "cnn_phase_aware": false,
-    "cnn_prefilter_model": "D:\\UAV\\PathPlanning-2\\3D\\models\\optimized_v73\\prefilter_v5a0.pt",
+    "cnn_prefilter_model": "D:\\UAV\\PathPlanning-2\\3D\\models\\final_cnn_rrt_star\\prefilter_v5a0.pt",
     "cnn_two_stage_top_k": 8,
     "cnn_candidate_execution": "requested",
     "cnn_detailed_timing": false,
@@ -103,17 +96,17 @@
     "bootstrap_samples": 10000,
     "fail_fast": false,
     "save_paths": false,
-    "first_snapshot_output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\final_component_ablation_8015\\complete_components_first_b600cap.csv",
+    "first_snapshot_output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\final_component_ablation_8015\\final_cnn_components_first_b600cap.csv",
     "list_planners": false,
     "audit_only": false,
-    "output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\final_component_ablation_8015\\complete_components_budget_b600.csv"
+    "output": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\final_component_ablation_8015\\final_cnn_components_budget_b600.csv"
   },
   "planners": {
     "cnn_rrt_star": {
       "label": "CNN-RRT*",
       "family": "sampling optimal",
       "objective": "energy",
-      "guidance": "V5A-0 prefilter + explicit-physics Top-8 ranking + global fallback",
+      "guidance": "V5A-0 ranked Top-8 shortlist + Top-6 queue + global fallback",
       "deterministic": false,
       "requires_model": true
     },
@@ -141,35 +134,11 @@
       "deterministic": false,
       "requires_model": true
     },
-    "cnn_rrt_star_no_stagnation": {
-      "label": "CNN-RRT* (No-Stagnation)",
-      "family": "sampling optimal",
-      "objective": "energy",
-      "guidance": "fixed 5/80/15 goal/CNN/global sampling",
-      "deterministic": false,
-      "requires_model": true
-    },
     "cnn_rrt_star_no_queue": {
       "label": "CNN-RRT* (No-Queue)",
       "family": "sampling optimal",
       "objective": "energy",
       "guidance": "CNN top-1 without queue reuse + goal + global fallback",
-      "deterministic": false,
-      "requires_model": true
-    },
-    "cnn_rrt_star_no_wind": {
-      "label": "CNN-RRT* (Strict NoWind)",
-      "family": "sampling optimal",
-      "objective": "energy",
-      "guidance": "matched wind-masked V5A-0 plus wind-derived ranking-state masks",
-      "deterministic": false,
-      "requires_model": true
-    },
-    "cnn_rrt_star_no_physics_score": {
-      "label": "CNN-RRT* (No Explicit Physics Score)",
-      "family": "sampling optimal",
-      "objective": "energy",
-      "guidance": "V5A-0 Top-8 shortlist order without explicit physical reranking",
       "deterministic": false,
       "requires_model": true
     },
@@ -198,9 +167,45 @@
       "requires_model": true
     }
   },
-  "metric_note": "Success uses all attempts; path metrics use successful runs. Pairwise tables use each method's intersection with the reference. Paired 95% confidence intervals resample maps as independent clusters. When --first-snapshot-output is set, first and final metrics come from the same fixed-budget search trajectory.",
+  "cnn_algorithm": {
+    "algorithm_id": "final_cnn_rrt_star_v1",
+    "checkpoint": "D:\\UAV\\PathPlanning-2\\3D\\models\\final_cnn_rrt_star\\prefilter_v5a0.pt",
+    "checkpoint_sha256": "5322C21031A59B595FB339E09CB1184A990D1FF9464E8D30E9E143705562EED1",
+    "architecture": "v5a0",
+    "candidate_pool": {
+      "count": 30,
+      "split": {
+        "local": 14,
+        "medium": 8,
+        "long_range": 4,
+        "global": 4
+      },
+      "mode": "tree_crown_multiscale",
+      "frontier_mode": "euclidean"
+    },
+    "top_k": 8,
+    "queue_size": 6,
+    "candidate_execution": "requested",
+    "sampling": {
+      "goal_rate": 0.05,
+      "cnn_rate": 0.8,
+      "direct_frontier_rate": 0.0,
+      "global_rate": 0.15,
+      "stagnation_steps": 100,
+      "stagnation_global_rate": 0.3
+    },
+    "energy_parent_selection": true,
+    "energy_rewiring": true,
+    "runtime": {
+      "admissible_neighbor_prefilter": true,
+      "collision_cache_size": 100000,
+      "edge_energy_cache_size": 100000,
+      "phase_aware": false,
+      "ranking_mode": "cnn"
+    }
+  },
   "reproducibility": {
-    "git_commit": "c572c318b76fd749b11808a270c31c149a2c31c5",
+    "git_commit": "9b9d82cf9d865fbab094223746216a92dee1fe05",
     "git_dirty": true,
     "python": "3.12.13 | packaged by Anaconda, Inc. | (main, Mar 19 2026, 20:16:45) [MSC v.1942 64 bit (AMD64)]",
     "platform": "Windows-11-10.0.26200-SP0",
@@ -212,13 +217,31 @@
       "faiss": "1.13.2"
     },
     "source_sha256": {
-      "3D\\benchmark_planner_suite_3d.py": "f64679146d99693efe2640dd83aaa2fee244b389f816c6747fc7686efbab0aec",
+      "3D\\benchmark_planner_suite_3d.py": "9891d6c2b5305855ed9be304bec2f5ef0f3cacaac39bcc3af2eb20c2516b4a9f",
+      "3D\\final_cnn_rrt_star_config.py": "ab845af562fdb51130fd33560fb6a2cc79aad7cbaecf96ea056a2cf88b0ee3a9",
       "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star.py": "a75b41ebeb4907e04bf5d5a4270f109f0d586fc0c86dade56d1845dac66049ea",
-      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_cnn_3d.py": "c1c004b18785a72243cbe346ef667747203f193feb313869e8600a5b156ae176",
+      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_cnn_3d.py": "fb17fd9a25acf08aa54587e4011add5fdaed5d132a8212832137fcfdb8f11c74",
       "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\rrt_star_wind_cone_3d.py": "4761b1915b32d0c7f2d9aa9ac524ff50e63c93cb3c96acf93da9ae2f24aff4db",
-      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\nn_sampling_patch_3d.py": "0472cc9eea6e8b1685a87cfce8e30f0a4a2942c11e558e3e2f8666687335ce1e",
-      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\energy_candidate_ranker_3d.py": "ddb4989afdd591c926472c35d2627f18d055d0e483cd7b907d0d23621b69f888",
+      "python_motion_planning-2.0\\src\\python_motion_planning\\path_planner\\sample_search\\nn_sampling_patch_3d.py": "e59939d971b7b7601d54e5938ee4b84bae4e9d03bff26571926c3806082192b1",
       "python_motion_planning-2.0\\src\\python_motion_planning\\common\\wind\\uav_energy_3d.py": "b5a3bbe1cda22f6e8ddf38abb6d0cdab705f5582561d5f48b035dc5f662b64fd"
     }
+  },
+  "merge": {
+    "policy": "reuse unchanged energy controls; replace all retained CNN variants",
+    "reused_planners": [
+      "energy_rrt_star",
+      "energy_frontier_rrt_star"
+    ],
+    "rerun_planners": [
+      "cnn_rrt_star",
+      "cnn_rrt_star_random_rank",
+      "cnn_rrt_star_no_queue",
+      "cnn_rrt_star_no_energy_parent",
+      "cnn_rrt_star_no_rewire",
+      "cnn_rrt_star_no_parent_no_rewire"
+    ],
+    "legacy_source_sha256_before_merge": "dccaab96ef017666a95f4f537cf999ccb21af8b15f2a2ea1048191768ced709a",
+    "final_cnn_source": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\final_component_ablation_8015\\final_cnn_components_budget_b600.csv",
+    "final_cnn_source_sha256": "fd2f01ec8144763e06a31656147709ec8ef7a46aee5b68de9de34d1c5790bb70"
   }
 }

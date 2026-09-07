@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analyze and plot the fixed-budget CNN sampling-rate experiment.
+"""Analyze and plot the first-solution CNN sampling-rate experiment.
 
 The independent unit is the held-out building map. Energy and search-quality
 metrics use only run identities that succeeded at all four CNN rates, avoiding
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -21,12 +22,27 @@ from scipy.stats import friedmanchisquare, rankdata, wilcoxon
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_INPUT = ROOT / "3D" / "benchmark_results" / "paper_rerun_2026"
+sys.path.insert(0, str(ROOT / "3D"))
+from final_cnn_rrt_star_config import (  # noqa: E402
+    ALGORITHM_ID,
+    RATE_SENSITIVITY,
+    assert_final_metadata,
+)
+
+DEFAULT_INPUT = ROOT / "3D" / "benchmark_results" / "paper_final_2026"
 DEFAULT_OUTPUT = DEFAULT_INPUT / "cnn_rate_analysis"
 DEFAULT_FIGURE = ROOT / "paper" / "figures" / "generated" / "figure_cnn_rate_sensitivity_zh"
-RATES = (0.30, 0.45, 0.60, 0.75)
+RATES = RATE_SENSITIVITY
 LABELS = tuple(f"r{int(rate * 100):03d}" for rate in RATES)
-REFERENCE = "r060"
+REFERENCE = "r080"
+EXPECTED_MAPS = 30
+EXPECTED_WIND_SPEEDS = (2, 5, 8)
+EXPECTED_PAIRS_PER_CASE = 3
+EXPECTED_RUNS = 3
+EXPECTED_ATTEMPTS_PER_RATE = (
+    EXPECTED_MAPS * len(EXPECTED_WIND_SPEEDS)
+    * EXPECTED_PAIRS_PER_CASE * EXPECTED_RUNS
+)
 KEYS = ("map", "wind", "scenario", "start", "goal", "run", "seed")
 COMMON_METRICS = (
     "energy", "length", "expanded_nodes", "first_success_step",
@@ -75,10 +91,46 @@ def load_runs(input_dir: Path) -> dict[str, pd.DataFrame]:
         path = input_dir / f"cnn_rate__{label}_runs.csv"
         if not path.is_file():
             raise FileNotFoundError(path)
+        metadata_path = input_dir / f"cnn_rate__{label}_metadata.json"
+        if not metadata_path.is_file():
+            raise FileNotFoundError(metadata_path)
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        contract = assert_final_metadata(metadata, allow_rate_override=True)
+        arguments = metadata.get("arguments", {})
+        if metadata["arguments"]["stop_policy"] != "first":
+            raise ValueError(f"{metadata_path} is not a first-solution run")
+        actual_wind_speeds = tuple(int(value) for value in (arguments.get("wind_speeds") or ()))
+        expected_protocol = {
+            "num_maps": EXPECTED_MAPS,
+            "pairs_per_map": EXPECTED_PAIRS_PER_CASE,
+            "runs": EXPECTED_RUNS,
+        }
+        mismatches = {
+            name: (arguments.get(name), expected)
+            for name, expected in expected_protocol.items()
+            if int(arguments.get(name, -1)) != expected
+        }
+        if bool(arguments.get("one_wind_per_map")):
+            mismatches["one_wind_per_map"] = (True, False)
+        if actual_wind_speeds != EXPECTED_WIND_SPEEDS:
+            mismatches["wind_speeds"] = (actual_wind_speeds, EXPECTED_WIND_SPEEDS)
+        if mismatches:
+            raise ValueError(f"{metadata_path} protocol mismatch: {mismatches}")
+        sampling = contract["sampling"]
+        expected_global = 0.95 - rate
+        if (
+            abs(float(sampling["cnn_rate"]) - rate) > 1e-12
+            or abs(float(sampling["global_rate"]) - expected_global) > 1e-12
+            or float(sampling["direct_frontier_rate"]) != 0.0
+        ):
+            raise ValueError(f"{metadata_path} does not match the {rate:.2f} rate design")
         frame = pd.read_csv(path)
         frame = frame.loc[frame["planner"].eq("cnn_rrt_star")].copy()
-        if len(frame) != 270:
-            raise ValueError(f"{path} has {len(frame)} CNN runs; expected 270")
+        if len(frame) != EXPECTED_ATTEMPTS_PER_RATE:
+            raise ValueError(
+                f"{path} has {len(frame)} CNN runs; "
+                f"expected {EXPECTED_ATTEMPTS_PER_RATE}"
+            )
         frame["configuration"] = label
         frame["cnn_rate"] = rate
         frame["success"] = frame["success"].astype(str).str.lower().eq("true")
@@ -115,7 +167,7 @@ def analyze(
         row = {
             "configuration": label,
             "cnn_rate": rate,
-            "global_rate": 0.75 - rate,
+            "global_rate": 0.95 - rate,
             "attempts": len(frame),
             "successes": int(frame["success"].sum()),
             "success_rate": float(frame["success"].mean()),
@@ -186,14 +238,28 @@ def analyze(
                 continue
             current = arrays[label]
             difference = current - reference
+            relative_change = np.divide(
+                difference,
+                reference,
+                out=np.full_like(difference, np.nan),
+                where=np.abs(reference) > 1e-12,
+            ) * 100.0
             statistic_w, p_raw, effect = paired_test(current, reference)
             ci = bootstrap_mean_ci(difference, bootstrap_samples, rng)
+            relative_ci = bootstrap_mean_ci(
+                relative_change[np.isfinite(relative_change)], bootstrap_samples, rng
+            )
             family.append({
                 "metric": metric, "configuration": label, "reference": REFERENCE,
                 "n_maps": len(common_maps), "configuration_mean": float(current.mean()),
                 "reference_mean": float(reference.mean()),
                 "mean_paired_difference": float(difference.mean()),
                 "difference_ci95_low": ci[0], "difference_ci95_high": ci[1],
+                "mean_paired_relative_change_percent": float(
+                    np.nanmean(relative_change)
+                ),
+                "relative_change_ci95_low_percent": relative_ci[0],
+                "relative_change_ci95_high_percent": relative_ci[1],
                 "matched_rank_biserial": effect,
                 "wilcoxon_statistic": statistic_w, "p_raw": p_raw,
             })
@@ -205,21 +271,29 @@ def analyze(
 
     metadata = {
         "rates": list(RATES),
-        "reference_rate": 0.60,
-        "budget": 600,
+        "reference_rate": 0.80,
+        "cnn_algorithm_id": ALGORITHM_ID,
+        "stop_policy": "first solution",
+        "failure_step_cap": 600,
         "independent_unit": "held-out building map",
-        "attempts_per_rate": 270,
-        "design": "30 maps x 3 endpoint scenarios x 3 stochastic repeats",
+        "attempts_per_rate": EXPECTED_ATTEMPTS_PER_RATE,
+        "design": (
+            "30 held-out geometries x 3 wind speeds x 3 endpoint scenarios "
+            "x 3 stochastic repeats"
+        ),
         "common_success_runs": len(common_ids),
         "success_cohort": "all attempts",
         "path_metric_cohort": "same run identities successful at all four rates",
         "omnibus_test": "Friedman on map means",
-        "planned_contrasts": "each non-reference rate versus 0.60",
+        "planned_contrasts": "each non-reference rate versus 0.80",
         "pairwise_test": "two-sided Wilcoxon signed-rank on map means",
         "multiple_comparisons": "Holm within each metric across three contrasts",
         "confidence_interval": f"map bootstrap, {bootstrap_samples} samples",
         "wall_clock_inference": "excluded because maps were run in parallel",
-        "search_time_summary": "descriptive map means over all 270 attempts per rate",
+        "search_time_summary": (
+            f"descriptive map means over all {EXPECTED_ATTEMPTS_PER_RATE} "
+            "attempts per rate"
+        ),
         "missing_data": "failed runs excluded only from the predeclared four-rate common-success path cohort",
     }
     return (
@@ -261,10 +335,10 @@ def plot(summary: pd.DataFrame, source: pd.DataFrame, figure_stem: Path) -> None
         errors = np.vstack([np.asarray(means) - low, high - np.asarray(means)])
         ax.errorbar(RATES, means, yerr=errors, color=color, marker="o", markersize=4,
                     linewidth=1.3, capsize=2.2, zorder=4)
-        ref_index = RATES.index(0.60)
-        ax.scatter([0.60], [means[ref_index]], color=accent, s=25, zorder=5,
+        ref_index = RATES.index(0.80)
+        ax.scatter([0.80], [means[ref_index]], color=accent, s=25, zorder=5,
                    edgecolor="white", linewidth=.5)
-        ax.axvline(.60, color=accent, linewidth=.8, alpha=.25)
+        ax.axvline(.80, color=accent, linewidth=.8, alpha=.25)
         ax.set_title(title)
         ax.set_xlabel("CNN sampling probability")
         ax.set_ylabel(unit)
@@ -272,7 +346,7 @@ def plot(summary: pd.DataFrame, source: pd.DataFrame, figure_stem: Path) -> None
         ax.grid(axis="y", color="#D5DCE3", linewidth=.5, alpha=.65)
         ax.text(-.13, 1.05, chr(97 + index), transform=ax.transAxes,
                 weight="bold", size=9)
-    axes[1].text(.60, axes[1].get_ylim()[1], "reference", color=accent,
+    axes[1].text(.80, axes[1].get_ylim()[1], "reference", color=accent,
                  ha="center", va="bottom", size=6)
     fig.tight_layout(w_pad=1.2)
     figure_stem.parent.mkdir(parents=True, exist_ok=True)

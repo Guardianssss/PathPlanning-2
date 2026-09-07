@@ -30,7 +30,9 @@ All implemented planners (slow because grid teachers are included)::
 from __future__ import annotations
 
 import argparse
+import ast
 import copy
+import csv
 import hashlib
 import json
 import math
@@ -54,7 +56,10 @@ from scipy.stats import rankdata, wilcoxon
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "python_motion_planning-2.0" / "src"))
 sys.path.insert(0, str(PROJECT_ROOT / "3D"))
+sys.path.insert(0, str(PROJECT_ROOT / "3D" / "external" / "RRTformer" / "3d"))
+sys.path.insert(0, str(PROJECT_ROOT / "3D" / "external" / "nirrt_star"))
 
+from final_cnn_rrt_star_config import metadata_contract  # noqa: E402
 from benchmark_rrt_vs_cnn import (  # noqa: E402
     DETAILED_TIMING_METRICS,
     PATH_QUALITY_METRICS,
@@ -93,7 +98,6 @@ from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import ( 
 from python_motion_planning.path_planner.sample_search.rrt_star_guided_3d import (  # noqa: E402
     APFRRTStar3D,
     InformedRRTStar3D,
-    NeuralRRTStar3D,
 )
 from python_motion_planning.path_planner.sample_search.rrt_star_p0_3d import (  # noqa: E402
     BITStar3D,
@@ -109,21 +113,14 @@ from python_motion_planning.path_planner.sample_search.rrt_star_p0_3d import (  
 from python_motion_planning.path_planner.sample_search.nn_sampling_patch_3d import (  # noqa: E402
     NO_WIND_CHANNELS, load_patch_cnn_checkpoint,
 )
-from python_motion_planning.path_planner.sample_search.energy_candidate_ranker_3d import (  # noqa: E402
-    load_energy_candidate_checkpoint,
-)
 from python_motion_planning.path_planner.sample_search.rrt_star_tangent3D import (  # noqa: E402
     RRTStarTangent3D,
 )
 from python_motion_planning.path_planner.sample_search.rrt_star_wind_cone_3d import (  # noqa: E402
     WindConeRRTStar3D,
 )
-
-STRICT_NO_WIND_STATE_FEATURES = (
-    "parent_g_norm", "edge_energy_norm", "incumbent_energy_norm",
-    "rewire_gain_norm",
-)
-
+from rrt_star_3d import ProjectRRTFormerRRTStar3D  # noqa: E402
+from project_nrrt_star_3d import ProjectNRRTStar3D  # noqa: E402
 
 class EnergyRRTStar3D(RRTStar):
     """RRT* with uniform/goal sampling and the manuscript energy objective."""
@@ -317,13 +314,6 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "TRRT", "sampling", "length",
         "clearance/headwind transition test + RRT* rewiring",
     ),
-    "neural_rrt_star": PlannerDefinition(
-        "Neural RRT*",
-        "sampling optimal",
-        "length",
-        "PatchCNN-ranked global candidates + global exploration",
-        requires_model=True,
-    ),
     "apf_rrt_star": PlannerDefinition(
         "APF-RRT*",
         "sampling optimal",
@@ -351,18 +341,25 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "energy",
         "analytical 3D goal + local wind + ESDF directional cone + global",
     ),
+    "rrtformer_3d": PlannerDefinition(
+        "RRT*former-3D",
+        "learning-guided sampling optimal",
+        "energy",
+        "corrected official occupancy/tree Transformer + global exploration",
+        requires_model=True,
+    ),
+    "nrrt_star_3d": PlannerDefinition(
+        "NRRT*-3D",
+        "learning-guided sampling optimal",
+        "energy",
+        "official PointNet++ path-region prediction + global exploration",
+        requires_model=True,
+    ),
     "cnn_rrt_star": PlannerDefinition(
         "CNN-RRT*",
         "sampling optimal",
         "energy",
         "V5A-0 ranked Top-8 shortlist + Top-6 queue + global fallback",
-        requires_model=True,
-    ),
-    "cnn_rrt_star_legacy_residual": PlannerDefinition(
-        "CNN-RRT* (Legacy Learned Residual)",
-        "sampling optimal",
-        "energy",
-        "archived V7-3 physical score plus learned residual",
         requires_model=True,
     ),
     "cnn_rrt_star_random_rank": PlannerDefinition(
@@ -404,28 +401,7 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "CNN-RRT* (Strict NoWind)",
         "sampling optimal",
         "energy",
-        "matched wind-masked V5A-0 plus wind-derived ranking-state masks",
-        requires_model=True,
-    ),
-    "cnn_rrt_star_no_wind_legacy_residual": PlannerDefinition(
-        "CNN-RRT* (Legacy Residual, No-Wind)",
-        "sampling optimal",
-        "energy",
-        "archived learned-residual scorer with matched wind-masked checkpoints",
-        requires_model=True,
-    ),
-    "cnn_rrt_star_physics_only": PlannerDefinition(
-        "CNN-RRT* (Physics-Only)",
-        "sampling optimal",
-        "energy",
-        "frozen V7-3 explicit physics score without the learned residual",
-        requires_model=True,
-    ),
-    "cnn_rrt_star_neural_only": PlannerDefinition(
-        "CNN-RRT* (Neural-Only)",
-        "sampling optimal",
-        "energy",
-        "matched V7-3 ranker trained without the explicit physics score",
+        "matched V5A-0 trained without the four local wind channels",
         requires_model=True,
     ),
     "cnn_rrt_star_mask_local_wind": PlannerDefinition(
@@ -584,43 +560,47 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
             wind_weight=args.wind_cone_wind_weight,
             clearance_weight=args.wind_cone_clearance_weight,
         )
+    if name == "rrtformer_3d":
+        return ProjectRRTFormerRRTStar3D(
+            **star,
+            model_path=args.rrtformer_model,
+            device=args.device,
+            rrtformer_rate=args.rrtformer_rate,
+            sampling_std=args.rrtformer_sampling_std,
+            max_branch_nodes=args.rrtformer_max_branch_nodes,
+        )
+    if name == "nrrt_star_3d":
+        return ProjectNRRTStar3D(
+            **star,
+            model_path=args.nrrt_model,
+            device=args.device,
+            neural_rate=args.nrrt_rate,
+            score_threshold=args.nrrt_score_threshold,
+            min_guidance_points=args.nrrt_min_guidance_points,
+            point_seed=run_seed,
+        )
     cnn_variants = {
-        "neural_rrt_star",
         "cnn_rrt_star",
-        "cnn_rrt_star_legacy_residual",
         "cnn_rrt_star_random_rank",
         "cnn_rrt_star_no_queue",
         "cnn_rrt_star_no_frontier",
         "cnn_rrt_star_global_pool",
         "cnn_rrt_star_no_stagnation",
         "cnn_rrt_star_no_wind",
-        "cnn_rrt_star_no_wind_legacy_residual",
-        "cnn_rrt_star_physics_only",
-        "cnn_rrt_star_neural_only",
         "cnn_rrt_star_mask_local_wind",
         "cnn_rrt_star_no_energy_parent",
         "cnn_rrt_star_no_rewire",
         "cnn_rrt_star_no_parent_no_rewire",
     }
     if name in cnn_variants:
-        final_ranker_variants = {
-            "neural_rrt_star",
-            "cnn_rrt_star_legacy_residual",
-            "cnn_rrt_star_no_wind_legacy_residual",
-            "cnn_rrt_star_physics_only",
-            "cnn_rrt_star_neural_only",
-        }
-        model_path = None if name not in final_ranker_variants else (
-            args.no_wind_model
-            if name == "cnn_rrt_star_no_wind_legacy_residual"
-            else args.neural_only_model
-            if name == "cnn_rrt_star_neural_only"
-            else args.model
+        checkpoint = (
+            args.no_wind_prefilter_model
+            if name == "cnn_rrt_star_no_wind"
+            else args.cnn_prefilter_model
         )
-        planner_class = NeuralRRTStar3D if name == "neural_rrt_star" else CNNRRTStar3D
-        return planner_class(
+        return CNNRRTStar3D(
             **star,
-            model_path=model_path,
+            model_path=checkpoint,
             device=args.device,
             n_candidates=args.candidates,
             candidate_queue_size=(
@@ -632,20 +612,12 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
                 else args.cnn_rate
             ),
             frontier_rate=(
-                0.0
-                if name in {"neural_rrt_star", "cnn_rrt_star_no_frontier"}
+                0.0 if name == "cnn_rrt_star_no_frontier"
                 else args.cnn_direct_frontier_rate
             ),
-            global_rate=(
-                1.0 - args.goal_rate - args.cnn_rate
-                if name == "neural_rrt_star"
-                else args.global_rate
-            ),
+            global_rate=args.global_rate,
             stagnation_steps=args.stagnation_steps,
             stagnation_global_rate=(
-                1.0 - args.goal_rate - args.cnn_rate
-                if name == "neural_rrt_star"
-                else
                 args.global_rate
                 if name == "cnn_rrt_star_no_stagnation"
                 else args.stagnation_global_rate
@@ -656,16 +628,7 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
             ),
             ranking_seed=run_seed,
             frontier_mode=args.cnn_frontier_mode,
-            score_location=args.cnn_score_location,
             phase_aware=args.cnn_phase_aware,
-            prefilter_model_path=(
-                args.no_wind_prefilter_model
-                if name in {
-                    "cnn_rrt_star_no_wind",
-                    "cnn_rrt_star_no_wind_legacy_residual",
-                }
-                else args.cnn_prefilter_model or None
-            ),
             two_stage_top_k=args.cnn_two_stage_top_k,
             candidate_execution=args.cnn_candidate_execution,
             detailed_timing=getattr(args, "cnn_detailed_timing", False),
@@ -682,30 +645,7 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
                 if name in {"cnn_rrt_star_mask_local_wind", "cnn_rrt_star_no_wind"}
                 else ()
             ),
-            runtime_masked_state_features=(
-                STRICT_NO_WIND_STATE_FEATURES
-                if name == "cnn_rrt_star_no_wind"
-                else ()
-            ),
-            runtime_ranker_score_mode=(
-                "physics_only"
-                if name == "cnn_rrt_star_physics_only"
-                else "neural_only"
-                if name == "cnn_rrt_star_neural_only"
-                else "full"
-                if name in {
-                    "cnn_rrt_star_legacy_residual",
-                    "cnn_rrt_star_no_wind_legacy_residual",
-                }
-                else None
-            ),
-            explicit_physics_ranking=name in {
-                "neural_rrt_star",
-                "cnn_rrt_star_legacy_residual",
-                "cnn_rrt_star_no_wind_legacy_residual",
-                "cnn_rrt_star_physics_only",
-                "cnn_rrt_star_neural_only",
-            },
+            context_window_size=args.cnn_context_window_size,
             energy_parent_selection=name not in {
                 "cnn_rrt_star_no_energy_parent",
                 "cnn_rrt_star_no_parent_no_rewire",
@@ -1209,6 +1149,7 @@ def _reproducibility_metadata() -> dict:
     """Capture enough state to reject cross-version sensitivity comparisons."""
     tracked = [
         Path(__file__).resolve(),
+        PROJECT_ROOT / "3D" / "final_cnn_rrt_star_config.py",
         PROJECT_ROOT
         / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
         "sample_search/rrt_star.py",
@@ -1221,9 +1162,6 @@ def _reproducibility_metadata() -> dict:
         PROJECT_ROOT
         / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
         "sample_search/nn_sampling_patch_3d.py",
-        PROJECT_ROOT
-        / "python_motion_planning-2.0/src/python_motion_planning/path_planner/"
-        "sample_search/energy_candidate_ranker_3d.py",
         PROJECT_ROOT
         / "python_motion_planning-2.0/src/python_motion_planning/common/wind/"
         "uav_energy_3d.py",
@@ -1266,35 +1204,39 @@ def resolve_model_path(
     models_dir: str | Path = "models",
     required_masked_channels: tuple[str, ...] | None = None,
 ) -> Path:
-    """Resolve and validate a checkpoint for the current 12-channel contract.
+    """Resolve and validate a V5A-0 checkpoint for the 12-channel contract.
 
-    ``auto`` prefers the manuscript's primary P9 checkpoint when compatible,
-    then scans remaining checkpoints newest-first.  A missing explicit path
-    reports compatible candidates instead of using an obsolete default name.
+    ``auto`` prefers the frozen final checkpoint, then scans other PatchCNN
+    checkpoints newest-first. A V7 groupwise ranker is never accepted here.
     """
     models_dir = Path(models_dir)
 
     def compatible(path: Path) -> bool:
         try:
-            try:
-                _, _, config = load_energy_candidate_checkpoint(path, device="cpu")
-            except ValueError:
-                _, _, config = load_patch_cnn_checkpoint(path, device="cpu")
+            _, _, config = load_patch_cnn_checkpoint(path, device="cpu")
             masked = tuple(config.get("masked_channels", ()))
             return (
-                required_masked_channels is None
-                or masked == required_masked_channels
+                config.get("architecture") == "v5a0"
+                and int(config.get("patch_size", 0)) == 9
+                and (
+                    required_masked_channels is None
+                    or masked == required_masked_channels
+                )
             )
         except (KeyError, RuntimeError, TypeError, ValueError):
             return False
 
+    production = (
+        PROJECT_ROOT / "3D" / "models" / "final_cnn_rrt_star"
+        / "prefilter_v5a0.pt"
+    )
     candidates = sorted(
-        models_dir.glob("patch_cnn_3d*.pt"),
+        set(models_dir.glob("patch_cnn_3d*.pt"))
+        | set((PROJECT_ROOT / "3D" / "models").glob("**/prefilter_v5a0*.pt")),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )
     if value == "auto":
-        production = PROJECT_ROOT / "3D" / "models" / "optimized_v73" / "ranker_v73.pt"
         if production.exists() and compatible(production):
             return production
         preferred = models_dir / "patch_cnn_3d_u258_quality_p9_seed42.pt"
@@ -1314,7 +1256,7 @@ def resolve_model_path(
         suggestions = ", ".join(str(path) for path in compatible_candidates) or "none"
         raise FileNotFoundError(
             f"CNN checkpoint does not exist: {requested}. Compatible candidates: "
-            f"{suggestions}. Use --model auto to select the primary P9 model."
+            f"{suggestions}. Use --cnn-prefilter-model auto to select V5A-0."
         )
     if not compatible(requested):
         compatible_candidates = [path for path in candidates if compatible(path)]
@@ -1515,6 +1457,7 @@ def _run_case(
     wind_path: Path,
     planners: list[str],
     args,
+    endpoint_pairs: dict[str, tuple[tuple, tuple]] | None = None,
 ) -> tuple[int, list[dict], list[dict], list[str]]:
     """Run every endpoint pair and planner for one map in an isolated worker."""
     try:
@@ -1564,12 +1507,20 @@ def _run_case(
     logs: list[str] = []
 
     for pair_index in range(args.pairs_per_map):
-        endpoints = generate_stress_sg_pair(evaluation_map, rng, args)
+        scenario = f"{geometry_path.stem}__{wind_path.stem}_pair_{pair_index:03d}"
+        endpoints = (
+            endpoint_pairs.get(scenario) if endpoint_pairs is not None else
+            generate_stress_sg_pair(evaluation_map, rng, args)
+        )
         if endpoints is None:
             logs.append(f"  pair {pair_index}: endpoint generation failed")
             continue
         start, goal = endpoints
-        scenario = f"{geometry_path.stem}__{wind_path.stem}_pair_{pair_index:03d}"
+        if not evaluation_map.is_expandable(start) or not evaluation_map.is_expandable(goal):
+            raise ValueError(
+                f"Endpoint source contains a blocked endpoint for {scenario}: "
+                f"start={start}, goal={goal}"
+            )
         scenario_seed = args.seed + case_index * 100_000 + pair_index * 100
         row = {
             "map": geometry_path.stem,
@@ -1667,27 +1618,6 @@ def parse_args(argv: list[str] | None = None):
         ),
     )
     parser.add_argument(
-        "--model",
-        default="3D/models/optimized_v73/ranker_v73.pt",
-        help="Legacy/ablation V7 ranker checkpoint; production uses V5A directly.",
-    )
-    parser.add_argument(
-        "--no-wind-model",
-        default="auto",
-        help=(
-            "Legacy residual NoWind ranker; used only by the explicitly named "
-            "legacy reproduction planner."
-        ),
-    )
-    parser.add_argument(
-        "--neural-only-model",
-        default=(
-            "3D/models/v7_score_wind_ablation/neural_only/"
-            "ranker_v73_neural_only.pt"
-        ),
-        help="Matched V7-3 checkpoint trained without the explicit physics score.",
-    )
-    parser.add_argument(
         "--no-wind-prefilter-model",
         default="",
         help="Matched V5A-0 prefilter trained with the four Strict NoWind masks.",
@@ -1695,6 +1625,13 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument(
         "--map-list",
         help="Explicit held-out map list; required unless --list-planners or --audit-only is used.",
+    )
+    parser.add_argument(
+        "--endpoint-source",
+        help=(
+            "Optional main-table wide CSV whose scenario/start/goal columns are "
+            "used verbatim instead of regenerating endpoint pairs."
+        ),
     )
     parser.add_argument("--planners", nargs="+", default=DEFAULT_PLANNERS)
     parser.add_argument("--reference", default="cnn_rrt_star")
@@ -1768,20 +1705,27 @@ def parse_args(argv: list[str] | None = None):
         help="Select tree-frontier anchors by goal distance or accumulated-plus-tail energy.",
     )
     parser.add_argument(
-        "--cnn-score-location", choices=("candidate", "steered"), default="steered",
-        help="Score the requested sample or the actual max-dist-limited extension.",
-    )
-    parser.add_argument(
         "--cnn-phase-aware", action="store_true",
         help="After the first path, shift sampling mass from goal/frontier to energy ranking.",
     )
     parser.add_argument(
-        "--cnn-prefilter-model", default="3D/models/optimized_v73/prefilter_v5a0.pt",
-        help="First-stage PatchCNN prefilter; defaults to the frozen V5A-0 model.",
+        "--cnn-prefilter-model",
+        default="3D/models/final_cnn_rrt_star/prefilter_v5a0.pt",
+        help="Frozen V5A-0 candidate-ranking checkpoint.",
+    )
+    parser.add_argument(
+        "--cnn-context-window-size",
+        type=int,
+        choices=(3, 6, 9, 12, 15),
+        default=9,
+        help=(
+            "Physical voxel span resampled to the frozen 9x9x9 V5A-0 input. "
+            "Values other than 9 are for context-scale sensitivity only."
+        ),
     )
     parser.add_argument(
         "--cnn-two-stage-top-k", type=int, default=8,
-        help="Project and refine this many pre-ranked candidates; 0 disables two-stage mode.",
+        help="Project and collision-check this many V5A-ranked candidates.",
     )
     parser.add_argument(
         "--cnn-candidate-execution", choices=("queue", "requested", "immediate"), default="requested",
@@ -1823,6 +1767,40 @@ def parse_args(argv: list[str] | None = None):
     parser.add_argument("--wind-cone-goal-weight", type=float, default=1.0)
     parser.add_argument("--wind-cone-wind-weight", type=float, default=0.75)
     parser.add_argument("--wind-cone-clearance-weight", type=float, default=0.50)
+    parser.add_argument(
+        "--rrtformer-model",
+        default="3D/models/learning_baselines/rrtformer_3d.pt",
+        help="Corrected official RRT*former-3D checkpoint.",
+    )
+    parser.add_argument(
+        "--rrtformer-rate", type=float, default=0.65,
+        help="Probability of using a Transformer proposal after the goal branch.",
+    )
+    parser.add_argument(
+        "--rrtformer-sampling-std", type=float, default=0.06,
+        help="Normalized Gaussian exploration around each Transformer proposal.",
+    )
+    parser.add_argument(
+        "--rrtformer-max-branch-nodes", type=int, default=128,
+        help="Maximum ordered active-branch tokens passed to RRT*former.",
+    )
+    parser.add_argument(
+        "--nrrt-model",
+        default="3D/models/learning_baselines/nrrt_star_3d.pt",
+        help="Official PointNet++ NRRT*-3D checkpoint trained on project teachers.",
+    )
+    parser.add_argument(
+        "--nrrt-rate", type=float, default=0.50,
+        help="Probability of sampling the PointNet++ predicted path region.",
+    )
+    parser.add_argument(
+        "--nrrt-score-threshold", type=float, default=0.50,
+        help="Positive-class probability threshold for NRRT guidance points.",
+    )
+    parser.add_argument(
+        "--nrrt-min-guidance-points", type=int, default=64,
+        help="Top-score fallback size when the predicted positive region is small.",
+    )
     parser.add_argument("--global-rate", type=float, default=0.15)
     parser.add_argument("--candidates", type=int, default=30)
     parser.add_argument("--queue-size", type=int, default=6)
@@ -1866,6 +1844,14 @@ def parse_args(argv: list[str] | None = None):
         help="Map-cluster bootstrap replicates used for paired 95%% confidence intervals.",
     )
     parser.add_argument("--fail-fast", action="store_true")
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help=(
+            "Resume from a compatible output/_runs.csv checkpoint, skipping "
+            "map-wind cases whose endpoint pairs and planner runs are complete."
+        ),
+    )
     parser.add_argument(
         "--save-paths",
         action="store_true",
@@ -1957,49 +1943,17 @@ def main(argv: list[str] | None = None) -> int:
                 f"objective={definition.objective:<6} guidance={definition.guidance}"
             )
         return 0
-    ranker_model_planners = {
-        "neural_rrt_star",
-        "cnn_rrt_star_legacy_residual",
-        "cnn_rrt_star_physics_only",
-    }.intersection(planners)
-    if ranker_model_planners:
-        args.model = str(resolve_model_path(args.model, required_masked_channels=()))
-        print(f"Legacy/ablation CNN ranker: {args.model}", flush=True)
     full_prefilter_planners = {
         name for name in planners
         if PLANNERS[name].requires_model
-        and name not in {
-            "cnn_rrt_star_no_wind", "cnn_rrt_star_no_wind_legacy_residual",
-        }
+        and name not in {"cnn_rrt_star_no_wind", "rrtformer_3d", "nrrt_star_3d"}
     }
     if full_prefilter_planners and args.cnn_prefilter_model:
         args.cnn_prefilter_model = str(resolve_model_path(
             args.cnn_prefilter_model, required_masked_channels=(),
         ))
         print(f"CNN prefilter checkpoint: {args.cnn_prefilter_model}", flush=True)
-    if "cnn_rrt_star_neural_only" in planners:
-        args.neural_only_model = str(resolve_model_path(
-            args.neural_only_model, required_masked_channels=(),
-        ))
-        _, _, neural_config = load_energy_candidate_checkpoint(
-            args.neural_only_model, device="cpu",
-        )
-        if neural_config.get("score_mode") != "neural_only":
-            raise ValueError(
-                "--neural-only-model must be trained with score_mode=neural_only"
-            )
-        print(f"Neural-only CNN checkpoint: {args.neural_only_model}", flush=True)
-    if {
-        "cnn_rrt_star_no_wind", "cnn_rrt_star_no_wind_legacy_residual",
-    }.intersection(planners):
-        if "cnn_rrt_star_no_wind_legacy_residual" in planners:
-            args.no_wind_model = str(
-                resolve_model_path(
-                    args.no_wind_model,
-                    required_masked_channels=NO_WIND_CHANNELS,
-                )
-            )
-            print(f"Legacy no-wind ranker checkpoint: {args.no_wind_model}")
+    if "cnn_rrt_star_no_wind" in planners:
         if not args.no_wind_prefilter_model:
             raise ValueError(
                 "--no-wind-prefilter-model is required for cnn_rrt_star_no_wind"
@@ -2009,6 +1963,24 @@ def main(argv: list[str] | None = None) -> int:
             required_masked_channels=NO_WIND_CHANNELS,
         ))
         print(f"No-wind CNN prefilter: {args.no_wind_prefilter_model}")
+    if "rrtformer_3d" in planners:
+        rrtformer_model = Path(args.rrtformer_model)
+        if not rrtformer_model.exists():
+            raise FileNotFoundError(
+                f"RRT*former checkpoint not found: {rrtformer_model}. "
+                "Train it with 3D/external/RRTformer/3d/project_pipeline_3d.py."
+            )
+        args.rrtformer_model = str(rrtformer_model.resolve())
+        print(f"RRT*former checkpoint: {args.rrtformer_model}", flush=True)
+    if "nrrt_star_3d" in planners:
+        nrrt_model = Path(args.nrrt_model)
+        if not nrrt_model.exists():
+            raise FileNotFoundError(
+                f"NRRT*-3D checkpoint not found: {nrrt_model}. Train it with "
+                "3D/external/nirrt_star/project_pipeline_3d.py."
+            )
+        args.nrrt_model = str(nrrt_model.resolve())
+        print(f"NRRT*-3D checkpoint: {args.nrrt_model}", flush=True)
     if args.audit_only:
         return int(audit_planners(planners, args) > 0)
     if args.reference not in planners:
@@ -2017,11 +1989,131 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError("--map-list is required for CFD benchmark runs.")
 
     cases = _load_cases(args)
+    endpoint_pairs: dict[str, tuple[tuple, tuple]] | None = None
+    if args.endpoint_source:
+        source_path = Path(args.endpoint_source)
+        with source_path.open("r", newline="", encoding="utf-8-sig") as file:
+            source_rows = list(csv.DictReader(file))
+        endpoint_pairs = {}
+        for row in source_rows:
+            scenario = row.get("scenario", "")
+            if not scenario or scenario in endpoint_pairs:
+                raise ValueError(
+                    f"Endpoint source has a missing or duplicate scenario: {scenario!r}"
+                )
+            try:
+                start = tuple(ast.literal_eval(row["start"]))
+                goal = tuple(ast.literal_eval(row["goal"]))
+            except (KeyError, SyntaxError, TypeError, ValueError) as error:
+                raise ValueError(
+                    f"Invalid start/goal in endpoint source for {scenario}"
+                ) from error
+            if len(start) != 3 or len(goal) != 3:
+                raise ValueError(f"Endpoint source is not 3D for {scenario}")
+            endpoint_pairs[scenario] = (start, goal)
+        expected_scenarios = {
+            f"{geometry.stem}__{wind.stem}_pair_{pair_index:03d}"
+            for geometry, wind in cases
+            for pair_index in range(args.pairs_per_map)
+        }
+        if set(endpoint_pairs) != expected_scenarios:
+            missing = sorted(expected_scenarios - set(endpoint_pairs))[:3]
+            extra = sorted(set(endpoint_pairs) - expected_scenarios)[:3]
+            raise ValueError(
+                f"Endpoint source scenario mismatch; missing={missing}, extra={extra}"
+            )
+        print(
+            f"Endpoint source: {source_path} ({len(endpoint_pairs)} fixed pairs)",
+            flush=True,
+        )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     runs_output = output.with_name(f"{output.stem}_runs{output.suffix}")
     rows: list[dict] = []
     run_records: list[dict] = []
+
+    def read_checkpoint(path: Path) -> list[dict]:
+        if not path.exists():
+            return []
+        with path.open("r", newline="", encoding="utf-8-sig") as file:
+            records = list(csv.DictReader(file))
+        for record in records:
+            for key, value in list(record.items()):
+                if key.endswith("_ok") or key == "success":
+                    record[key] = str(value).strip().lower() == "true"
+        return records
+
+    completed_case_keys: set[tuple[str, str]] = set()
+    if args.resume:
+        checkpoint_rows = read_checkpoint(output)
+        checkpoint_runs = read_checkpoint(runs_output)
+        if bool(checkpoint_rows) != bool(checkpoint_runs):
+            raise ValueError(
+                "--resume requires both the wide output and _runs.csv checkpoint."
+            )
+        if checkpoint_rows:
+            recorded_planners = {row.get("planner") for row in checkpoint_runs}
+            if recorded_planners != set(planners):
+                raise ValueError(
+                    "Resume planner mismatch: checkpoint has "
+                    f"{sorted(recorded_planners)}, requested {sorted(planners)}"
+                )
+            if any(
+                int(float(row.get("sample_steps", -1))) != args.sample_steps
+                or row.get("stop_policy") != args.stop_policy
+                for row in checkpoint_rows
+            ):
+                raise ValueError(
+                    "Resume protocol mismatch: sample_steps or stop_policy differs."
+                )
+            if endpoint_pairs is not None:
+                endpoint_mismatches = [
+                    row.get("scenario")
+                    for row in checkpoint_rows
+                    if row.get("scenario") not in endpoint_pairs
+                    or tuple(ast.literal_eval(row.get("start", "()")))
+                    != endpoint_pairs[row.get("scenario")][0]
+                    or tuple(ast.literal_eval(row.get("goal", "()")))
+                    != endpoint_pairs[row.get("scenario")][1]
+                ]
+                if endpoint_mismatches:
+                    raise ValueError(
+                        "Resume endpoint mismatch with --endpoint-source; first="
+                        f"{endpoint_mismatches[0]}. Use a new output path."
+                    )
+            rows_by_case: dict[tuple[str, str], list[dict]] = defaultdict(list)
+            runs_by_case: dict[tuple[str, str], list[dict]] = defaultdict(list)
+            for row in checkpoint_rows:
+                rows_by_case[(row.get("map", ""), row.get("wind", ""))].append(row)
+            for row in checkpoint_runs:
+                runs_by_case[(row.get("map", ""), row.get("wind", ""))].append(row)
+            for key, case_rows in rows_by_case.items():
+                case_runs = runs_by_case.get(key, [])
+                planner_counts = {
+                    planner: sum(
+                        record.get("planner") == planner for record in case_runs
+                    )
+                    for planner in planners
+                }
+                if (
+                    len(case_rows) == args.pairs_per_map
+                    and len({row.get("scenario") for row in case_rows})
+                    == args.pairs_per_map
+                    and all(
+                        count == args.pairs_per_map * args.runs
+                        for count in planner_counts.values()
+                    )
+                    and len(case_runs)
+                    == args.pairs_per_map * args.runs * len(planners)
+                ):
+                    completed_case_keys.add(key)
+                    rows.extend(case_rows)
+                    run_records.extend(case_runs)
+            print(
+                f"Resume checkpoint: {len(completed_case_keys)}/{len(cases)} "
+                "map-wind cases complete.",
+                flush=True,
+            )
 
     print(
         "Algorithms: " + ", ".join(PLANNERS[name].label for name in planners),
@@ -2052,11 +2144,18 @@ def main(argv: list[str] | None = None) -> int:
         _write_csv_records(output, rows)
         _write_csv_records(runs_output, run_records)
 
+    pending_cases = [
+        (case_index, geometry_path, wind_path)
+        for case_index, (geometry_path, wind_path) in enumerate(cases)
+        if (geometry_path.stem, wind_path.stem) not in completed_case_keys
+    ]
+
     if args.workers == 1:
-        for case_index, (geometry_path, wind_path) in enumerate(cases):
+        for case_index, geometry_path, wind_path in pending_cases:
             collect_case(
                 _run_case(
-                    case_index, geometry_path, wind_path, planners, args
+                    case_index, geometry_path, wind_path, planners, args,
+                    endpoint_pairs,
                 )
             )
     else:
@@ -2069,15 +2168,16 @@ def main(argv: list[str] | None = None) -> int:
                     wind_path,
                     planners,
                     args,
+                    endpoint_pairs,
                 )
-                for case_index, (geometry_path, wind_path) in enumerate(cases)
+                for case_index, geometry_path, wind_path in pending_cases
             ]
             pending = set(futures)
-            completed = 0
+            completed = len(completed_case_keys)
             started_at = time.monotonic()
             print(
-                f"Workers started: {min(args.workers, len(cases))} active, "
-                f"{len(cases)} maps queued. A map reports only after all of its "
+                f"Workers started: {min(args.workers, len(pending_cases))} active, "
+                f"{len(pending_cases)} maps queued. A map reports only after all of its "
                 "planner runs finish.",
                 flush=True,
             )
@@ -2165,6 +2265,8 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "reproducibility": _reproducibility_metadata(),
     }
+    if any(name.startswith("cnn_rrt_star") for name in planners):
+        metadata["cnn_algorithm"] = metadata_contract(vars(args), PROJECT_ROOT)
     metadata_path = output.with_name(f"{output.stem}_metadata.json")
     metadata_path.write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"

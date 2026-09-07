@@ -937,7 +937,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--goal-rate", type=float, default=0.05, help="RRT类目标采样概率")
     p.add_argument(
         "--model",
-        default="models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+        default="3D/models/final_cnn_rrt_star/prefilter_v5a0.pt",
         help="CNN-RRT*模型路径",
     )
     p.add_argument("--device", default="cpu", help="CNN推理设备")

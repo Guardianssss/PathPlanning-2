@@ -109,8 +109,11 @@ def run_planner(name: str, map_: Grid, start, goal, opts: dict) -> tuple:
             return None, float("inf"), 0, False
         planner = CNNRRTStar3D(
             model_path=model_path,
-            n_candidates=50,
+            n_candidates=30,
+            candidate_queue_size=6,
             cnn_rate=0.8,
+            frontier_rate=0.0,
+            global_rate=0.15,
             map_=map_, start=start, goal=goal,
             max_sample_step=max_step,
         )
@@ -230,7 +233,7 @@ def main():
     parser.add_argument(
         "--model",
         type=str,
-        default="models/patch_cnn_3d_u258_quality_p9_seed42.pt",
+        default="3D/models/final_cnn_rrt_star/prefilter_v5a0.pt",
     )
     parser.add_argument("--map-index", type=int, default=0, help="使用第几个 json+npy 对")
     parser.add_argument("--start", nargs=3, type=int, default=None, help="起点(世界坐标)")

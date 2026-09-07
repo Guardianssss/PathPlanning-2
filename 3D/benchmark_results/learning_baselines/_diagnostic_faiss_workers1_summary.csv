@@ -1,0 +1,3 @@
+﻿planner,algorithm,family,objective,guidance,n_scenarios,attempts,successes,success_rate
+nrrt_star_3d,NRRT*-3D,learning-guided sampling optimal,energy,official PointNet++ path-region prediction + global exploration,1,1,0,0.0
+rrtformer_3d,RRT*former-3D,learning-guided sampling optimal,energy,corrected official occupancy/tree Transformer + global exploration,1,1,0,0.0

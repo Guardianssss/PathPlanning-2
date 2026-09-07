@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Compare matched PatchCNN window benchmarks at map level."""
+"""Compare first-solution physical-context sensitivity at map level.
+
+Every condition uses the same frozen V5A-0 checkpoint and 9x9x9 tensor input;
+only the centred physical voxel span represented by that tensor changes.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +12,7 @@ import csv
 import json
 from itertools import combinations
 from pathlib import Path
+import sys
 
 import numpy as np
 import pandas as pd
@@ -15,8 +20,12 @@ import torch
 from scipy.stats import friedmanchisquare, rankdata, wilcoxon
 
 
-WINDOWS = ("p9", "p12", "p15")
-PAIRWISE = (("p12", "p9"), ("p15", "p9"), ("p15", "p12"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "3D"))
+from final_cnn_rrt_star_config import assert_final_metadata  # noqa: E402
+
+
+WINDOWS = ("p3", "p6", "p9", "p12", "p15")
 KEY_COLUMNS = ("map", "wind", "scenario", "start", "goal")
 METRICS = (
     "energy",
@@ -70,6 +79,17 @@ def load_inputs(
             raise FileNotFoundError(f"Missing benchmark output for {window}")
         frames[window] = pd.read_csv(csv_path)
         metadata[window] = json.loads(metadata_path.read_text(encoding="utf-8"))
+        contract = assert_final_metadata(
+            metadata[window], allow_context_window_override=True,
+        )
+        expected_context = int(window.removeprefix("p"))
+        if contract["context_window_size"] != expected_context:
+            raise ValueError(
+                f"{metadata_path} uses context window "
+                f"{contract['context_window_size']}, expected {expected_context}"
+            )
+        if metadata[window]["arguments"]["stop_policy"] != "first":
+            raise ValueError(f"{metadata_path} is not a first-solution run")
 
     reference_keys = frames[windows[0]].loc[:, KEY_COLUMNS].reset_index(drop=True)
     for window in windows[1:]:
@@ -99,7 +119,7 @@ def checkpoint_metrics(model_path: Path) -> dict[str, float | int]:
     checkpoint = torch.load(model_path, map_location="cpu", weights_only=False)
     model_config = checkpoint["model_config"]
     return {
-        "patch_size": int(model_config["patch_size"]),
+        "model_input_size": int(model_config["patch_size"]),
         "best_epoch": int(checkpoint["best_epoch"]),
         "validation_pr_auc": float(checkpoint["best_val_pr_auc"]),
         "validation_roc_auc": float(checkpoint["best_val_roc_auc"]),
@@ -113,12 +133,16 @@ def build_summary(
     rows = []
     for window in windows:
         frame = frames[window]
-        model_path = Path(metadata[window]["arguments"]["model"])
+        arguments = metadata[window]["arguments"]
+        model_path = Path(
+            arguments.get("cnn_prefilter_model", arguments.get("model", ""))
+        )
         checkpoint = checkpoint_metrics(model_path)
         attempts = int(frame["cnn_rrt_star_attempts"].sum())
         successes = int(frame["cnn_rrt_star_successes"].sum())
         row = {
             "window": window.upper(),
+            "context_window_size": int(window.removeprefix("p")),
             "model": str(model_path),
             **checkpoint,
             "n_maps": int(frame["map"].nunique()),
@@ -266,7 +290,8 @@ def build_tests(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--input-dir", type=Path, default=Path("3D/benchmark_results")
+        "--input-dir", type=Path,
+        default=Path("3D/benchmark_results/paper_final_2026")
     )
     parser.add_argument(
         "--windows", nargs="+", default=list(WINDOWS),
@@ -274,10 +299,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--input-stem-template",
-        default="patch_size_{window}",
+        default="patch_size__{window}",
         help=(
             "Input filename stem template. The literal '{window}' is replaced "
-            "by each value from --windows (default: patch_size_{window})."
+            "by each value from --windows (default: patch_size__{window})."
         ),
     )
     parser.add_argument(
@@ -352,7 +377,7 @@ def main() -> None:
     print("Patch-size sensitivity summary")
     for row in summary:
         print(
-            f"  {row['window']}: success={row['success_rate']:.1%}, "
+            f"  {row['window']} context: success={row['success_rate']:.1%}, "
             f"energy={row['energy_mean']:.3f}, length={row['length_mean']:.3f}, "
             f"search={row['search_time_mean']:.3f}s, "
             f"CNN inference={row['cnn_inference_time_mean']:.3f}s"

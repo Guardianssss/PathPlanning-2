@@ -11,15 +11,16 @@ List experiment types, sub-jobs, and runtime estimates::
 
     python 3D/run_paper_experiments_3d.py --list-experiments
 
-Run only the optimality bound and fixed-budget convergence::
+Run fixed-iteration convergence with the final planner::
 
     python 3D/run_paper_experiments_3d.py \
-      --experiments optimality fixed_budget --workers 6 --overwrite --execute
+      --experiments fixed_budget --workers 6 --overwrite --execute
 
-Run deterministic patch-size sensitivity from scratch::
+Run first-solution context-window and CNN-rate sensitivity::
 
     python 3D/run_paper_experiments_3d.py \
-      --experiments patch_size --jobs p9 --execute
+      --experiments patch_size cnn_rate --runs 3 --workers 6 \
+      --overwrite --execute
 
 Validate completed outputs before updating the paper::
 
@@ -45,38 +46,42 @@ from pathlib import Path
 
 from tqdm.auto import tqdm
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from final_cnn_rrt_star_config import (
+    ALGORITHM_ID,
+    CHECKPOINT_RELATIVE,
+    CHECKPOINT_SHA256,
+    CONTEXT_WINDOW_SENSITIVITY,
+    RATE_SENSITIVITY,
+    assert_final_metadata,
+    cli_args as final_cnn_cli_args,
+    validate_checkpoint,
+)
+
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCHMARK = ROOT / "3D" / "benchmark_planner_suite_3d.py"
 MAP_LIST = "3D/benchmark_results/test_maps_30.txt"
-PRIMARY_MODEL = "3D/models/optimized_v73/ranker_v73.pt"
+PRIMARY_MODEL = CHECKPOINT_RELATIVE.as_posix()
 PAPER_BUDGETS = (300, 600, 1000)
 MAX_PAPER_BUDGET = max(PAPER_BUDGETS)
-PATCH_SIZE_BUDGET = 600
-CNN_RATE_BUDGET = 600
+PAPER_WIND_SPEEDS = (2, 5, 8)
+SENSITIVITY_STEP_CAP = 600
 CASE_PROGRESS_RE = re.compile(r"^\[(\d+)/(\d+)\]\s")
 DETERMINISTIC_PLANNERS = {"energy_astar"}
-TIMING_SENSITIVE_FAMILIES = {"patch_size"}
+TIMING_SENSITIVE_FAMILIES: set[str] = set()
 EXPERIMENT_INFO = {
     "fixed_budget": (
-        "固定预算收敛",
-        "300/600/1000 次预算下比较 Informed RRT*/RRT#/Energy-Goal VFRRT/Wind-Cone/CNN-RRT*。",
-    ),
-    "optimality": (
-        "能量边界",
-        "比较 Energy A* 最优边界与五种同类采样规划器。",
-    ),
-    "representative_paths": (
-        "代表路径",
-        "保存成功路径的 path_json，用于论文路径图。",
+        "Fixed-iteration convergence",
+        "Five stochastic planners use 30 geometries x 3 winds x 3 endpoint pairs x 3 seeds; b1000 also includes deterministic Energy A*.",
     ),
     "patch_size": (
-        "Patch 尺寸",
-        "P3/P6/P9/P12/P15 在 600 次迭代下的能耗与单进程推理延迟。",
+        "Context-window sensitivity",
+        "Freeze V5A-0; resample P3/P6/P9/P12/P15 physical spans to 9^3 and stop at first solution.",
     ),
     "cnn_rate": (
-        "CNN 采样比例",
-        "在固定 600 次迭代下比较 0.30/0.45/0.60/0.75；目标与前沿比例不变。",
+        "CNN-rate sensitivity",
+        "Compare 0.50/0.65/0.80/0.95 at first solution (600-step failure cap) with complementary global sampling.",
     ),
 }
 EXPERIMENT_ORDER = tuple(EXPERIMENT_INFO)
@@ -90,7 +95,9 @@ class Job:
     reference: str
     extra: tuple[str, ...] = ()
     model: str = PRIMARY_MODEL
+    context_window_size: int = 9
     save_paths: bool = False
+    output_stem: str | None = None
 
 
 @dataclass(frozen=True)
@@ -102,70 +109,47 @@ class RuntimeEstimate:
 
 
 def jobs() -> list[Job]:
-    comparison_core = (
-        "energy_astar",
-        "informed_rrt_star",
-        "rrt_sharp",
-        "vfrrt",
-        "wind_cone_rrt_star",
-        "cnn_rrt_star",
-    )
-    representative_core = (
-        "energy_astar",
-        "energy_rrt_star",
-        "energy_frontier_rrt_star",
-        "wind_cone_rrt_star",
-        "cnn_rrt_star",
-    )
-    matrix = [
-        Job(
-            "optimality",
-            "energy_bound",
-            comparison_core,
-            "cnn_rrt_star",
-            ("--sample-steps", str(MAX_PAPER_BUDGET), "--stop-policy", "budget"),
-        ),
-        Job(
-            "representative_paths",
-            "path_archive",
-            representative_core,
-            "cnn_rrt_star",
-            ("--sample-steps", str(MAX_PAPER_BUDGET), "--stop-policy", "budget"),
-            save_paths=True,
-        ),
-    ]
+    matrix = []
     for budget in PAPER_BUDGETS:
+        fixed_planners = (
+            "informed_rrt_star",
+            "rrt_sharp",
+            "vfrrt",
+            "wind_cone_rrt_star",
+            "cnn_rrt_star",
+        )
+        if budget == MAX_PAPER_BUDGET:
+            fixed_planners = ("energy_astar", *fixed_planners)
         matrix.append(
             Job(
                 "fixed_budget",
                 f"b{budget}",
-                (
-                    "informed_rrt_star",
-                    "rrt_sharp",
-                    "vfrrt",
-                    "wind_cone_rrt_star",
-                    "cnn_rrt_star",
-                ),
+                fixed_planners,
                 "cnn_rrt_star",
                 ("--sample-steps", str(budget), "--stop-policy", "budget"),
+                save_paths=False,
+                output_stem=f"fixed_budget__b{budget}",
             )
         )
-    for size in (3, 6, 9, 12, 15):
+    for context_window_size in CONTEXT_WINDOW_SENSITIVITY:
         matrix.append(
             Job(
                 "patch_size",
-                f"p{size}",
+                f"p{context_window_size}",
                 ("cnn_rrt_star",),
                 "cnn_rrt_star",
-                ("--sample-steps", str(PATCH_SIZE_BUDGET), "--stop-policy", "budget"),
-                f"models/patch_cnn_3d_u258_quality_p{size}_seed42.pt",
+                (
+                    "--sample-steps", str(SENSITIVITY_STEP_CAP),
+                    "--stop-policy", "first",
+                ),
+                context_window_size=context_window_size,
             )
         )
-    # With goal=0.05 and frontier=0.20 fixed, CNN guidance replaces the
-    # remaining global-exploration share. During stagnation, 0.15 probability
-    # is shifted back from CNN to global sampling in every configuration.
-    for label, cnn_rate in (("r030", 0.30), ("r045", 0.45), ("r060", 0.60), ("r075", 0.75)):
-        global_rate = 0.75 - cnn_rate
+    # The final planner has no independent tree-frontier branch. Sensitivity
+    # varies only the balance between CNN-ranked candidates and global search.
+    for cnn_rate in RATE_SENSITIVITY:
+        label = f"r{int(round(cnn_rate * 100)):03d}"
+        global_rate = 0.95 - cnn_rate
         matrix.append(
             Job(
                 "cnn_rate",
@@ -173,10 +157,10 @@ def jobs() -> list[Job]:
                 ("cnn_rrt_star",),
                 "cnn_rrt_star",
                 (
-                    "--sample-steps", str(CNN_RATE_BUDGET),
-                    "--stop-policy", "budget",
+                    "--sample-steps", str(SENSITIVITY_STEP_CAP),
+                    "--stop-policy", "first",
                     "--cnn-rate", f"{cnn_rate:.2f}",
-                    "--cnn-direct-frontier-rate", "0.20",
+                    "--cnn-direct-frontier-rate", "0.0",
                     "--global-rate", f"{global_rate:.2f}",
                     "--stagnation-global-rate", f"{global_rate + 0.15:.2f}",
                 ),
@@ -227,7 +211,7 @@ def parse_args() -> argparse.Namespace:
         help="Disable tqdm job/map progress bars.",
     )
     parser.add_argument("--overwrite", action="store_true")
-    parser.add_argument("--output-dir", default="3D/benchmark_results/paper_rerun_2026")
+    parser.add_argument("--output-dir", default="3D/benchmark_results/paper_final_2026")
     parser.add_argument("--map-list", default=MAP_LIST)
     parser.add_argument("--num-maps", type=int, default=30)
     parser.add_argument("--pairs-per-map", type=int, default=3)
@@ -258,7 +242,7 @@ def parse_args() -> argparse.Namespace:
 
 def expected_attempts(args: argparse.Namespace, planner: str) -> int:
     repeats = 1 if planner in DETERMINISTIC_PLANNERS else args.runs
-    return args.num_maps * args.pairs_per_map * repeats
+    return args.num_maps * len(PAPER_WIND_SPEEDS) * args.pairs_per_map * repeats
 
 
 def workers_for_job(job: Job, args: argparse.Namespace) -> int:
@@ -274,6 +258,14 @@ def sample_steps(job: Job) -> int:
         return int(job.extra[index + 1])
     except (ValueError, IndexError):
         return MAX_PAPER_BUDGET
+
+
+def stop_policy(job: Job) -> str:
+    try:
+        index = job.extra.index("--stop-policy")
+        return str(job.extra[index + 1])
+    except (ValueError, IndexError):
+        return "first"
 
 
 def format_duration(seconds: float) -> str:
@@ -359,7 +351,10 @@ def estimate_job_runtime(job: Job, args: argparse.Namespace) -> RuntimeEstimate:
     cpu_seconds = 0.0
     for planner in job.planners:
         repeats = 1 if planner in DETERMINISTIC_PLANNERS else args.runs
-        attempts = args.num_maps * args.pairs_per_map * repeats
+        attempts = (
+            args.num_maps * len(PAPER_WIND_SPEEDS)
+            * args.pairs_per_map * repeats
+        )
         cpu_seconds += attempts * _scaled_planner_seconds(planner, budget, job)
     workers = workers_for_job(job, args)
     if workers == 1:
@@ -376,8 +371,8 @@ def estimate_job_runtime(job: Job, args: argparse.Namespace) -> RuntimeEstimate:
         low_seconds=wall_seconds * 0.70,
         high_seconds=wall_seconds * 1.45,
         source=(
-            "本机历史 runs CSV 中位数；1/2--4/5+ 进程效率分别按 "
-            "100%/78%/55% 保守估计"
+            "Local historical run medians with conservative parallel "
+            "efficiency assumptions of 100%/78%/55% for 1/2-4/5+ workers"
         ),
     )
 
@@ -385,7 +380,7 @@ def estimate_job_runtime(job: Job, args: argparse.Namespace) -> RuntimeEstimate:
 def print_experiment_catalog(
     matrix: list[Job], args: argparse.Namespace, families=EXPERIMENT_ORDER
 ) -> None:
-    print("\n可选实验及预计运行时间")
+    print("\nSelected experiments and estimated runtime")
     print("=" * 72)
     total = 0.0
     for family in families:
@@ -402,21 +397,22 @@ def print_experiment_catalog(
         print(
             f"{family:<22} {title:<12} jobs={len(family_jobs):<2} "
             f"workers={','.join(map(str, worker_values)):<3} "
-            f"预计 {format_duration(seconds)} "
+            f"est. {format_duration(seconds)} "
             f"({format_duration(low)}--{format_duration(high)})"
         )
         print(f"  {description}")
         for job, estimate in zip(family_jobs, estimates):
+            limit_name = "cap" if stop_policy(job) == "first" else "budget"
             print(
-                f"    - {job.label:<14} budget={sample_steps(job):<4} "
+                f"    - {job.label:<14} {limit_name}={sample_steps(job):<4} "
                 f"workers={workers_for_job(job, args)} "
-                f"预计 {format_duration(estimate.seconds)} "
+                f"est. {format_duration(estimate.seconds)} "
                 f"({format_duration(estimate.low_seconds)}--"
                 f"{format_duration(estimate.high_seconds)})"
             )
     print("-" * 72)
-    print(f"全部实验中心估计：{format_duration(total)}")
-    print("估计仅用于排程；开始运行后以 tqdm 基于实测地图速度给出的 ETA 为准。\n")
+    print(f"Central estimate for selected jobs: {format_duration(total)}")
+    print("Estimates are for scheduling only; use the live tqdm ETA after execution starts.\n")
 
 
 def validate_job(output: Path, job: Job, args: argparse.Namespace) -> dict:
@@ -430,6 +426,29 @@ def validate_job(output: Path, job: Job, args: argparse.Namespace) -> dict:
     if missing:
         raise FileNotFoundError("Missing outputs: " + ", ".join(missing))
     metadata = json.loads(required[-1].read_text(encoding="utf-8"))
+    assert_final_metadata(
+        metadata,
+        allow_rate_override=job.family == "cnn_rate",
+        allow_context_window_override=job.family == "patch_size",
+    )
+    arguments = metadata.get("arguments", {})
+    protocol_mismatches = {}
+    for name, expected in (
+        ("num_maps", args.num_maps),
+        ("pairs_per_map", args.pairs_per_map),
+        ("runs", args.runs),
+    ):
+        if int(arguments.get(name, -1)) != expected:
+            protocol_mismatches[name] = (arguments.get(name), expected)
+    if bool(arguments.get("one_wind_per_map")):
+        protocol_mismatches["one_wind_per_map"] = (True, False)
+    actual_winds = tuple(int(value) for value in (arguments.get("wind_speeds") or ()))
+    if actual_winds != PAPER_WIND_SPEEDS:
+        protocol_mismatches["wind_speeds"] = (actual_winds, PAPER_WIND_SPEEDS)
+    if protocol_mismatches:
+        raise ValueError(
+            f"{required[-1]} protocol mismatch: {protocol_mismatches}"
+        )
     reproducibility = metadata.get("reproducibility")
     if not reproducibility or not reproducibility.get("source_sha256"):
         raise ValueError(f"{required[-1]} lacks source hashes; reject stale output")
@@ -531,6 +550,7 @@ def run_with_progress(
 
 def main() -> int:
     args = parse_args()
+    validate_checkpoint(ROOT)
     if args.workers < 1 or args.timing_workers < 1:
         raise ValueError("--workers and --timing-workers must be positive")
     if args.timing_workers != 1:
@@ -617,15 +637,19 @@ def main() -> int:
             try:
                 for job in family_jobs:
                     overall_bar.set_postfix_str(f"{family}/{job.label}")
-                    output = output_dir / f"{job.family}__{job.label}.csv"
+                    output = output_dir / f"{job.output_stem or f'{job.family}__{job.label}'}.csv"
                     job_workers = workers_for_job(job, args)
                     estimate = estimate_job_runtime(job, args)
                     command = [
                         sys.executable,
                         str(BENCHMARK),
                         "--map-list", args.map_list,
-                        "--one-wind-per-map",
-                        "--model", job.model,
+                        "--wind-speeds", *map(str, PAPER_WIND_SPEEDS),
+                        *final_cnn_cli_args(
+                            ROOT,
+                            checkpoint=job.model,
+                            context_window_size=job.context_window_size,
+                        ),
                         "--planners", *job.planners,
                         "--reference", job.reference,
                         "--num-maps", str(args.num_maps),
@@ -636,9 +660,6 @@ def main() -> int:
                         "--device", "cpu",
                         "--seed", str(args.seed),
                         "--bootstrap-samples", str(args.bootstrap_samples),
-                        "--cnn-rate", "0.80",
-                        "--cnn-direct-frontier-rate", "0.0",
-                        "--global-rate", "0.15",
                         "--output", str(output),
                         *job.extra,
                     ]
@@ -649,6 +670,7 @@ def main() -> int:
                         "label": job.label,
                         "planners": list(job.planners),
                         "model": job.model,
+                        "context_window_size": job.context_window_size,
                         "output": str(output),
                         "workers": job_workers,
                         "timing_evidence_valid": job_workers == 1,
@@ -686,6 +708,9 @@ def main() -> int:
                 family_bar.close()
     finally:
         overall_bar.close()
+    if not (args.execute or args.validate_only):
+        print("Dry run only; no experiment manifest was written.")
+        return 0
     manifest_path = output_dir / "paper_experiment_manifest.json"
     previous_manifest = {}
     if manifest_path.is_file():
@@ -711,26 +736,36 @@ def main() -> int:
         "design": {
             "map_list": args.map_list,
             "num_maps": args.num_maps,
+            "wind_speeds": list(PAPER_WIND_SPEEDS),
             "pairs_per_map": args.pairs_per_map,
             "runs": args.runs,
             "workers": args.workers,
             "timing_workers": args.timing_workers,
             "seed": args.seed,
             "fixed_budgets": list(PAPER_BUDGETS),
-            "patch_size_budget": PATCH_SIZE_BUDGET,
-            "cnn_rate_budget": CNN_RATE_BUDGET,
+            "sensitivity_step_cap": SENSITIVITY_STEP_CAP,
+            "sensitivity_stop_policy": "first",
+            "context_window_design": {
+                "physical_spans": list(CONTEXT_WINDOW_SENSITIVITY),
+                "network_input": "center-aligned trilinear resampling to 9x9x9",
+                "checkpoint_frozen": True,
+                "reference_window": 9,
+            },
+            "cnn_algorithm_id": ALGORITHM_ID,
+            "cnn_checkpoint": PRIMARY_MODEL,
+            "cnn_checkpoint_sha256": CHECKPOINT_SHA256,
             "cnn_rate_design": {
-                "rates": [0.30, 0.45, 0.60, 0.75],
+                "rates": list(RATE_SENSITIVITY),
                 "goal_rate": 0.05,
-                "frontier_rate": 0.20,
-                "normal_global_rate": "0.75 - cnn_rate",
+                "frontier_rate": 0.0,
+                "normal_global_rate": "0.95 - cnn_rate",
                 "stagnation_rule": "shift 0.15 probability from CNN to global sampling",
-                "reference_rate": 0.60,
+                "reference_rate": 0.80,
             },
             "note": (
                 "Energy/path jobs may run maps in parallel because seeds are isolated. "
                 "Only jobs with timing_evidence_valid=true may support wall-clock claims. "
-                "Historical patch-size outputs are not accepted by this manifest."
+                "Outputs lacking the frozen final-algorithm contract are rejected."
             ),
         },
         "jobs": list(merged_jobs.values()),

@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 
 import pandas as pd
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "3D"))
+from final_cnn_rrt_star_config import assert_final_metadata  # noqa: E402
 
 
 FIXED_BUDGETS = (300, 600, 1000)
@@ -20,73 +26,65 @@ RUN_KEY = ("map", "wind", "scenario", "run", "seed")
 SCENARIO_KEY = ("map", "wind", "scenario")
 
 
-def reused_energy_astar_fixed_budget_summary(result_dir: Path) -> pd.DataFrame:
-    """Combine the unchanged deterministic Energy A* reference with new b1000 data.
+def validate_final_result_metadata(
+    metadata_path: Path, *, allow_rate_override: bool = False,
+) -> dict:
+    if not metadata_path.is_file():
+        raise FileNotFoundError(metadata_path)
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    assert_final_metadata(metadata, allow_rate_override=allow_rate_override)
+    return metadata
 
-    Energy A* is reused from the completed optimality run.  The five sampling
-    planners come from the current fixed-budget b1000 run, avoiding a duplicate
-    1,000-iteration planner benchmark.  Protocol fields are checked before the
-    two sources are combined.
+
+def reused_energy_astar_fixed_budget_summary(
+    result_dir: Path, energy_astar_result_dir: Path | None = None,
+) -> pd.DataFrame:
+    """Return the full-protocol b1000 Energy A* reference and sampling planners.
+
+    The historical function name is retained for callers, but no result is
+    reused: Energy A* and all sampling planners must come from the same current
+    270-scene experiment bundle.
     """
-    old_stem = "optimality__energy_bound"
-    new_stem = "fixed_budget__b1000"
-    old_summary_path = result_dir / f"{old_stem}_summary.csv"
-    new_summary_path = result_dir / f"{new_stem}_summary.csv"
-    old_metadata_path = result_dir / f"{old_stem}_metadata.json"
-    new_metadata_path = result_dir / f"{new_stem}_metadata.json"
-    for path in (
-        old_summary_path, new_summary_path, old_metadata_path, new_metadata_path,
-    ):
-        if not path.is_file():
-            raise FileNotFoundError(path)
-
-    old_metadata = json.loads(old_metadata_path.read_text(encoding="utf-8"))
-    new_metadata = json.loads(new_metadata_path.read_text(encoding="utf-8"))
-    old_args = old_metadata.get("arguments", {})
-    new_args = new_metadata.get("arguments", {})
-    protocol_fields = (
-        "map_list", "one_wind_per_map", "num_maps", "pairs_per_map",
-        "sample_steps", "stop_policy", "seed",
-    )
-    mismatches = {
-        field: (old_args.get(field), new_args.get(field))
-        for field in protocol_fields
-        if old_args.get(field) != new_args.get(field)
-    }
-    if mismatches:
-        raise ValueError(f"Energy A*/b1000 protocol mismatch: {mismatches}")
-
-    old_summary = pd.read_csv(old_summary_path).set_index("planner", drop=False)
-    new_summary = pd.read_csv(new_summary_path).set_index("planner", drop=False)
-    if "energy_astar" not in old_summary.index:
-        raise ValueError("Completed optimality summary has no Energy A* row")
-    energy_astar = old_summary.loc[["energy_astar"]].copy()
-    if (
-        int(energy_astar.iloc[0]["attempts"]) != 90
-        or int(energy_astar.iloc[0]["successes"]) != 90
-    ):
-        raise ValueError("Reusable Energy A* reference is not complete (expected 90/90)")
-    missing = set(FIXED_BUDGET_PLANNERS) - set(new_summary.index)
+    del energy_astar_result_dir
+    stem = "fixed_budget__b1000"
+    summary_path = result_dir / f"{stem}_summary.csv"
+    metadata_path = result_dir / f"{stem}_metadata.json"
+    if not summary_path.is_file():
+        raise FileNotFoundError(summary_path)
+    metadata = validate_final_result_metadata(metadata_path)
+    arguments = metadata.get("arguments", {})
+    if arguments.get("one_wind_per_map"):
+        raise ValueError("b1000 must use all three wind speeds")
+    if tuple(arguments.get("wind_speeds") or ()) != (2, 5, 8):
+        raise ValueError("b1000 wind_speeds must be [2, 5, 8]")
+    summary = pd.read_csv(summary_path).set_index("planner", drop=False)
+    required = {"energy_astar", *FIXED_BUDGET_PLANNERS}
+    missing = required - set(summary.index)
     if missing:
         raise ValueError(f"Current b1000 summary is missing planners: {sorted(missing)}")
-    sampling = new_summary.loc[list(FIXED_BUDGET_PLANNERS)].copy()
-    return pd.concat([energy_astar, sampling], axis=0)
+    if int(summary.loc["energy_astar", "attempts"]) != 270:
+        raise ValueError("Energy A* must contain one run for each of 270 scenes")
+    for planner in FIXED_BUDGET_PLANNERS:
+        if int(summary.loc[planner, "attempts"]) != 810:
+            raise ValueError(f"{planner} must contain 810 b1000 runs")
+    return summary.loc[["energy_astar", *FIXED_BUDGET_PLANNERS]].copy()
 
 
 def reused_energy_astar_fixed_budget_common_scenarios(
-    result_dir: Path,
+    result_dir: Path, energy_astar_result_dir: Path | None = None,
 ) -> pd.DataFrame:
-    """Return equal-cohort mean energy for Energy A* and current b1000 planners."""
-    reused_energy_astar_fixed_budget_summary(result_dir)
-    old_runs = pd.read_csv(result_dir / "optimality__energy_bound_runs.csv")
-    new_runs = pd.read_csv(result_dir / "fixed_budget__b1000_runs.csv")
+    """Return equal-cohort mean energy for current full-protocol b1000 planners."""
+    del energy_astar_result_dir
+    reused_energy_astar_fixed_budget_summary(
+        result_dir
+    )
+    runs = pd.read_csv(result_dir / "fixed_budget__b1000_runs.csv")
     planners = ("energy_astar", *FIXED_BUDGET_PLANNERS)
     scenario_means: dict[str, pd.DataFrame] = {}
     common: set[tuple] | None = None
     for planner in planners:
-        source = old_runs if planner == "energy_astar" else new_runs
-        successful = source.loc[
-            source["planner"].eq(planner) & _success_mask(source)
+        successful = runs.loc[
+            runs["planner"].eq(planner) & _success_mask(runs)
         ].copy()
         grouped = (
             successful.groupby(list(SCENARIO_KEY), as_index=False, sort=False)["energy"]
@@ -124,10 +122,23 @@ def fixed_budget_common_success_runs(
     Success rates must still be calculated from the complete attempt set.  This
     cohort is only for paired energy trajectories across iteration budgets.
     """
-    frames = {
-        budget: pd.read_csv(result_dir / f"fixed_budget__b{budget}_runs.csv")
-        for budget in FIXED_BUDGETS
-    }
+    frames = {}
+    for budget in FIXED_BUDGETS:
+        metadata = validate_final_result_metadata(
+            result_dir / f"fixed_budget__b{budget}_metadata.json"
+        )
+        arguments = metadata.get("arguments", {})
+        if (
+            bool(arguments.get("one_wind_per_map"))
+            or tuple(arguments.get("wind_speeds") or ()) != (2, 5, 8)
+            or int(arguments.get("num_maps", -1)) != 30
+            or int(arguments.get("pairs_per_map", -1)) != 3
+            or int(arguments.get("runs", -1)) != 3
+        ):
+            raise ValueError(f"fixed_budget__b{budget} protocol is not 270/810")
+        frames[budget] = pd.read_csv(
+            result_dir / f"fixed_budget__b{budget}_runs.csv"
+        )
     cohorts: dict[tuple[int, str], pd.DataFrame] = {}
     counts: dict[str, int] = {}
     for planner in FIXED_BUDGET_PLANNERS:

@@ -21,7 +21,7 @@ models/
 # The selected production baseline is small and must remain reproducible.
 !3D/models/
 3D/models/*
-!3D/models/optimized_v73/
-!3D/models/optimized_v73/**
+!3D/models/final_cnn_rrt_star/
+!3D/models/final_cnn_rrt_star/**
 pic/
 wenzhang/

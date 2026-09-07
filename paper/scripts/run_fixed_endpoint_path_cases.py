@@ -9,7 +9,6 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 
 import pandas as pd
 from scipy.ndimage import distance_transform_edt
@@ -17,15 +16,28 @@ from tqdm.auto import tqdm
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RERUN = ROOT / "3D" / "benchmark_results" / "paper_rerun_2026"
+sys.path.insert(0, str(ROOT / "3D"))
+from final_cnn_rrt_star_config import (  # noqa: E402
+    cli_args as final_cnn_cli_args,
+    metadata_contract,
+    validate_checkpoint,
+)
+
+RERUN = ROOT / "3D" / "benchmark_results" / "paper_final_2026"
+LEGACY_OUTPUT = (
+    ROOT / "3D" / "benchmark_results" / "paper_rerun_2026"
+    / "fixed_endpoint_path_cases_runs.csv"
+)
 OUTPUT = RERUN / "fixed_endpoint_path_cases_runs.csv"
+OUTPUT_METADATA = RERUN / "fixed_endpoint_path_cases_metadata.json"
 ENDPOINTS = ((2, 2, 25), (97, 97, 25))
 CASES = (
     ("sparse", "building_sparse_0015", 8),
     ("normal", "building_normal_0003", 8),
     ("dense", "building_dense_0044", 8),
 )
-PLANNERS = (
+RERUN_PLANNERS = ("cnn_rrt_star",)
+FIGURE_PLANNERS = (
     "energy_frontier_rrt_star",
     "wind_cone_rrt_star",
     "cnn_rrt_star",
@@ -44,23 +56,21 @@ def _load_benchmark():
     return module
 
 
-def _arguments() -> SimpleNamespace:
-    metadata = json.loads(
-        (RERUN / "representative_paths__path_archive_metadata.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    values = metadata["arguments"]
-    values["model"] = str(ROOT / values["model"])
-    values["sample_steps"] = 1000
-    values["stop_policy"] = "budget"
-    values["save_paths"] = True
-    return SimpleNamespace(**values)
+def _arguments(benchmark):
+    return benchmark.parse_args([
+        *final_cnn_cli_args(ROOT),
+        "--planners", *RERUN_PLANNERS,
+        "--reference", "cnn_rrt_star",
+        "--sample-steps", "1000",
+        "--stop-policy", "budget",
+        "--device", "cpu",
+        "--save-paths",
+    ])
 
 
 def _run_case(case_index: int, family: str, map_name: str, speed: int) -> list[dict]:
     benchmark = _load_benchmark()
-    args = _arguments()
+    args = _arguments(benchmark)
     try:
         import torch
 
@@ -78,7 +88,7 @@ def _run_case(case_index: int, family: str, map_name: str, speed: int) -> list[d
     clearance = distance_transform_edt(free_mask)
     scenario = f"fixed_endpoint__{family}__{map_name}__u{speed}"
     records = []
-    for planner in PLANNERS:
+    for planner in RERUN_PLANNERS:
         seed = 9042 + case_index * 100
         record = benchmark.run_planner(
             planner,
@@ -106,12 +116,17 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args()
+    validate_checkpoint(ROOT)
     print(f"Output: {OUTPUT}")
     print(f"Endpoints: {ENDPOINTS[0]} -> {ENDPOINTS[1]}; wind: 8 m/s")
-    print(f"Cases: {len(CASES)}; planners per case: {len(PLANNERS)}; budget: 1,000")
+    print(
+        f"Cases: {len(CASES)}; rerun planners per case: {len(RERUN_PLANNERS)}; "
+        "reusing unchanged Frontier/Wind-Cone records; budget: 1,000"
+    )
     if not args.execute:
-        print("Dry run only. Add --execute to run the nine planner cases.")
+        print("Dry run only. Add --execute to run the three final-CNN cases.")
         return 0
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     records = []
     with ProcessPoolExecutor(max_workers=args.workers) as executor:
         futures = {
@@ -123,12 +138,58 @@ def main() -> int:
                 records.extend(future.result())
                 pd.DataFrame(records).to_csv(OUTPUT, index=False)
                 progress.update(1)
-    frame = pd.DataFrame(records).sort_values(["density", "planner"])
-    if len(frame) != len(CASES) * len(PLANNERS) or not frame["success"].all():
-        raise RuntimeError("The fixed-endpoint path archive is incomplete")
+    final_cnn = pd.DataFrame(records)
+    if (
+        len(final_cnn) != len(CASES) * len(RERUN_PLANNERS)
+        or not final_cnn["success"].all()
+    ):
+        raise RuntimeError("The final CNN fixed-endpoint rerun is incomplete")
+    if not LEGACY_OUTPUT.is_file():
+        raise FileNotFoundError(LEGACY_OUTPUT)
+    legacy = pd.read_csv(LEGACY_OUTPUT)
+    controls = legacy.loc[
+        legacy["planner"].isin(
+            set(FIGURE_PLANNERS) - set(RERUN_PLANNERS)
+        )
+    ].copy()
+    expected_controls = len(CASES) * (len(FIGURE_PLANNERS) - len(RERUN_PLANNERS))
+    if len(controls) != expected_controls or not controls["success"].all():
+        raise RuntimeError("Reusable fixed-endpoint control paths are incomplete")
+    expected_scenarios = set(final_cnn["scenario"])
+    for planner in set(FIGURE_PLANNERS) - set(RERUN_PLANNERS):
+        planner_scenarios = set(controls.loc[controls["planner"].eq(planner), "scenario"])
+        if planner_scenarios != expected_scenarios:
+            raise RuntimeError(f"Reusable {planner} fixed-endpoint scenarios do not match")
+    frame = pd.concat([controls, final_cnn], ignore_index=True).sort_values(
+        ["density", "planner"]
+    )
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(OUTPUT, index=False)
+    benchmark = _load_benchmark()
+    planner_args = _arguments(benchmark)
+    OUTPUT_METADATA.write_text(
+        json.dumps(
+            {
+                "arguments": vars(planner_args),
+                "cnn_algorithm": metadata_contract(vars(planner_args), ROOT),
+                "cases": [list(case) for case in CASES],
+                "endpoints": [list(ENDPOINTS[0]), list(ENDPOINTS[1])],
+                "merge": {
+                    "policy": "rerun final CNN only; reuse unchanged path controls",
+                    "rerun_planners": list(RERUN_PLANNERS),
+                    "reused_planners": sorted(
+                        set(FIGURE_PLANNERS) - set(RERUN_PLANNERS)
+                    ),
+                    "legacy_source": str(LEGACY_OUTPUT.resolve()),
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     print(f"Saved {len(frame)} successful runs to {OUTPUT}")
+    print(f"Saved metadata to {OUTPUT_METADATA}")
     return 0
 
 

@@ -57,11 +57,15 @@ were removed. Values below are copied from the completed experiment summaries.
   90-run first-solution screen it achieved 240.10 J, 152.14 iterations and
   10.82 s in the historical, unoptimized planner.
 - V7-4 had slightly lower first-solution and fixed-budget mean energy, but its
-  gain was small, its model was more complex, and it did not provide a better
-  quality/speed/robustness trade-off. V7-3 was selected as the final ranker.
+  gain was small and its model was more complex. V7-3 was therefore selected
+  only as an intermediate candidate ranker at that stage of the study.
 - At fixed 600 iterations, V7-3 achieved 226.68 J versus 226.90 J for V7-0;
   differences among V7-0/V7-3/V7-4 were small, reinforcing the need to control
   online overhead.
+- Later controlled ablations found no dependable path-energy benefit from the
+  learned residual or the candidate-level explicit-physics reranker. Those
+  modules and their checkpoints were retired; target re-steering and the
+  shortlist/queue design were the useful mechanisms carried forward.
 
 ## Runtime optimization decision
 
@@ -77,6 +81,9 @@ were removed. Values below are copied from the completed experiment summaries.
 
 ## Final decision
 
-The retained baseline is **Optimized V7-3 CNN-RRT***: V5A-0 prefilter + V7-3
-ranker + optimized online RRT* runtime. All future improvements must be compared
-against this exact configuration with paired cases and seeds.
+The retained baseline is **Final CNN-RRT***: V5A-0 local 3D CNN candidate
+ranking + tree-crown-anchored multi-scale candidate generation + Top-8
+screening + Top-6 candidate queue + wind-energy parent selection and rewiring.
+All future improvements must use this exact configuration with paired cases and
+seeds. The V7 values above are historical evidence only and no longer identify
+a runnable model.

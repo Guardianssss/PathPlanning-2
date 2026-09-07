@@ -1,0 +1,174 @@
+{
+  "arguments": {
+    "geometry": [
+      "3D/fluent_batch/geometry_sparse",
+      "3D/fluent_batch/geometry_normal",
+      "3D/fluent_batch/geometry_dense"
+    ],
+    "wind": "3D/fluent_batch/wind_fields",
+    "wind_speeds": null,
+    "one_wind_per_map": false,
+    "no_wind_prefilter_model": "",
+    "map_list": null,
+    "planners": [
+      "cnn_rrt_star"
+    ],
+    "reference": "cnn_rrt_star",
+    "num_maps": 30,
+    "pairs_per_map": 3,
+    "runs": 1,
+    "workers": 1,
+    "torch_threads": 1,
+    "progress_interval": 30.0,
+    "sample_steps": 1000,
+    "stop_policy": "budget",
+    "max_dist": 5.0,
+    "goal_rate": 0.05,
+    "gamma": 50.0,
+    "heuristic_birrt_rate": 0.7,
+    "heuristic_birrt_stretch": 1.5,
+    "smart_beacon_rate": 0.6,
+    "smart_beacon_radius": null,
+    "rrt_sharp_repair_limit": 64,
+    "sorrt_batch_size": 16,
+    "bit_batch_size": 32,
+    "vfrrt_weight": 0.75,
+    "vfrrt_global_rate": 0.2,
+    "vfrrt_goal_weight": 1.0,
+    "vfrrt_wind_weight": 0.35,
+    "vfrrt_clearance_weight": 0.25,
+    "vfrrt_clearance_radius": 8.0,
+    "vfrrt_wind_reference_speed": 5.0,
+    "vfrrt_min_progress_cos": 0.25,
+    "trrt_temperature": 0.1,
+    "trrt_temperature_factor": 2.0,
+    "trrt_max_failures": 10,
+    "trrt_clearance_weight": 1.0,
+    "trrt_headwind_weight": 0.25,
+    "apf_rate": 0.8,
+    "apf_step": 5.0,
+    "apf_attraction": 1.0,
+    "apf_repulsion": 2.0,
+    "apf_radius": 8.0,
+    "cnn_rate": 0.8,
+    "cnn_direct_frontier_rate": 0.0,
+    "cnn_frontier_mode": "euclidean",
+    "cnn_phase_aware": false,
+    "cnn_prefilter_model": "D:\\UAV\\PathPlanning-2\\3D\\models\\final_cnn_rrt_star\\prefilter_v5a0.pt",
+    "cnn_two_stage_top_k": 8,
+    "cnn_candidate_execution": "requested",
+    "cnn_detailed_timing": false,
+    "cnn_admissible_neighbor_prefilter": true,
+    "cnn_collision_cache_size": 100000,
+    "cnn_edge_energy_cache_size": 100000,
+    "cnn_ranking_mode": "cnn",
+    "frontier_rate": 0.2,
+    "wind_cone_rate": 0.8,
+    "wind_cone_half_angle": 35.0,
+    "wind_cone_goal_weight": 1.0,
+    "wind_cone_wind_weight": 0.75,
+    "wind_cone_clearance_weight": 0.5,
+    "global_rate": 0.15,
+    "candidates": 30,
+    "queue_size": 6,
+    "stagnation_steps": 100,
+    "stagnation_global_rate": 0.3,
+    "wind_scale": 1.0,
+    "wind_rotation_deg": 0.0,
+    "wind_estimate_scale": 1.0,
+    "wind_estimate_rotation_deg": 0.0,
+    "wind_estimate_noise": 0.0,
+    "wind_noise_correlation": 2.0,
+    "endpoint_min_distance": 80.0,
+    "endpoint_max_distance": null,
+    "endpoint_min_height_delta": 0.0,
+    "endpoint_max_height_delta": null,
+    "device": "cpu",
+    "no_faiss": false,
+    "seed": 42,
+    "bootstrap_samples": 10000,
+    "fail_fast": false,
+    "save_paths": true,
+    "first_snapshot_output": null,
+    "list_planners": false,
+    "audit_only": false,
+    "output": "3D/benchmark_results/planner_suite.csv"
+  },
+  "cnn_algorithm": {
+    "algorithm_id": "final_cnn_rrt_star_v1",
+    "checkpoint": "D:\\UAV\\PathPlanning-2\\3D\\models\\final_cnn_rrt_star\\prefilter_v5a0.pt",
+    "checkpoint_sha256": "5322C21031A59B595FB339E09CB1184A990D1FF9464E8D30E9E143705562EED1",
+    "architecture": "v5a0",
+    "candidate_pool": {
+      "count": 30,
+      "split": {
+        "local": 14,
+        "medium": 8,
+        "long_range": 4,
+        "global": 4
+      },
+      "mode": "tree_crown_multiscale",
+      "frontier_mode": "euclidean"
+    },
+    "top_k": 8,
+    "queue_size": 6,
+    "candidate_execution": "requested",
+    "sampling": {
+      "goal_rate": 0.05,
+      "cnn_rate": 0.8,
+      "direct_frontier_rate": 0.0,
+      "global_rate": 0.15,
+      "stagnation_steps": 100,
+      "stagnation_global_rate": 0.3
+    },
+    "energy_parent_selection": true,
+    "energy_rewiring": true,
+    "runtime": {
+      "admissible_neighbor_prefilter": true,
+      "collision_cache_size": 100000,
+      "edge_energy_cache_size": 100000,
+      "phase_aware": false,
+      "ranking_mode": "cnn"
+    }
+  },
+  "cases": [
+    [
+      "sparse",
+      "building_sparse_0015",
+      8
+    ],
+    [
+      "normal",
+      "building_normal_0003",
+      8
+    ],
+    [
+      "dense",
+      "building_dense_0044",
+      8
+    ]
+  ],
+  "endpoints": [
+    [
+      2,
+      2,
+      25
+    ],
+    [
+      97,
+      97,
+      25
+    ]
+  ],
+  "merge": {
+    "policy": "rerun final CNN only; reuse unchanged path controls",
+    "rerun_planners": [
+      "cnn_rrt_star"
+    ],
+    "reused_planners": [
+      "energy_frontier_rrt_star",
+      "wind_cone_rrt_star"
+    ],
+    "legacy_source": "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\paper_rerun_2026\\fixed_endpoint_path_cases_runs.csv"
+  }
+}

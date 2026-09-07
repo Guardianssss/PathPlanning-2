@@ -1,6 +1,43 @@
 {
-  "note": "Frozen main-table controls were reused without rerunning. Old CNN records were replaced by the current CNN rerun. Timing across the frozen and rerun batches is descriptive because execution dates differ.",
+  "note": "Frozen main-table controls and completed stage-2 comparators were reused without rerunning. Old CNN records were replaced by the final CNN rerun. Timing across batches is descriptive because execution dates differ.",
   "reference": "cnn_rrt_star",
+  "cnn_algorithm": {
+    "algorithm_id": "final_cnn_rrt_star_v1",
+    "checkpoint": "D:\\UAV\\PathPlanning-2\\3D\\models\\final_cnn_rrt_star\\prefilter_v5a0.pt",
+    "checkpoint_sha256": "5322C21031A59B595FB339E09CB1184A990D1FF9464E8D30E9E143705562EED1",
+    "architecture": "v5a0",
+    "candidate_pool": {
+      "count": 30,
+      "split": {
+        "local": 14,
+        "medium": 8,
+        "long_range": 4,
+        "global": 4
+      },
+      "mode": "tree_crown_multiscale",
+      "frontier_mode": "euclidean"
+    },
+    "top_k": 8,
+    "queue_size": 6,
+    "candidate_execution": "requested",
+    "sampling": {
+      "goal_rate": 0.05,
+      "cnn_rate": 0.8,
+      "direct_frontier_rate": 0.0,
+      "global_rate": 0.15,
+      "stagnation_steps": 100,
+      "stagnation_global_rate": 0.3
+    },
+    "energy_parent_selection": true,
+    "energy_rewiring": true,
+    "runtime": {
+      "admissible_neighbor_prefilter": true,
+      "collision_cache_size": 100000,
+      "edge_energy_cache_size": 100000,
+      "phase_aware": false,
+      "ranking_mode": "cnn"
+    }
+  },
   "frozen_planners": [
     "distance_astar",
     "rrt",
@@ -9,19 +46,29 @@
     "energy_rrt_star",
     "energy_frontier_rrt_star"
   ],
-  "rerun_planners": [
+  "reused_comparator_planners": [
     "heuristic_bidirectional_rrt_star",
     "rrt_sharp",
-    "vfrrt",
-    "cnn_rrt_star"
+    "vfrrt"
+  ],
+  "rerun_planners": [
+    "cnn_rrt_star",
+    "nrrt_star_3d",
+    "rrtformer_3d"
   ],
   "scenario_rows": 270,
   "expected_attempts_per_stochastic_planner": 810,
   "sources": {
-    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\planner_suite.csv": "18b89cf0eb2ab1b744e1a777b992e9afc031b69f5b8ab0b2246f5b522ae27e11",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\refreshed_main_baselines.csv": "37bcb51228d39b059060791a3b66cf69f5b104dfb1a65b238d380f5535b8bd7d",
     "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_main_rerun.csv": "cc7236d628277ec9933fc7e213a7cb57c3ccf2db78643ee9b720158ccee68745",
-    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\planner_suite_runs.csv": "97424bfd6056bed3949b8126ad9ffbac28016a4b99932ee111bf278e89f4eb77",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_final_cnn_rerun.csv": "33bbfe5ef284f69258b30d7966de557ede28a8c23234b6a153515124682981a1",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\refreshed_main_baselines_runs.csv": "6ee29709bcf6e0f047f7389fd7c94b2915d41dcf1fcfbc2b2a85ca216bf63d13",
     "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_main_rerun_runs.csv": "700cdc1a4a3bdfc935088efe015a5fbb16358aab509aa65b8d00150faac3a44b",
-    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_main_rerun_metadata.json": "fe47def32389edb13722734fed19fb4d53b7d37c64d3f03be5b0d26150cea159"
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_final_cnn_rerun_runs.csv": "2140ed6a82acc73a1e39763a8088b03335f17343995d89cc96146c2c764d2d66",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_main_rerun_metadata.json": "fe47def32389edb13722734fed19fb4d53b7d37c64d3f03be5b0d26150cea159",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\stage2_new_comparisons\\stage2_final_cnn_rerun_metadata.json": "dce9d150d1209c90acfc7fe8e32e2aa1edc4396f1e234bbde3b5118dd70f7b37",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\learning_baselines\\learning_guided_main_first.csv": "78900c9f15fa5029e53e8566bf375f7af5ebb84c894eac87abfe705b7ec4639e",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\learning_baselines\\learning_guided_main_first_runs.csv": "67bed2daa3a182985ae5dc2b0523dafcde87017a4310b2e6b281121357df0161",
+    "D:\\UAV\\PathPlanning-2\\3D\\benchmark_results\\learning_baselines\\learning_guided_main_first_metadata.json": "afe007f425fbe2583a0244f2133c9d6307f8e3b17389ace99771b757f349e44d"
   }
 }

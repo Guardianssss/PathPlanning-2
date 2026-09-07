@@ -1,0 +1,4 @@
+﻿metric,planner,reference,n_maps,n_scenarios,analysis_unit,mean_paired_difference,matched_rank_biserial,wilcoxon_statistic,p_raw,p_holm
+energy,RRT*former-3D,NRRT*-3D,30,270,map mean (paired),15.16989344214981,0.6301075268817204,86.0,0.0018640067428350449,0.0018640067428350449
+length,RRT*former-3D,NRRT*-3D,30,270,map mean (paired),3.026238758778395,0.9827956989247312,4.0,1.30385160446167e-08,1.30385160446167e-08
+search_time,RRT*former-3D,NRRT*-3D,30,270,map mean (paired),-0.9420140964817865,-1.0,0.0,1.862645149230957e-09,1.862645149230957e-09

@@ -1,0 +1,3 @@
+﻿planner,algorithm,reference,n_paired_scenarios,n_paired_maps,success_rate_difference,success_rate_difference_ci95_low,success_rate_difference_ci95_high
+nrrt_star_3d,NRRT*-3D,NRRT*-3D,0,0,0.0,0.0,0.0
+rrtformer_3d,RRT*former-3D,NRRT*-3D,0,0,0.0,0.0,0.0

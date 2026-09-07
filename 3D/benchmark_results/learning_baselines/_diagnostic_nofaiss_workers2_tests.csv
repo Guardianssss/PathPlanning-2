@@ -1,0 +1,4 @@
+﻿metric,planner,reference,n_maps,n_scenarios,analysis_unit,mean_paired_difference,matched_rank_biserial,wilcoxon_statistic,p_raw,p_holm
+energy,RRT*former-3D,NRRT*-3D,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+length,RRT*former-3D,NRRT*-3D,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0
+search_time,RRT*former-3D,NRRT*-3D,0,0,map mean (paired),nan,0.0,0.0,1.0,1.0

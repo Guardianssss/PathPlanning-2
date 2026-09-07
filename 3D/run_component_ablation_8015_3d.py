@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one 600-step search and save first/final 5/80/15 ablation snapshots."""
+"""Run the 5/80/15 ablation until first solution with a 600-step failure cap."""
 
 from __future__ import annotations
 
@@ -7,6 +7,11 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
+
+from final_cnn_rrt_star_config import (
+    cli_args as final_cnn_cli_args,
+    validate_checkpoint,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -64,25 +69,13 @@ def run(command: list[object], execute: bool) -> None:
 
 
 def benchmark_command(args, *, audit_only: bool) -> list[object]:
-    model_dir = PROJECT_ROOT / "3D" / "models" / "optimized_v73"
     command: list[object] = [
         sys.executable,
         PROJECT_ROOT / "3D" / "benchmark_planner_suite_3d.py",
         "--planners", *PLANNERS,
         "--reference", "cnn_rrt_star",
-        "--model", model_dir / "ranker_v73.pt",
-        "--cnn-prefilter-model", model_dir / "prefilter_v5a0.pt",
-        "--cnn-two-stage-top-k", "8",
-        "--cnn-score-location", "steered",
-        "--cnn-candidate-execution", "requested",
-        "--cnn-rate", "0.80",
-        "--cnn-direct-frontier-rate", "0.0",
-        "--global-rate", "0.15",
+        *final_cnn_cli_args(PROJECT_ROOT),
         "--frontier-rate", "0.20",
-        "--stagnation-steps", "100",
-        "--stagnation-global-rate", "0.30",
-        "--candidates", "30",
-        "--queue-size", "6",
         "--device", args.device,
     ]
     if audit_only:
@@ -90,18 +83,17 @@ def benchmark_command(args, *, audit_only: bool) -> list[object]:
     return [
         *command,
         "--map-list", args.map_list,
-        "--one-wind-per-map",
+        "--wind-speeds", "2", "5", "8",
         "--num-maps", str(args.num_maps),
         "--pairs-per-map", str(args.pairs_per_map),
         "--runs", str(args.runs),
         "--sample-steps", str(args.sample_steps),
-        "--stop-policy", "budget",
+        "--stop-policy", "first",
         "--workers", str(args.workers),
         "--torch-threads", str(args.torch_threads),
         "--seed", str(args.seed),
         "--bootstrap-samples", str(args.bootstrap_samples),
-        "--first-snapshot-output", str((PROJECT_ROOT / args.first_output).resolve()),
-        "--output", str((PROJECT_ROOT / args.output).resolve()),
+        "--output", str((PROJECT_ROOT / args.first_output).resolve()),
     ]
 
 
@@ -112,18 +104,14 @@ def main(argv=None) -> int:
         args.workers, args.torch_threads, args.bootstrap_samples,
     ) < 1:
         raise ValueError("Counts, budgets, workers and bootstrap samples must be positive")
-    model_dir = PROJECT_ROOT / "3D" / "models" / "optimized_v73"
-    for name in ("ranker_v73.pt", "prefilter_v5a0.pt"):
-        if not (model_dir / name).is_file():
-            raise FileNotFoundError(model_dir / name)
+    validate_checkpoint(PROJECT_ROOT)
 
     if "test" in args.stages:
         run(benchmark_command(args, audit_only=True), args.execute)
     if "run" in args.stages:
-        output = (PROJECT_ROOT / args.output).resolve()
         first_output = (PROJECT_ROOT / args.first_output).resolve()
-        output.parent.mkdir(parents=True, exist_ok=True)
-        existing = [path for path in (output, first_output) if path.exists()]
+        first_output.parent.mkdir(parents=True, exist_ok=True)
+        existing = [path for path in (first_output,) if path.exists()]
         if args.execute and existing and not args.overwrite:
             raise FileExistsError(
                 "Refusing to overwrite existing output(s): "

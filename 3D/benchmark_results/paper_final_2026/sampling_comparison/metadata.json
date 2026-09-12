@@ -1,0 +1,34 @@
+{
+  "reference": "cnn_rrt_star",
+  "comparisons": [
+    "rrt",
+    "rrt_connect",
+    "rrt_star",
+    "heuristic_bidirectional_rrt_star",
+    "rrt_sharp",
+    "vfrrt",
+    "wind_cone_rrt_star",
+    "nrrt_star_3d",
+    "rrtformer_3d"
+  ],
+  "source_sha256": {
+    "3D\\benchmark_results\\stage2_new_comparisons\\stage2_combined_main_runs.csv": "d309dc02fce133430d16b2bc6242fb4130574b77441b6c1923116ae4564e6182",
+    "3D\\benchmark_results\\paper_final_2026\\fixed_budget__b1000_runs.csv": "c7339b14c68240c6d887741b8f5a086afcf20d3353e599d69b96aea09c0921ba"
+  },
+  "estimator": "mean of within-scenario percentage reductions; equally weighted maps",
+  "successful_repeat_policy": "average successful repeats separately within each scenario",
+  "wind_source": "first_solution_energy and first_solution_length snapshots",
+  "bootstrap": {
+    "samples": 10000,
+    "seed": 20260912,
+    "unit": "building geometry",
+    "method": "percentile"
+  },
+  "wilcoxon": "two-sided signed-rank on 30 map-mean percentage reductions; rounded to 12 decimals",
+  "holm": "nine comparisons separately for energy and length",
+  "versions": {
+    "numpy": "2.4.0",
+    "pandas": "2.3.3",
+    "scipy": "1.17.1"
+  }
+}

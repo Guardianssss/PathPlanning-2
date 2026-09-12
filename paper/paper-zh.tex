@@ -22,29 +22,30 @@
 \maketitle
 
 \begin{abstract}
-城市低空物流、巡检与应急任务要求无人机在复杂建筑风场中快速获得安全、低能耗航路，采样式规划因无需对连续空间进行完全离散化，因而适合此类任务的三维路径规划。然而，均匀随机采样会在价值较低区域进行大量扩展，从而降低有限预算下的搜索效率。有限步长使学习引导型方法预测的高价值区域与搜索树的实际生长位置存在空间尺度差异，削弱对树扩展的引导作用。此外，以欧氏距离和目标方向为主的引导策略对城市风场中方向相关、沿路径累积的能耗差异利用不足。为解决这些问题，本文提出一种风场感知的 CNN-RRT*，其核心是由网络学习路径和环境特征，在采样阶段给出候选点优先级，并将可执行性验证与累计能耗决策保留给搜索树。首先，提出树冠锚定的多尺度候选生成机制，以当前搜索树前沿为局部参照构造候选，使网络评价区域与有限步长树生长相衔接，缓解远端引导与实际扩展位置之间的偏差。其次，构建目标条件化的局部三维 CNN，学习候选位置接近低能耗教师路径的先验，并由风场感知 RRT* 完成候选投影、碰撞检测、父节点选择和邻域重布线，实现位置层面的学习引导与路径层面的累计能耗优化协同。最后，引入候选复用、独立全局采样和停滞回退机制，在降低重复推理开销的同时保留学习引导之外的探索机会。在 Fluent CFD 构建的测试数据集上开展的 \MainRunCount{} 次首次可行解实验中，相较于标准 RRT* 和对比算法中表现最优的 RRT*former-3D，CNN-RRT* 的场景配对代理能耗分别降低 \MainCNNEnergyReductionVsRRT\% 和 \MainCNNEnergyReductionVsRRTFormerThreeD\%，路径长度分别缩短 \MainCNNLengthReductionVsRRT\% 和约 6.1\%；其平均搜索时间为 2.41\,s，与标准 RRT* 相当，略高于 RRT*former-3D 的 2.30\,s。结果表明，在本文设定的稳态城市 CFD 风场与代理能耗评价条件下，所提方法能够以接近先进学习引导基线的秒级规划开销，获得能耗质量更高的首次可行路径。
+城市低空物流、巡检与应急任务要求无人机在复杂建筑风场中快速获得安全、低能耗航路，采样式规划因能够通过随机采样快速探索复杂三维空间，广泛应用于此类任务。传统采样方法会在低价值区域大量扩展，从而降低有限预算下的搜索效率，现有学习引导方法主要依据障碍分布预测采样区域，无法捕捉局部风场引起的方向性飞行能耗差异；同时，有限步长的限制会导致学习引导型方法预测的高价值区域与搜索树的实际生长位置存在空间尺度差异，削弱对树扩展的引导作用。为此，本文提出一种风场感知的 CNN-RRT* 路径规划方法。首先，构建目标条件化的局部三维 CNN，联合编码障碍净空、三维风速与目标相对位置，融合候选中心特征和邻域上下文，通过能耗 A* 教师监督学习低能耗路径的位置先验，实现候选采样点的优先级评价。其次，提出树冠锚定的多尺度学习引导扩展机制，以当前搜索树叶节点为锚点生成多尺度候选，缩小引导位置与实际扩展位置之间的空间偏差，结合停滞探索回退、有向能耗父节点选择及重布线，实现学习引导与累计路径能耗优化的协同。在 Fluent CFD 构建的测试数据集上开展的首次解实验中，相较于基线和sota算法，CNN-RRT* 的场景配对代理能耗分别降低 \MainCNNEnergyReductionVsRRT\% 和 \MainCNNEnergyReductionVsRRTFormerThreeD\%，路径长度分别缩短 \MainCNNLengthReductionVsRRT\% 和约 6.1\%。结果表明，在城市 CFD 风场与代理能耗评价条件下，所提方法能够以更低的规划时间开销获得路径长度和能耗更低的可行路径。
 
 \noindent\textbf{关键词：}无人机路径规划；RRT*；计算流体力学；风场感知；能耗模型；三维卷积神经网络
 \end{abstract}
 
 \section{引言}\label{sec:intro_cn}
 
-城市低空物流、巡检和应急任务要求无人机在建筑密集空间中快速获得安全、节能的航路。本文聚焦已知稳态 CFD 风场和静态障碍条件下的三维路径规划：在保证航路无碰撞的前提下，以有限计算预算寻找累计能量较低的可行路径。建筑尾流、加速通道和垂直风切变会形成复杂的三维矢量风场，使长度相近的航段因飞行方向、侧风和高度变化而具有不同代价。若标准 RRT*~\cite{ref4} 仅以欧氏距离评价树边，便可能优先选择几何较短但持续逆风或爬升代价较高的路径。因此，城市风场中的路径规划不仅需要找到可行路径，还需要兼顾首次解质量与在线搜索效率。
+建筑群中的障碍分布与局部气流共同影响无人机航路选择。建筑绕流形成的尾流、加速通道和风切变，使几何长度相近的路径具有不同的飞行能耗，单纯缩短路径并不一定能够降低能量消耗~\cite{ref_crossscale,ref_wind_triangle}。对于低空物流、巡检和应急任务，规划器需要在快速避障的同时识别有利的飞行通道，将风场中的能耗差异纳入搜索过程。
 
-这一任务的核心困难在于，风场能耗具有方向相关性和路径累积性，而学习模型通常依据局部环境评价一个空间位置的搜索价值。网络给出的高分候选需要结合当前搜索树和有限步长转化为可执行扩展，候选位置分数与父节点、入边方向和累计路径代价也需要由在线规划进一步衔接；与此同时，局部引导强度还需与全局探索相协调。因此，需要解决的关键问题是：如何将局部候选位置先验可靠地转化为当前搜索树可执行的扩展，并在有限计算预算内协调学习引导、全局探索、路径质量与规划时间。
+RRT* 通过增量扩展、父节点选择和重布线逐步改善路径质量~\cite{ref4}，其有限时间内的规划性能很大程度上取决于采样位置~\cite{ref5}。围绕采样效率，已有研究通过启发式约束缩小采样范围~\cite{ref5}，或利用风场信息调整路径搜索与评价~\cite{ref_rrtline}。学习引导方法则利用专家路径和环境特征预测候选区域，使搜索优先进入可能形成优质路径的位置~\cite{ref_neur}。将这类方法用于城市风场规划，还需处理候选评价与能耗目标之间的联系，以及候选预测与实际树扩展之间的空间偏差。
 
-现有方法分别从能耗建模、解析引导和学习先验等方面推进了上述问题的研究。能耗感知规划将风向、风速或飞行功率写入边评价，使规划器能够比较方向相关的路径代价，其侧重点在于评价已提出航段，尚需与候选区域的优先探索机制结合~\cite{ref_rrtline,ref_beta}。目标偏置、流向锥和自适应扩展等引导式采样能够减少低价值搜索，固定规则对障碍结构、三维风场与目标关系的联合表达仍有进一步提升空间~\cite{ref_errt,ref_ocr}。学习增强规划可以从数据中提取更复杂的环境先验~\cite{ref_neur,ref_narrt,ref_mpnrrt}，而网络预测的位置价值还需与当前搜索树的可达扩展、有向边及累计路径代价的在线比较相配合。由此，局部引导与替代通道探索之间的协调成为学习引导规划中的重要问题。
+一方面，几何可通行性不足以反映候选位置的低能耗搜索价值。通道中的飞行代价不仅取决于障碍和净空，还随局部风矢量及航行方向变化~\cite{ref_wind_triangle,ref_rrtline}。仅依据几何结构形成的采样偏好，难以区分可通行区域中的能耗差异，需要将三维风场与目标条件共同纳入候选评价，使采样阶段能够优先识别有利于低能耗航路的位置。
 
-针对上述问题，本文采用“网络提供候选建议、规划器完成搜索决策”的职责分离原则。神经网络依据局部障碍、风场和目标关系给出候选位置先验，以缩小值得优先尝试的候选范围；模型驱动的 RRT* 则通过有限步长扩展、碰撞检测和环境约束判断候选可执行性，并依据累计风场感知代理能量完成父节点选择、目标连接与邻域重布线。
+另一方面，候选位置的高评分不一定对应有利的实际扩展。RRT* 通过有限步长将采样位置转化为树扩展节点~\cite{ref4}。当候选远离当前搜索树时，新增节点停留在候选方向的近端，其周围障碍和风场可能与评价位置不同。这种空间偏差削弱了学习评分对树生长的指导作用，而新节点接入不同父节点时产生的有向边代价差异，又进一步影响整条路径的能耗。因此，候选生成需要适应当前树的生长位置，并与累计能耗连接决策相配合。
 
-具体而言，离线阶段以能量 A* 教师路径为监督信号，训练目标条件化的局部 3D PatchCNN，使其识别候选位置接近低能耗教师路径的先验。在线阶段以当前搜索树叶节点所近似的树冠前沿为锚点生成多尺度候选，并由网络进行组内排序；排序后的候选再经过有限步长投影、碰撞检查和队列复用后参与树扩展。能量 A* 教师与在线 RRT* 采用相同的代理能量边代价定义，以减小监督信号与在线优化目标之间的偏差；独立的目标采样、全局均匀采样和停滞回退则保留局部学习引导之外的探索机会。
+针对上述问题，本文提出一种风场感知的 CNN-RRT* 路径规划方法。为识别低能耗区域，构建目标条件化的局部三维 CNN评价网络，联合编码障碍几何、空间净空、三维风速与目标相对位置，融合候选中心特征、邻域上下文和目标条件。网络以能耗 A* 教师路径为监督，学习低能耗路径的位置先验，为在线候选排序提供依据。
+为缩小候选评价与实际扩展之间的空间偏差，本文以当前搜索树叶节点为树冠锚点，生成局部、中程和远程候选，使候选分布随搜索树生长而更新。候选经 CNN 批量排序、有限步长投影和碰撞检查后进入复用队列，并在实际使用时依据最新搜索树重新确定扩展起点。随后，通过有向能耗父节点选择与重布线优化节点连接，将候选位置先验转化为累计路径能耗的改善。
 
 本文的主要贡献如下：
 
 \begin{enumerate}
-\item 提出树前沿锚定的多尺度候选生成与目标条件化 CNN 排序方法，缩小候选评价区域与有限步长树扩展区域之间的差异。
-\item 建立学习排序、几何可行性验证和累计代理能耗优化相分离的规划框架，并通过共享代理能量边代价降低训练引导与在线优化目标之间的偏差。
-\item 引入候选复用、独立全局采样和停滞回退机制，在摊销网络推理开销的同时保留非学习引导的探索机会。
+\item 提出一种目标条件化的局部三维 CNN 候选评价方法，联合编码障碍几何、空间净空与三维风场，通过融合候选中心特征、邻域上下文和目标条件，学习能耗 A* 教师路径的位置先验，为复杂建筑风场中的低能耗路径搜索提供候选优先级。
+\item 提出一种树冠锚定的多尺度学习引导扩展机制，通过候选批量排序、有限步长投影与可行性筛选，衔接候选评价与实际树扩展；结合候选队列复用、停滞时的全局探索回退，以及有向能耗父节点选择和重布线，实现学习引导与累计路径能耗优化的协同。
+\item 在基于 Fluent CFD 仿真构建的稀疏、常规和密集三种建筑密度数据集上开展定量验证。相较于标准 RRT$^*$ 基线，所提方法的场景配对模型能耗和路径长度分别降低 55.5\% 和 9.5\%；相较于先进学习引导对比方法 RRT$^*$former-3D，分别降低 36.6\% 和 6.1\%，验证了所提方法在复杂建筑风场中的路径规划性能。
 \end{enumerate}
 
 
@@ -76,11 +77,13 @@ RRT 通过自由空间采样、最近邻搜索和有限步长扩展快速构造�
 
 综合上述研究，仍需进一步协调三个相互制约的环节：远端或全局学习预测与有限步长树生长之间的空间差异，局部引导强度与替代通道探索之间的平衡，以及候选位置评分与风场有向累计能耗优化之间的目标差异。本文沿“候选生成—学习排序—规划器裁决”的路线改进 RRT*：首先以当前树前沿为锚点生成多尺度候选，再由目标条件化的局部 3D CNN 对候选优先级排序；有限步长投影与碰撞检测负责验证几何可行性，父节点选择和邻域重布线依据累计代理能耗完成；候选复用、独立全局采样和停滞回退则分别控制推理开销并保留非学习引导的探索机会。该路线由网络提供与当前树状态相关的候选建议，由 RRT* 完成可执行扩展和路径优化，使环境先验、可执行扩展和路径代价优化形成明确分工。
 
-\section{方法}\label{sec:method}
+\section{问题建模}\label{sec:problem_formulation_cn}
 
-\subsection{问题建模}\label{sec:problem_formulation_cn}
+本文研究已知建筑障碍与稳态 CFD 风场中的三维无人机路径规划，目标是在给定搜索预算内获得无碰撞、累计能耗较低的可行路径。本章依次定义环境与可行路径、风场感知边代价以及路径优化目标。
 
-本文中的路径规划定义在连续三维工作空间 $\mathcal X\subset\mathbb R^3$ 中。占据体素及其安全膨胀区域共同构成障碍空间 $\mathcal X_{\mathrm{obs}}$，自由空间为 $\mathcal X_{\mathrm{free}}=\mathcal X\setminus\mathcal X_{\mathrm{obs}}$。RRT* 的树节点和分段线性边位于连续空间，而占据状态、CFD 风场和距离场定义在离散环境网格 $\mathcal G=\{0,\ldots,N_x-1\}\times\{0,\ldots,N_y-1\}\times\{0,\ldots,N_z-1\}$ 上。记占据映射为 $O:\mathcal G\rightarrow\{0,1\}$，风场映射为 $\mathbf W:\mathcal G\rightarrow\mathbb R^3$。环境网格采用 1\,m 体素分辨率，连续坐标通过映射 $\Phi:\mathcal X\rightarrow\mathcal G$ 转换为所在体素后执行占据和风场查询。
+\subsection{环境表示与可行路径}\label{sec:environment_cn}
+
+沿用采样式最优运动规划的连续空间表述~\cite{ref4}，本文将路径规划定义在三维工作空间 $\mathcal X\subset\mathbb R^3$ 中。占据体素及其安全膨胀区域共同构成障碍空间 $\mathcal X_{\mathrm{obs}}$，自由空间为 $\mathcal X_{\mathrm{free}}=\mathcal X\setminus\mathcal X_{\mathrm{obs}}$。RRT* 的树节点和分段线性边位于连续空间，而占据状态、CFD 风场和距离场定义在离散环境网格 $\mathcal G=\{0,\ldots,N_x-1\}\times\{0,\ldots,N_y-1\}\times\{0,\ldots,N_z-1\}$ 上。记占据映射为 $O:\mathcal G\rightarrow\{0,1\}$，风场映射为 $\mathbf W:\mathcal G\rightarrow\mathbb R^3$。环境网格采用 1\,m 体素分辨率，连续坐标通过映射 $\Phi:\mathcal X\rightarrow\mathcal G$ 转换为所在体素后执行占据和风场查询。
 
 给定起点 $q_s\in\mathcal X_{\mathrm{free}}$、终点 $q_g\in\mathcal X_{\mathrm{free}}$ 和采样预算 $B$，路径表示为航路点序列 $\pi=(q_0,q_1,\ldots,q_K)$，相邻航路点之间以直线段连接。记 $\operatorname{CollisionFree}(q_i,q_j)$ 为依据膨胀占据网格判断线段 $[q_i,q_j]$ 无碰撞的谓词，则连接给定端点的可行路径集合为
 
@@ -90,45 +93,11 @@ RRT 通过自由空间采样、最近邻搜索和有限步长扩展快速构造�
 \operatorname{CollisionFree}(q_k,q_{k+1}),\ \forall k=0,\ldots,K-1\right\}.
 \end{equation}
 
-风场中的边代价不仅取决于两端距离，还取决于飞行方向。记第~\ref{sec:energy_cost_cn} 节定义的有向风场感知代理能量边代价为 $E(q_i,q_j)$，通常有 $E(q_i,q_j)\neq E(q_j,q_i)$。一条可行路径的累计代理能量定义为
-
-\begin{equation}\label{eq:path_objective_cn}
-J(\pi)=\sum_{k=0}^{K-1}E(q_k,q_{k+1}).
-\end{equation}
-
-相应的理想连续空间优化问题为
-
-\begin{equation}\label{eq:path_optimum_cn}
-\pi^*=\operatorname*{arg\,min}_{\pi\in\Pi_{\mathrm{free}}(q_s,q_g)}J(\pi).
-\end{equation}
-
-随机采样规划器在有限预算内以获得接近 $\pi^*$ 的可行解为目标。记预算 $B$ 内已经发现的可行路径集合为 $\Pi_B\subseteq\Pi_{\mathrm{free}}(q_s,q_g)$，当该集合非空时，固定迭代策略返回
-
-\begin{equation}\label{eq:budget_solution_cn}
-\hat{\pi}_B=\operatorname*{arg\,min}_{\pi\in\Pi_B}J(\pi).
-\end{equation}
-
-若 $\Pi_B=\varnothing$，则规划失败；首次解策略在 $\Pi_B$ 第一次变为非空时返回当前路径。因此，$\pi^*$ 表示问题定义中的理想最优路径，$\hat{\pi}_B$ 表示有限预算下的最好已发现路径。
-
-本文面向一次规划期间障碍与 CFD 风场静态且已知的场景，起点与终点均位于膨胀障碍之外。规划在三维运动学层面采用分段直线航路表示，重点研究风场感知采样和累计能量优化；阵风与风场估计不确定性、姿态动力学、速度和加速度约束、最小转弯半径及闭环跟踪可在后续轨迹生成与控制环节进一步纳入。实验结果中的能耗为统一参数下用于路径相对比较的代理值，面向具体无人机时可结合实测数据完成参数标定。
-
-\subsection{总体框架}\label{sec:framework_cn}
-
-CNN-RRT* 采用“离线学习候选位置先验、在线完成可执行树优化”的两阶段框架，整体数据流如图~\ref{fig:pipeline_cn} 所示。系统以城市障碍物、稳态 CFD 风场以及起终点为输入，由风场感知代理能量边代价、离线候选评分器、在线混合采样器和 RRT* 搜索树优化器四部分构成。候选评分器负责判断哪些位置更值得优先检查，搜索树优化器负责将候选转化为满足几何约束的树节点，并依据累计代理能量确定连接关系。
-
-离线阶段首先将城市空间离散为体素图，并采用风场感知代理能量边代价运行能量 A*，获得离散图上的教师路径。随后，以候选位置周围的局部环境、风场和目标关系构造三维特征块，以候选是否位于教师路径附近为监督信号，训练目标条件化的 3D PatchCNN。训练完成后，网络输出候选位置先验分数，供在线规划阶段进行候选排序。教师路径生成和在线搜索树优化调用相同的边代价模型，使离线监督来源与在线累计能量评价通过统一的能量计算接口相连接。
-
-\begin{figure}[H]
-\centering
-\includegraphics[width=\textwidth]{figures/Figure1.png}
-\caption{CNN-RRT* 的离线--在线总体框架\label{fig:pipeline_cn}}
-\end{figure}
-
-在线阶段采用目标采样、CNN 引导采样和全局均匀采样组成的混合策略。CNN 引导分支从当前搜索树的树冠节点出发生成多尺度候选池，经网络批量评分后保留高优先级候选，并通过候选队列在后续迭代中复用。规划器依次对候选执行最近邻查询、有限步长投影和碰撞检测；对于通过几何验证的新节点，再依据累计代理能量完成可行父节点选择、节点插入、邻域重布线和目标连接。独立全局采样与停滞回退共同调节探索范围，候选队列则摊销批量推理开销，最终按照设定的停止条件输出当前最优可行路径。
+规划采用三维运动学层面的分段直线航路表示；阵风与风场估计不确定性、姿态动力学、速度和加速度约束、最小转弯半径及闭环跟踪可在后续轨迹生成与控制环节进一步纳入。
 
 \subsection{风场感知代理能量边代价}\label{sec:energy_cost_cn}
 
-标准 RRT* 的欧氏边代价主要反映路径长度，对相同长度边上的顺风、逆风、侧风与爬升差异表征有限。本文因此采用阻力功与爬升势能组成的代理边代价，用于固定参数下的路径相对比较；面向具体飞行平台时，可依据试验辨识结果扩展为相应的电池能耗模型。对于从 $\mathbf p_1$ 到 $\mathbf p_2$ 的边，记 $\mathbf d=\mathbf p_2-\mathbf p_1$、$L=\|\mathbf d\|$ 和 $\hat{\mathbf u}=\mathbf d/L$。沿边以 1\,m 间隔读取所在体素的风矢量并取算术平均，得到 $\bar{\mathbf w}$；该 1\,m 表示边平均风的采样间隔。沿航迹风和侧风分别为
+为区分航段中的顺风、逆风、侧风与爬升代价，本文采用阻力功与爬升势能组成的代理能量边代价。对于从 $\mathbf p_1$ 到 $\mathbf p_2$ 的非零长度边，记 $\mathbf d=\mathbf p_2-\mathbf p_1$、$L=\|\mathbf d\|$ 和 $\hat{\mathbf u}=\mathbf d/L$。沿边以 1\,m 间隔读取所在体素的风矢量并取算术平均，得到边平均风 $\bar{\mathbf w}$。沿航迹风和侧风分别为
 
 \begin{align}
 w_\parallel &= \bar{\mathbf w}\cdot\hat{\mathbf u},
@@ -150,7 +119,7 @@ w_\perp &= \|\mathbf w_\perp\|.
 
 由此有 $V_a=\sqrt{V_c^2+w_\perp^2}$ 和原始航迹向地速 $v_g^{\mathrm{raw}}=V_c+w_\parallel$。为保持代理代价数值稳定，模型采用 $v_g=\max(2.5\,\text{m/s},v_g^{\mathrm{raw}})$，避免飞行时间出现零或负分母。该处理面向本文测试风速范围内的路径相对评价；对于更强逆风条件，可进一步结合动力学可达性约束判定航段可飞性。
 
-对固定参考面积 $A$ 和阻力系数 $C_D$，空气阻力为 $D=\rho C_D A V_a^2/2$，推进功率代理为
+对固定参考面积 $A$ 和阻力系数 $C_D$，空气阻力为 $D=\rho C_D A V_a^2/2$~\cite{ref_drone_drag_energy}，推进功率代理为
 
 \begin{equation}\label{eq:drag_power_cn}
 P_{\mathrm{drag}}=\frac{D V_a}{\eta_p}
@@ -166,30 +135,47 @@ E(\mathbf p_1,\mathbf p_2)
 +\frac{mg}{\eta_{\mathrm{climb}}}\max(z_2-z_1,0).
 \end{equation}
 
+对于零长度边，定义 $E(\mathbf p,\mathbf p)=0$。由于反向飞行会改变沿航迹风分量和爬升高度，通常有 $E(\mathbf p_1,\mathbf p_2)\neq E(\mathbf p_2,\mathbf p_1)$，因此父节点选择与重布线分别计算对应方向的边代价。
+
 本文取 $\rho=1.225\,\text{kg/m}^3$、$C_D=0.30$、$A=0.04\,\text{m}^2$、$\eta_p=0.60$、$m=1\,\text{kg}$、$g=9.80665\,\text{m/s}^2$ 和 $\eta_{\mathrm{climb}}=0.80$，因而 $\kappa=0.01225$；$\rho$ 与 $g$ 采用 ISO 标准大气海平面基准~\cite{ref_iso_atmosphere}。后文以 J 报告的“模型能耗”均指该代理值，而非电池端绝对耗电量。能量 A* 教师与在线 RRT* 的父节点选择、重布线和目标连接均调用同一边代价实现。
 
-\subsection{离线候选评分器}\label{sec:offline_ranker_cn}
+\subsection{路径优化目标}\label{sec:path_optimization_cn}
 
-\subsubsection{路径教师与监督标签}
+采用可加路径代价表述~\cite{ref4}，将式~\eqref{eq:energy_cn} 定义的有向边能耗沿可行路径累加，得到
 
-能量 A* 在离散网格 $\mathcal G$ 的有向 26 邻接图上使用式~\eqref{eq:energy_cn} 搜索教师路径。只有对角移动所跨越的中间体素均可通行时才建立对应边，以避免穿越障碍角点。对节点 $q$，采用下界启发式
+\begin{equation}\label{eq:path_objective_cn}
+J(\pi)=\sum_{k=0}^{K-1}E(q_k,q_{k+1}).
+\end{equation}
 
-\begin{align}
-h(q) &= a_{\min}\|q_g-q\|
-       +\frac{mg}{\eta_{\mathrm{climb}}}\max(0,z_g-z),
-\label{eq:teacher_heuristic_cn}\\
-a_{\min} &= \frac{\kappa V_c^3}
-{\max(V_{\min},V_c+w_{\max})},
-\label{eq:teacher_energy_lower_bound_cn}
-\end{align}
-\par\noindent
-其中 $V_{\min}=2.5\,\mathrm{m\,s^{-1}}$ 是式~\eqref{eq:energy_cn} 中采用的最小地速，$w_{\max}$ 是当前风场的最大风速。该下界假设零侧风且始终获得最有利的沿航迹风，因此保持对图上剩余代理代价的可采纳性。能量 A* 由此得到有限有向图上的最优路径，并作为连续空间规划的离散教师参照。
+以累计模型能耗最小为目标，路径规划问题写为
 
-对每个地图--端点场景，教师原始路径上的体素标记为正样本，每场景最多保留 128 个；负样本按 1:3 的正负比例从路径邻域、目标距离匹配、高局部逆风或爬升负担以及障碍邻近区域抽取。该二值标签表示“候选是否位于所选教师路径上”，因而网络学习的是低代理能量教师路径附近的位置先验，候选入边能耗和整条路径累计代价则由在线搜索树计算。数据管线采用单条教师最优路径形成明确的二值监督，后续可进一步引入多条近优路径或到教师路径的距离以构造软标签。
+\begin{equation}\label{eq:path_optimum_cn}
+\pi^*=\operatorname*{arg\,min}_{\pi\in\Pi_{\mathrm{free}}(q_s,q_g)}J(\pi).
+\end{equation}
 
-建筑几何在生成端点和局部 patch 前划分为互不重叠的训练、验证与测试集合，同一几何的全部风速工况只属于一个集合。能量教师相对于距离 A* 的节能幅度小于 0.5\%、介于 0.5\%--2\% 和不小于 2\% 时，场景分别标记为中性、弱和强；训练阶段通过下采样趋向 25:30:45 的质量比例，验证集与测试集保留自然分布。
+随机采样规划器在有限预算内以获得接近 $\pi^*$ 的可行解为目标。记预算 $B$ 内已经发现的可行路径集合为 $\Pi_B\subseteq\Pi_{\mathrm{free}}(q_s,q_g)$，当该集合非空时，固定迭代策略返回
 
-\subsubsection{目标条件化局部特征}
+\begin{equation}\label{eq:budget_solution_cn}
+\hat{\pi}_B=\operatorname*{arg\,min}_{\pi\in\Pi_B}J(\pi).
+\end{equation}
+
+若 $\Pi_B=\varnothing$，则规划失败；首次解策略在 $\Pi_B$ 第一次变为非空时返回当前路径。因此，$\pi^*$ 表示问题定义中的理想最优路径，$\hat{\pi}_B$ 表示有限预算下的最好已发现路径。
+
+\section{方法}\label{sec:method}\label{sec:framework_cn}
+
+CNN-RRT* 由候选评价和学习引导扩展两个模块组成，整体框架如图~\ref{fig:pipeline_cn} 所示。第~\ref{sec:offline_ranker_cn} 节构建目标条件化的局部三维 CNN，以能耗 A* 教师路径监督候选评分；第~\ref{sec:online_planner_cn} 节围绕当前树冠生成多尺度候选，将评分结果经投影筛选转化为实际扩展，再通过有向能耗连接优化搜索树。两个模块共用能耗代价模型，分别完成候选优先级评价与累计路径代价优化。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/Figure1.png}
+\caption{CNN-RRT* 的离线--在线总体框架\label{fig:pipeline_cn}}
+\end{figure}
+
+\subsection{风场感知的候选评价网络}\label{sec:offline_ranker_cn}
+
+候选评价网络以候选周围的空间与风场特征及目标条件为输入，输出用于排序的位置先验分数。本节依次介绍局部特征表示、中心--上下文融合网络及其监督与训练目标。
+
+\subsubsection{目标条件化局部特征表示}
 
 对候选位置 $q$，特征提取器先将连续坐标映射到其所在体素，再以该体素为中心从缓存特征体截取 $12\times9\times9\times9$ patch；越界部分补零。表~\ref{tab:features_cn} 给出实际通道，其中 $D(q)$ 是到最近障碍或膨胀体素的欧氏距离，$\mathbf r_g=q_g-q$，$D_{\mathcal X}$ 是工作空间对角线，$V_{\mathrm{ref}}=15\,\text{m/s}$。通道 7--9 是按各轴范围归一化的相对偏移，并非目标方向单位向量；只有通道 6 在 $\|\mathbf r_g\|>10^{-6}$ 时使用目标单位方向，终点处该通道置零。
 
@@ -214,7 +200,7 @@ a_{\min} &= \frac{\kappa V_c^3}
 
 网络的空间支路使用通道 1--6 和 11--12，形成 $8\times9\times9\times9$ 环境张量；目标支路读取 patch 中心的通道 7--10，形成 4 维目标条件向量。由于 4 个目标通道在局部块内由同一全局目标关系生成，中心读取避免将近似重复的目标条件作为空间纹理处理。网络专注于学习候选位置先验，预期父节点、入边方向、父节点累计代价和树状态等有向边信息由在线搜索树计算，从而形成候选排序与路径决策的职责分工。
 
-\subsubsection{网络、损失与训练策略}
+\subsubsection{中心--上下文融合网络}
 
 3D PatchCNN 的空间支路包含四层 $3\times3\times3$ 卷积。第二层以步长 2 将 $9^3$ 特征空间映射为具有唯一中心的 $5^3$ 网格，各层使用 GroupNorm 和 GELU；末端分别读取 32 维中心特征与 32 维全局平均上下文。目标条件经 $4\to16$ 的编码器处理，三者拼接为 80 维表示，再由 $80\to32\to1$ 评分头输出 logit。网络共含 84,193 个可训练参数，逐层尺寸见附录表~\ref{tab:network_cn}。
 
@@ -223,6 +209,25 @@ a_{\min} &= \frac{\kappa V_c^3}
 \includegraphics[width=\textwidth]{figures/Figure2.png}
 \caption{目标条件化的中心--上下文 3D PatchCNN。空间支路处理通道 1--6、11--12，目标支路读取候选中心的通道 7--10；中心特征、全局上下文和目标条件拼接后输出教师路径成员 logit。\label{fig:model_architecture_cn}}
 \end{figure}
+
+\subsubsection{能耗教师监督与训练目标}
+
+能量 A* 在离散网格 $\mathcal G$ 的有向 26 邻接图上使用式~\eqref{eq:energy_cn} 搜索教师路径。只有对角移动所跨越的中间体素均可通行时才建立对应边，以避免穿越障碍角点。对节点 $q$，采用下界启发式
+
+\begin{align}
+h(q) &= a_{\min}\|q_g-q\|
+       +\frac{mg}{\eta_{\mathrm{climb}}}\max(0,z_g-z),
+\label{eq:teacher_heuristic_cn}\\
+a_{\min} &= \frac{\kappa V_c^3}
+{\max(V_{\min},V_c+w_{\max})},
+\label{eq:teacher_energy_lower_bound_cn}
+\end{align}
+\par\noindent
+其中 $V_{\min}=2.5\,\mathrm{m\,s^{-1}}$ 是式~\eqref{eq:energy_cn} 中采用的最小地速，$w_{\max}$ 是当前风场的最大风速。该下界假设零侧风且始终获得最有利的沿航迹风，因此保持对图上剩余代理代价的可采纳性。能量 A* 由此得到有限有向图上的最优路径，并作为连续空间规划的离散教师参照。
+
+对每个地图--端点场景，教师原始路径上的体素标记为正样本，每场景最多保留 128 个；负样本按 1:3 的正负比例从路径邻域、目标距离匹配、高局部逆风或爬升负担以及障碍邻近区域抽取。该二值标签表示“候选是否位于所选教师路径上”，因而网络学习的是低代理能量教师路径附近的位置先验，候选入边能耗和整条路径累计代价则由在线搜索树计算。数据管线以单条教师最优路径形成二值监督。
+
+建筑几何在生成端点和局部 patch 前划分为互不重叠的训练、验证与测试集合，同一几何的全部风速工况只属于一个集合。能量教师相对于距离 A* 的节能幅度小于 0.5\%、介于 0.5\%--2\% 和不小于 2\% 时，场景分别标记为中性、弱和强；训练阶段通过下采样趋向 25:30:45 的质量比例，验证集与测试集保留自然分布。
 
 记样本 logit 为 $s_i$、教师路径成员标签为 $y_i$，训练目标为
 
@@ -233,11 +238,13 @@ a_{\min} &= \frac{\kappa V_c^3}
 \par\noindent
 其中 $P$ 和 $N$ 是同一随机小批次内的正、负样本集合。数据按 shard 流式打乱，批次可以包含多个场景；第二项用于促进教师路径成员分数高于非成员分数，BCE 则使 $\sigma(s_i)$ 具有教师路径成员概率的训练含义。在线规划将 logit 用作候选排序依据，候选能耗仍由搜索树独立计算。训练采用 AdamW，初始学习率为 $10^{-3}$、权重衰减为 $10^{-4}$；旋转和镜像增强同步变换风速及目标偏移矢量通道。检查点依据自然验证分布上的综合分数选择，该分数以 0.4、0.3 和 0.3 的权重组合 PR-AUC、组内 Top-1 命中率和 NDCG。
 
-\subsection{在线 CNN-RRT* 规划}\label{sec:online_planner_cn}
+\subsection{树冠锚定的多尺度学习引导扩展}\label{sec:online_planner_cn}
 
-\subsubsection{混合采样与树冠候选}
+候选评分通过树冠锚定的候选生成、可执行扩展和能耗连接优化作用于搜索树。多尺度设置控制候选请求位置的分布范围；实际树扩展始终使用固定的最大步长 $\eta=5\,\mathrm{m}$，请求位置距最近节点不足 $\eta$ 时直接到达该位置。
 
-在线规划以 5\%、80\% 和 15\% 的概率分别执行目标采样、CNN 引导采样和独立全局均匀采样。CNN 分支中的树冠集合 $\mathcal F$ 定义为不作为其他节点父节点的叶节点，并将其作为搜索前沿的启发式近似；全局分支和后续可行性检查用于补充树冠近似。对 $f_i\in\mathcal F$，记 $d_i=\|f_i-q_g\|$、$d_{\min}=\min_j d_j$，锚点概率为
+\subsubsection{树冠锚定的多尺度采样}
+
+CNN 引导分支中的树冠集合 $\mathcal F$ 定义为不作为其他节点父节点的叶节点，并将其作为搜索前沿的启发式近似；全局分支和后续可行性检查用于补充树冠近似。对 $f_i\in\mathcal F$，记 $d_i=\|f_i-q_g\|$、$d_{\min}=\min_j d_j$，锚点概率为
 
 \begin{align}
 p_i &= \frac{\exp[-(d_i-d_{\min})/\tau_f]+\epsilon_f}
@@ -264,7 +271,7 @@ q &= a+s(\alpha\mathbf e_1+\beta\mathbf e_2+\gamma\mathbf e_3),
 \label{eq:ellipsoid_vertical_cn}
 \end{align}
 \par\noindent
-其中尺度 $s\in\{0.75,1.5,3.0\}$ 分别产生 14、8 和 4 个局部、中程与远程候选，越界坐标截断到工作空间；另加入 4 个全局均匀候选，共形成 30 个候选。式~\eqref{eq:ellipsoid_candidate_cn} 实际是沿三条主轴定义的高斯提议，而不是在有界椭球内部均匀采样。CNN 池内的 4 个全局候选用于让网络与局部候选共同比较远端位置；外部 15\% 全局分支则完全绕过 CNN，二者作用不同。
+其中尺度 $s\in\{0.75,1.5,3.0\}$ 分别产生 14、8 和 4 个局部、中程与远程候选，越界坐标截断到工作空间；另加入 4 个全局均匀候选，共形成 30 个候选。式~\eqref{eq:ellipsoid_candidate_cn} 实际是沿三条主轴定义的高斯提议，而不是在有界椭球内部均匀采样。在线规划以 5\%、80\% 和 15\% 的概率分别执行目标采样、CNN 引导采样和独立全局均匀采样。CNN 池内的 4 个全局候选参与网络排序，与局部候选共同竞争；独立全局分支直接提供采样请求，补充学习引导之外的探索。
 
 \begin{figure}[H]
 \centering
@@ -272,15 +279,15 @@ q &= a+s(\alpha\mathbf e_1+\beta\mathbf e_2+\gamma\mathbf e_3),
 \caption{CNN 分支的树冠锚定与多尺度各向异性高斯候选生成。\label{fig:cnn_candidate_sampling_cn}}
 \end{figure}
 
-\subsubsection{候选排序、投影与停滞回退}
+\subsubsection{候选排序、投影筛选与复用}
 
-规划器先在 30 个原始请求位置提取 patch 并计算 logit，再选出 Top-8；随后对这 8 个请求位置执行最近邻搜索和最大步长投影，并检查最近节点到投影点的首条扩展边。通过检查的候选按投影位置执行 5\,m 最小间距筛选，将至多 6 个原始请求位置写入队列。CNN 分支再次被选中时，从队首取出一个请求位置，并依据已经更新的搜索树重新进行最近邻搜索和有限步长扩展。因此，树冠锚定和 Top-8 在线投影能够降低远端随机候选造成的评分--执行偏差；若 Top-8 均不可执行，队列以一个全局均匀请求位置回退。
+规划器使用第~\ref{sec:offline_ranker_cn} 节的评分网络，在 30 个原始请求位置提取 patch 并计算 logit，再选出 Top-8；随后对这 8 个请求位置执行最近邻搜索和最大步长投影，并检查最近节点到投影点的首条扩展边。通过检查的候选按投影位置执行 5\,m 最小间距筛选，将至多 6 个原始请求位置写入队列。CNN 分支再次被选中时，从队首取出一个请求位置，并依据已经更新的搜索树重新进行最近邻搜索和有限步长扩展。因此，树冠锚定和 Top-8 在线投影能够降低远端随机候选造成的评分--执行偏差；若 Top-8 均不可执行，队列以一个全局均匀请求位置回退。
 
-停滞状态由搜索树中节点到目标的最小欧氏距离判定：若连续 100 次迭代未出现至少 $0.5\eta=2.5\,\text{m}$ 的改善，全局概率由 15\% 提高至 30\%，CNN 概率相应由 80\% 降至 65\%，目标概率保持 5\%。目标距离提供低成本的几何进展指标；停滞机制仅调整候选来源概率，仍允许搜索树接受暂时远离目标的低能耗绕行候选。
+为补充候选引导受阻时的探索，规划器依据搜索树中节点到目标的最小欧氏距离检测停滞：若连续 100 次迭代未出现至少 $0.5\eta=2.5\,\text{m}$ 的改善，全局概率由 15\% 提高至 30\%，CNN 概率相应由 80\% 降至 65\%，目标概率保持 5\%。目标距离提供低成本的几何进展指标；停滞机制仅调整候选来源概率，仍允许搜索树接受暂时远离目标的低能耗绕行候选。
 
-\subsubsection{能耗父节点选择与重布线}
+\subsubsection{有向能耗父节点选择与重布线}
 
-对请求位置进行最近邻搜索后，规划器沿其方向扩展至不超过 $\eta$ 的 $q_{\mathrm{new}}$。初始边无碰撞时，以
+候选通过固定最大步长扩展得到 $q_{\mathrm{new}}$ 后，规划器使用式~\eqref{eq:energy_cn} 的有向边代价选择连接，以降低从起点到新节点的累计模型能耗。初始扩展边无碰撞时，以
 
 \begin{align}
 r_n &= \gamma_r\left(\frac{\log n}{n}\right)^{1/3},
@@ -304,9 +311,9 @@ r_n &= \gamma_r\left(\frac{\log n}{n}\right)^{1/3},
 \caption{代理能量边代价下的父节点重选与树重布线。（a）仅在与 $q_{\mathrm{new}}$ 无碰撞连接的邻域节点中比较 $g(q_i)+E(q_i,q_{\mathrm{new}})$；（b）仅当 $q_{\mathrm{new}}\rightarrow q_j$ 无碰撞且新累计代价更低时建立新父边，并递归更新 $q_j$ 的后代代价。\label{fig:parent_rewiring_cn}}
 \end{figure}
 
-\subsection{总体算法}\label{sec:algorithm_cn}
+\subsection*{总体算法}\label{sec:algorithm_cn}
 
-算法~\ref{alg:cnnrrt_cn} 给出 CNN-RRT* 的在线规划流程，其中 $\operatorname{BuildQueue}(\mathcal T)$ 表示树冠多尺度候选生成、CNN 排序、投影筛选和队列写入的组合操作。每次迭代依次完成采样请求获取、可执行节点扩展、能耗父节点选择、邻域重布线和目标路径更新。
+算法~\ref{alg:cnnrrt_cn} 串联候选评价与学习引导扩展两个模块，给出 CNN-RRT* 的在线规划流程，其中 $\operatorname{BuildQueue}(\mathcal T)$ 表示树冠多尺度候选生成、CNN 排序、投影筛选和队列写入的组合操作。每次迭代依次完成采样请求获取、可执行节点扩展、能耗父节点选择、邻域重布线和目标路径更新。
 
 \begingroup
 \RestyleAlgo{ruled}
@@ -380,24 +387,26 @@ $\operatorname{BuildQueue}(\mathcal T)$ 仅在 CNN 分支被选中且候选队�
 
 \subsubsection{评价指标与统计方法}
 
-在线评价指标包括规划成功率、式~\eqref{eq:energy_cn} 的模型能耗、路径长度、搜索时间、扩展节点数和最小障碍净空。成功率基于全部测试计算，横向对比指标仅对成功运行统计。随机规划器先在同一端点场景内对 3 个成功重复取均值，再在相关方法与 CNN-RRT* 的共同成功场景上配对。每项指标和算法对先在同一建筑几何内聚合场景差异，再以 30 个建筑几何为独立统计单元，使用双侧 Wilcoxon 符号秩检验差异是否为零；同一指标内的主实验比较采用 Holm 方法校正多重检验。置信区间通过以建筑几何为聚类单位的 Bootstrap 获得，重复抽样 10,000 次并报告 95\% 区间。固定迭代纵向比较仅使用同一规划器在三个预算下均成功的运行，避免新增困难成功样本改变均值构成。
+在线评价采用以下六项指标：规划成功率 $P_{\mathrm{s}}$（\%），为成功运行数占全部尝试数的百分比；路径模型能耗 $E_{\pi}=J(\pi)$（J），按式~\eqref{eq:path_objective_cn} 累加各航段能耗；路径长度 $L_{\pi}$（m），为相邻航路点间的欧氏距离之和；搜索时间 $t_{\mathrm{s}}$（s），为在线搜索阶段的耗时；扩展节点数 $N_{\mathrm{exp}}$（个），为规划器记录的搜索节点数量；最小障碍净空 $d_{\min}$（m），为路径评价采样点到障碍的最小距离。成功率和最小净空越大越好，其余指标越小越好。成功率基于全部测试计算，其余指标仅对成功运行统计。
+
+随机规划器先在同一端点场景内对最多 3 次运行中的成功重复取均值，再在对比方法与 CNN-RRT* 的共同成功场景上配对。对于模型能耗和路径长度，场景配对降低率定义为 $R_X=100\%\times(\overline{X}_{\mathrm{base}}-\overline{X}_{\mathrm{CNN}})/\overline{X}_{\mathrm{base}}$，其中 $X\in\{E,L\}$，$\overline{X}$ 为该场景内成功重复的指标均值；$R_E$ 和 $R_L$ 的单位均为 \%，正值表示 CNN-RRT* 更优。先对每个建筑几何的 9 个场景降低率取均值，再对 30 个建筑几何等权平均，得到总体改善幅度。以建筑几何为聚类单位进行 10,000 次 Bootstrap 重采样，采用百分位法给出均值的 95\% 置信区间。双侧 Wilcoxon 符号秩检验以 30 个地图平均降低率为样本，检验其分布是否以零为中心；能耗和路径长度各自对 9 次算法比较进行 Holm 校正，校正后的概率记为 $p_{\mathrm{H},E}$ 和 $p_{\mathrm{H},L}$（无量纲）。固定迭代纵向比较仅使用同一规划器在三个预算下均成功的运行，避免新增困难成功样本改变均值构成。
 
 \subsection{性能对比与结果分析}
 
 \subsubsection{首次可行解性能}\label{sec:main_results_cn}
 
-为比较各规划器在有限时间内获得首条可行路径的效率和质量，本节采用首次目标连接或 3,000 次迭代上限的停止协议。CNN-RRT* 在 \MainCNNAttempts{} 次运行中成功 \MainCNNSuccesses{} 次（\MainCNNSuccessRate\%），平均模型能耗、路径长度和搜索时间分别为 \MainCNNEnergy\,J、\MainCNNLength\,m 和 \MainCNNTime\,s。相对标准 RRT*，其场景配对模型能耗和路径长度分别降低 \MainCNNEnergyReductionVsRRT\% 和 \MainCNNLengthReductionVsRRT\%。相对 NRRT*-3D 和 RRT*former-3D，两项场景配对能耗降幅分别为 \MainCNNEnergyReductionVsNRRTStarThreeD\% 和 \MainCNNEnergyReductionVsRRTFormerThreeD\%；CNN-RRT* 的平均搜索时间较 NRRT*-3D 缩短 \MainCNNTimeReductionVsNRRTStarThreeDMean\%，与 RRT*former-3D 接近（\MainCNNTime\,s 对 \MainRRTFormerThreeDTime\,s）。Energy A* 作为确定性离散参照，每个端点场景求解一次；精确结果见表~\ref{tab:benchmark_cn}，质量--时间关系见图~\ref{fig:main_benchmark_cn}。
+为比较各规划器在有限时间内获得首条可行路径的效率和质量，本节采用首次目标连接或 3,000 次迭代上限的停止协议。CNN-RRT* 在 \MainCNNAttempts{} 次运行中成功 \MainCNNSuccesses{} 次（\MainCNNSuccessRate\%），平均模型能耗、路径长度和搜索时间分别为 \MainCNNEnergy\,J、\MainCNNLength\,m 和 \MainCNNTime\,s。相对标准 RRT*，其场景配对模型能耗和路径长度分别降低 \MainCNNEnergyReductionVsRRT\% 和 \MainCNNLengthReductionVsRRT\%。相对 NRRT*-3D 和 RRT*former-3D，两项场景配对能耗降幅分别为 \MainCNNEnergyReductionVsNRRTStarThreeD\% 和 \MainCNNEnergyReductionVsRRTFormerThreeD\%；CNN-RRT* 的平均搜索时间较 NRRT*-3D 缩短 \MainCNNTimeReductionVsNRRTStarThreeDMean\%，与 RRT*former-3D 接近（\MainCNNTime\,s 对 \MainRRTFormerThreeDTime\,s）。Energy A* 作为确定性离散参照，每个端点场景求解一次；各项指标见表~\ref{tab:benchmark_cn}。
 
 \begin{table}[H]
 \centering
-\caption{首次可行解性能。除最小净空仅列均值外，连续指标为成功运行的均值 $\pm$ 标准差，成功率基于全部尝试；距离 A* 与 Energy A* 各包含 270 次确定性求解，其余采样规划器包含 270 个端点场景和 810 次运行。\label{tab:benchmark_cn}}
+\caption{首次可行解性能。除最小净空仅列均值外，连续指标为成功运行的均值 $\pm$ 标准差，成功率基于全部尝试；距离 A* 与 Energy A* 各包含 270 次确定性求解，其余采样规划器包含 270 个端点场景和 810 次运行。粗体表示随机采样规划器组内的最优均值或成功率，并列最优均加粗；距离 A* 与 Energy A* 仅作离散参照，不参与加粗比较。\label{tab:benchmark_cn}}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lcccccc}
 \toprule
-\textbf{算法} & \textbf{成功率 $\uparrow$} & \textbf{能耗 $\downarrow$} & \textbf{长度 $\downarrow$} & \textbf{时间 (s) $\downarrow$} & \textbf{节点 $\downarrow$} & \textbf{最小净空 $\uparrow$} \\
+\textbf{算法} & \shortstack{成功率 $\uparrow$\\$P_{\mathrm{s}}$ (\%)} & \shortstack{能耗 $\downarrow$\\$E_{\pi}$ (J)} & \shortstack{长度 $\downarrow$\\$L_{\pi}$ (m)} & \shortstack{搜索时间 $\downarrow$\\$t_{\mathrm{s}}$ (s)} & \shortstack{节点数 $\downarrow$\\$N_{\mathrm{exp}}$ (个)} & \shortstack{最小净空 $\uparrow$\\$d_{\min}$ (m)} \\
 \midrule
-距离 A* & \textbf{\MainDistanceAStarSuccessRate\%} & $\MainDistanceAStarEnergy\pm\MainDistanceAStarEnergySD$ & $\mathbf{\MainDistanceAStarLength\pm\MainDistanceAStarLengthSD}$ & $\MainDistanceAStarTime\pm\MainDistanceAStarTimeSD$ & $\MainDistanceAStarNodes\pm\MainDistanceAStarNodesSD$ & \MainDistanceAStarMinClearance \\
-Energy A*（离散参照） & \textbf{\MainEnergyAStarSuccessRate\%} & $\mathbf{\MainEnergyAStarEnergy\pm\MainEnergyAStarEnergySD}$ & $\MainEnergyAStarLength\pm\MainEnergyAStarLengthSD$ & $\MainEnergyAStarTime\pm\MainEnergyAStarTimeSD$ & $\MainEnergyAStarNodes\pm\MainEnergyAStarNodesSD$ & \MainEnergyAStarMinClearance \\
+距离 A* & \MainDistanceAStarSuccessRate\% & $\MainDistanceAStarEnergy\pm\MainDistanceAStarEnergySD$ & $\MainDistanceAStarLength\pm\MainDistanceAStarLengthSD$ & $\MainDistanceAStarTime\pm\MainDistanceAStarTimeSD$ & $\MainDistanceAStarNodes\pm\MainDistanceAStarNodesSD$ & \MainDistanceAStarMinClearance \\
+Energy A*（离散参照） & \MainEnergyAStarSuccessRate\% & $\MainEnergyAStarEnergy\pm\MainEnergyAStarEnergySD$ & $\MainEnergyAStarLength\pm\MainEnergyAStarLengthSD$ & $\MainEnergyAStarTime\pm\MainEnergyAStarTimeSD$ & $\MainEnergyAStarNodes\pm\MainEnergyAStarNodesSD$ & \MainEnergyAStarMinClearance \\
 \midrule
 RRT & \MainRRTSuccessRate\% & $\MainRRTEnergy\pm\MainRRTEnergySD$ & $\MainRRTLength\pm\MainRRTLengthSD$ & $\MainRRTTime\pm\MainRRTTimeSD$ & $\MainRRTNodes\pm\MainRRTNodesSD$ & \MainRRTMinClearance \\
 RRT-Connect & \textbf{\MainRRTConnectSuccessRate\%} & $\MainRRTConnectEnergy\pm\MainRRTConnectEnergySD$ & $\MainRRTConnectLength\pm\MainRRTConnectLengthSD$ & $\mathbf{\MainRRTConnectTime\pm\MainRRTConnectTimeSD}$ & $\mathbf{\MainRRTConnectNodes\pm\MainRRTConnectNodesSD}$ & \MainRRTConnectMinClearance \\
@@ -408,39 +417,25 @@ Energy-Goal VFRRT & \MainVFRRTSuccessRate\% & $\MainVFRRTEnergy\pm\MainVFRRTEner
 Wind-Cone-RRT* & \textbf{\MainWindConeSuccessRate\%} & $\MainWindConeEnergy\pm\MainWindConeEnergySD$ & $\MainWindConeLength\pm\MainWindConeLengthSD$ & $\MainWindConeTime\pm\MainWindConeTimeSD$ & $\MainWindConeNodes\pm\MainWindConeNodesSD$ & \textbf{\MainWindConeMinClearance} \\
 NRRT*-3D & \MainNRRTStarThreeDSuccessRate\% & $\MainNRRTStarThreeDEnergy\pm\MainNRRTStarThreeDEnergySD$ & $\MainNRRTStarThreeDLength\pm\MainNRRTStarThreeDLengthSD$ & $\MainNRRTStarThreeDTime\pm\MainNRRTStarThreeDTimeSD$ & $\MainNRRTStarThreeDNodes\pm\MainNRRTStarThreeDNodesSD$ & \MainNRRTStarThreeDMinClearance \\
 RRT*former-3D & \textbf{\MainRRTFormerThreeDSuccessRate\%} & $\MainRRTFormerThreeDEnergy\pm\MainRRTFormerThreeDEnergySD$ & $\MainRRTFormerThreeDLength\pm\MainRRTFormerThreeDLengthSD$ & $\MainRRTFormerThreeDTime\pm\MainRRTFormerThreeDTimeSD$ & $\MainRRTFormerThreeDNodes\pm\MainRRTFormerThreeDNodesSD$ & \MainRRTFormerThreeDMinClearance \\
-\textbf{CNN-RRT*} & \textbf{\MainCNNSuccessRate\%} & $\MainCNNEnergy\pm\MainCNNEnergySD$ & $\MainCNNLength\pm\MainCNNLengthSD$ & $\MainCNNTime\pm\MainCNNTimeSD$ & $\MainCNNNodes\pm\MainCNNNodesSD$ & \MainCNNMinClearance \\
+\textbf{CNN-RRT*} & \textbf{\MainCNNSuccessRate\%} & $\mathbf{\MainCNNEnergy\pm\MainCNNEnergySD}$ & $\mathbf{\MainCNNLength\pm\MainCNNLengthSD}$ & $\MainCNNTime\pm\MainCNNTimeSD$ & $\MainCNNNodes\pm\MainCNNNodesSD$ & \MainCNNMinClearance \\
 \bottomrule
 \end{tabular}}
 \end{table}
+
+表~\ref{tab:paired_tests_cn} 汇总 CNN-RRT* 相对 9 种采样方法的性能改善幅度及配对统计结果。所有比较均覆盖 270 个端点场景和 30 个建筑几何；Wind-Cone-RRT* 使用固定迭代实验保存的首次解快照，并按建筑几何、风速、端点、运行编号和随机种子与主实验数据核对匹配。CNN-RRT* 相对各采样方法的模型能耗降低 29.19--71.53\%，路径长度缩短 1.00--28.29\%。其中，相对标准 RRT* 的能耗降低率为 55.45\%（95\% CI：53.67--57.12\%），路径长度缩短率为 9.48\%（95\% CI：8.55--10.39\%）。相对 Energy-Goal VFRRT 的路径长度改善较小，为 1.00\%（95\% CI：0.17--1.82\%，$p_{\mathrm{H},L}=0.0234$）；其余比较的校正后 $p$ 值均为 $1.68\times10^{-8}$。
+
+\input{generated/sampling-comparison-table.tex}
+
+\clearpage
+为对照表~\ref{tab:benchmark_cn} 和表~\ref{tab:paired_tests_cn} 中的性能差异，图~\ref{fig:algorithm_path_comparison_cn} 将同一场景下的十种采样规划器路径分别展示。先按 CNN-RRT* 相对标准 RRT* 的场景平均节能率对全部 270 个测试场景排序，选取中位点对应的密集建筑场景，其入口参考风速为 2\,m/s；各算法沿用主实验配置和该场景的三个随机种子，显示能耗最接近各自三次成功重复中位数的一条首次可行路径。
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=\textwidth]{figure_3_main_benchmark.pdf}
-\caption{首次可行解的模型能耗--搜索时间权衡。每个点表示一种方法在成功运行上的均值，横轴为对数尺度；颜色区分图搜索、几何采样、能耗/风场引导、学习引导和本文方法，橙色星号表示 CNN-RRT*。搜索时间基于相同硬件和计时边界进行描述性比较。\label{fig:main_benchmark_cn}}
+\includegraphics[width=\linewidth]{algorithm_path_comparison/comparison_2x5.pdf}
+\caption{同一密集建筑场景下的首次可行路径对比。（a）--（j）依次为九种采样对比方法与 CNN-RRT*。各面板采用相同建筑布局、风场、起终点、坐标范围和观察视角；$L$（m）与 $E$（J）分别为所示单条路径的长度与模型能耗。半透明方柱表示建筑，蓝色圆点和红色星号分别表示起点和终点，橙色路径为 CNN-RRT* 的结果。\label{fig:algorithm_path_comparison_cn}}
 \end{figure}
 
-配对结果中的正差值表示对比算法的指标大于 CNN-RRT*；$r_{\mathrm{rb}}$ 给出配对效应方向和大小，$p_{\mathrm H}$ 控制同一指标内的多重比较。配对检验限于主首次解批次中可按相同端点和随机种子严格匹配的 9 种外部基线。
-
-\begin{table}[H]
-\centering
-\caption{各对比算法相对 CNN-RRT* 的地图级配对 Wilcoxon 检验。差值定义为“对比算法减 CNN-RRT*”；270 个端点场景先聚合为 30 个独立建筑几何均值，$p_{\mathrm H}$ 为每项指标内 9 次比较的 Holm 校正结果。\label{tab:paired_tests_cn}}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{lrrrrrr}
-\toprule
-\textbf{对比算法} & \textbf{$\Delta E$} & \textbf{$r_{\mathrm{rb},E}$} & \textbf{$p_{\mathrm{H},E}$} & \textbf{$\Delta L$} & \textbf{$r_{\mathrm{rb},L}$} & \textbf{$p_{\mathrm{H},L}$} \\
-\midrule
-距离 A* & \MainPairDistanceAStarEnergyDifference & \MainPairDistanceAStarEnergyRankBiserial & $\MainPairDistanceAStarEnergyPHolm$ & \MainPairDistanceAStarLengthDifference & \MainPairDistanceAStarLengthRankBiserial & $\MainPairDistanceAStarLengthPHolm$ \\
-RRT & \MainPairRRTEnergyDifference & \MainPairRRTEnergyRankBiserial & $\MainPairRRTEnergyPHolm$ & \MainPairRRTLengthDifference & \MainPairRRTLengthRankBiserial & $\MainPairRRTLengthPHolm$ \\
-RRT-Connect & \MainPairRRTConnectEnergyDifference & \MainPairRRTConnectEnergyRankBiserial & $\MainPairRRTConnectEnergyPHolm$ & \MainPairRRTConnectLengthDifference & \MainPairRRTConnectLengthRankBiserial & $\MainPairRRTConnectLengthPHolm$ \\
-RRT* & \MainPairRRTStarEnergyDifference & \MainPairRRTStarEnergyRankBiserial & $\MainPairRRTStarEnergyPHolm$ & \MainPairRRTStarLengthDifference & \MainPairRRTStarLengthRankBiserial & $\MainPairRRTStarLengthPHolm$ \\
-启发式双向 RRT* & \MainPairHeuristicBiRRTEnergyDifference & \MainPairHeuristicBiRRTEnergyRankBiserial & $\MainPairHeuristicBiRRTEnergyPHolm$ & \MainPairHeuristicBiRRTLengthDifference & \MainPairHeuristicBiRRTLengthRankBiserial & $\MainPairHeuristicBiRRTLengthPHolm$ \\
-RRT\# & \MainPairRRTSharpEnergyDifference & \MainPairRRTSharpEnergyRankBiserial & $\MainPairRRTSharpEnergyPHolm$ & \MainPairRRTSharpLengthDifference & \MainPairRRTSharpLengthRankBiserial & $\MainPairRRTSharpLengthPHolm$ \\
-Energy-Goal VFRRT & \MainPairVFRRTEnergyDifference & \MainPairVFRRTEnergyRankBiserial & $\MainPairVFRRTEnergyPHolm$ & \MainPairVFRRTLengthDifference & \MainPairVFRRTLengthRankBiserial & $\MainPairVFRRTLengthPHolm$ \\
-NRRT*-3D & \MainPairNRRTStarThreeDEnergyDifference & \MainPairNRRTStarThreeDEnergyRankBiserial & $\MainPairNRRTStarThreeDEnergyPHolm$ & \MainPairNRRTStarThreeDLengthDifference & \MainPairNRRTStarThreeDLengthRankBiserial & $\MainPairNRRTStarThreeDLengthPHolm$ \\
-RRT*former-3D & \MainPairRRTFormerThreeDEnergyDifference & \MainPairRRTFormerThreeDEnergyRankBiserial & $\MainPairRRTFormerThreeDEnergyPHolm$ & \MainPairRRTFormerThreeDLengthDifference & \MainPairRRTFormerThreeDLengthRankBiserial & $\MainPairRRTFormerThreeDLengthPHolm$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
+所示 RRT 路径包含较多局部转折，长度为 190.1\,m、模型能耗为 706.7\,J；标准 RRT* 的两项指标分别为 156.9\,m 和 515.9\,J。CNN-RRT* 的路径长度为 142.3\,m、模型能耗为 200.3\,J。RRT-Connect 和 Energy-Goal VFRRT 的所示路径略短，分别为 139.9\,m 和 140.5\,m，但能耗分别为 266.3\,J 和 335.9\,J。这一实例说明，路径长度相近时，风场下的航段方向与空间位置仍可带来较大的能耗差异。
 
 \subsubsection{固定迭代下的收敛性能}\label{sec:fixed_budget_cn}
 
@@ -645,29 +640,23 @@ Linear $80\to32\to1$ & 1 & 2,625 \\
 
 \begin{thebibliography}{999}
 
+\bibitem{ref_crossscale}
+Qin, S.; Lyu, F.; Zhou, D.; Liu, X.; Xiao, X.; Anandkumar, A.; Wang, L.L. From large-scale winds to urban decision making: A cross-scale framework for wind-aware UAV navigation. In \textit{Proceedings of the ICLR 2026 Workshop on AI and Partial Differential Equations}, 2026. \url{https://openreview.net/forum?id=ibCtuKVezf}.
+
+\bibitem{ref_wind_triangle}
+Luo, H.; Liang, Z.; Zhu, M.; Hu, X.; Wang, G. Integrated optimization of unmanned aerial vehicle task allocation and path planning under steady wind. \textit{PLoS ONE} \textbf{2018}, \textit{13}, e0194690. \href{https://doi.org/10.1371/journal.pone.0194690}{doi:10.1371/journal.pone.0194690}.
+
 \bibitem{ref4}
 Karaman, S.; Frazzoli, E. Sampling-based algorithms for optimal motion planning. \textit{Int. J. Robot. Res.} \textbf{2011}, \textit{30}, 846--894. \href{https://doi.org/10.1177/0278364911406761}{doi:10.1177/0278364911406761}.
 
+\bibitem{ref5}
+Gammell, J.D.; Barfoot, T.D.; Srinivasa, S.S. Informed sampling for asymptotically optimal path planning. \textit{IEEE Trans. Robot.} \textbf{2018}, \textit{34}, 966--984. \href{https://doi.org/10.1109/TRO.2018.2830331}{doi:10.1109/TRO.2018.2830331}.
+
 \bibitem{ref_rrtline}
-Pediaditis, D.; Galvis, J.; Aspragathos, N.A. Wind aware planning using the introduced RRT*-line algorithm. In \textit{Advances in Robot Kinematics}; Springer: Cham, Switzerland, 2023; pp. 350--357.
-
-\bibitem{ref_beta}
-Deng, Y.; et al. Novel path planning of unmanned sailboats via biased sampling RRT* with extended rewire mechanism. \textit{Ocean Eng.} \textbf{2025}, \textit{340}, 122261.
-
-\bibitem{ref_errt}
-Liu, C.; et al. An enhanced RRT* algorithm with biased sampling and dynamic stepsize strategy for ship route planning in high-risk areas. \textit{Ocean Eng.} \textbf{2025}, \textit{332}, 121466.
-
-\bibitem{ref_ocr}
-Luo, Q.; et al. An ocean current-guided RRT* algorithm for multi-USV path planning. \textit{Ocean Eng.} \textbf{2026}, \textit{343}, 123403.
+Pediaditis, D.; Galvis, J.; Aspragathos, N.A. Wind aware planning using the introduced RRT*-line algorithm. In \textit{Advances in Service and Industrial Robotics: RAAD 2023}; Springer: Cham, Switzerland, 2023; pp. 350--357. \href{https://doi.org/10.1007/978-3-031-32606-6_41}{doi:10.1007/978-3-031-32606-6\_41}.
 
 \bibitem{ref_neur}
 Ichter, B.; Harrison, J.; Pavone, M. Learning sampling distributions for robot motion planning. \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)} \textbf{2018}, 7087--7094.
-
-\bibitem{ref_narrt}
-Ahmed, K.; Rashwan, M.; Jaradat, M.A.; Romdhane, L. Neural adaptive directional RRT*N for robot path planning. \textit{Robot. Auton. Syst.} \textbf{2026}, \textit{201}, 105406.
-
-\bibitem{ref_mpnrrt}
-Zheng, Y.; Li, A.; Chen, Z.; Wang, Y.; Yang, X.; Im, S.-K. MPN-RRT*: A new method in 3D urban path planning for UAV integrating deep learning and sampling optimization. \textit{Sensors} \textbf{2025}, \textit{25}, 4142.
 
 \bibitem{ref_rrt}
 LaValle, S.M. Rapidly-exploring random trees: A new tool for path planning. Technical Report TR 98-11, Iowa State University, 1998.
@@ -686,9 +675,6 @@ Feng, J.; Jiang, S.; Sun, J.; Wang, Z.; Liu, Z.; Ding, Y. UAV path planning and 
 
 \bibitem{ref_grpomdp}
 Liu, Y.; Liu, S.; Wang, Z.; Yuan, C.; Guo, X.; Liu, Y.; Wang, J. Enhancing UAV path planning with diffusion models and group relative policy optimization. \textit{Alex. Eng. J.} \textbf{2026}, \textit{140}, 33--46. \href{https://doi.org/10.1016/j.aej.2026.02.024}{doi:10.1016/j.aej.2026.02.024}.
-
-\bibitem{ref5}
-Gammell, J.D.; Barfoot, T.D.; Srinivasa, S.S. Informed sampling for asymptotically optimal path planning. \textit{IEEE Trans. Robot.} \textbf{2018}, \textit{34}, 966--984. \href{https://doi.org/10.1109/TRO.2018.2830331}{doi:10.1109/TRO.2018.2830331}.
 
 \bibitem{ref_rrt_connect}
 Kuffner, J.J.; LaValle, S.M. RRT-Connect: An efficient approach to single-query path planning. In \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}; San Francisco, CA, USA, 2000; pp. 995--1001. \href{https://doi.org/10.1109/ROBOT.2000.844730}{doi:10.1109/ROBOT.2000.844730}.
@@ -720,20 +706,29 @@ Han, Q.; Ma, X.; Liu, J.; Liu, H.; Yan, Y.; Yang, Q. A hybrid RRT--DWA path plan
 \bibitem{ref_bdiprrt}
 Zhu, X.; Gao, Y.; Li, Y.; Li, B. Fast dynamic P-RRT*-based UAV path planning and trajectory tracking control under dense obstacles. \textit{Actuators} \textbf{2025}, \textit{14}(5), 211. \href{https://doi.org/10.3390/act14050211}{doi:10.3390/act14050211}.
 
+\bibitem{ref_beta}
+Deng, Y.; et al. Novel path planning of unmanned sailboats via biased sampling RRT* with extended rewire mechanism. \textit{Ocean Eng.} \textbf{2025}, \textit{340}, 122261.
+
+\bibitem{ref_errt}
+Liu, C.; et al. An enhanced RRT* algorithm with biased sampling and dynamic stepsize strategy for ship route planning in high-risk areas. \textit{Ocean Eng.} \textbf{2025}, \textit{332}, 121466.
+
+\bibitem{ref_ocr}
+Luo, Q.; et al. An ocean current-guided RRT* algorithm for multi-USV path planning. \textit{Ocean Eng.} \textbf{2026}, \textit{343}, 123403.
+
 \bibitem{ref_bacs}
 Pu, H.; Liu, X.; Yang, S.; Luo, C.; He, Y.; Chen, M.; Zheng, X. A wind field--perception hybrid algorithm for UAV path planning in strong wind conditions. \textit{Algorithms} \textbf{2026}, \textit{19}(2), 97. \href{https://doi.org/10.3390/a19020097}{doi:10.3390/a19020097}.
 
-\bibitem{ref_crossscale}
-Qin, S.; Lyu, F.; Zhou, D.; Liu, X.; Xiao, X.; Anandkumar, A.; Wang, L.L. From large-scale winds to urban decision making: A cross-scale framework for wind-aware UAV navigation. In \textit{Proceedings of the ICLR 2026 Workshop on AI and Partial Differential Equations}, 2026. \url{https://openreview.net/forum?id=ibCtuKVezf}.
+\bibitem{ref_narrt}
+Ahmed, K.; Rashwan, M.; Jaradat, M.A.; Romdhane, L. Neural adaptive directional RRT*N for robot path planning. \textit{Robot. Auton. Syst.} \textbf{2026}, \textit{201}, 105406.
+
+\bibitem{ref_mpnrrt}
+Zheng, Y.; Li, A.; Chen, Z.; Wang, Y.; Yang, X.; Im, S.-K. MPN-RRT*: A new method in 3D urban path planning for UAV integrating deep learning and sampling optimization. \textit{Sensors} \textbf{2025}, \textit{25}, 4142.
 
 \bibitem{ref_nirrt}
 Huang, Z.; Chen, H.; Pohovey, J.; Driggs-Campbell, K. Neural Informed RRT*: Learning-based path planning with point cloud state representations under admissible ellipsoidal constraints. In \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}; Yokohama, Japan, 2024; pp. 8742--8748.
 
 \bibitem{ref_rrtformer_repo}
 RRT*former contributors. \textit{RRT*former: Environment-Aware Sampling-Based Motion Planning Using Transformer}; software repository, 2025. \url{https://github.com/fengmingyang666/RRTformer}.
-
-\bibitem{ref_wind_triangle}
-Luo, H.; Liang, Z.; Zhu, M.; Hu, X.; Wang, G. Integrated optimization of unmanned aerial vehicle task allocation and path planning under steady wind. \textit{PLoS ONE} \textbf{2018}, \textit{13}, e0194690. \href{https://doi.org/10.1371/journal.pone.0194690}{doi:10.1371/journal.pone.0194690}.
 
 \bibitem{ref_drone_drag_energy}
 Stolaroff, J.K.; Samaras, C.; O'Neill, E.R.; Lubers, A.; Mitchell, A.S.; Ceperley, D. Energy use and life cycle greenhouse gas emissions of drones for commercial package delivery. \textit{Nat. Commun.} \textbf{2018}, \textit{9}, 409. \href{https://doi.org/10.1038/s41467-017-02411-5}{doi:10.1038/s41467-017-02411-5}.

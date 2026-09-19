@@ -1,0 +1,91 @@
+{
+  "checks": {
+    "five_total_pages": true,
+    "references_only_on_page_five": true,
+    "conclusion_on_page_four": true,
+    "letter_paper": true,
+    "no_overfull_boxes": true,
+    "no_unresolved_references": true,
+    "two_figures": true,
+    "two_tables": true,
+    "four_equations": true,
+    "all_fonts_embedded": true,
+    "no_type3_fonts": true,
+    "links_have_no_visible_border": true,
+    "eight_article_number_labels": true,
+    "submission_copy_identical": true,
+    "twenty_citations_all_defined": true,
+    "bibliography_in_first_citation_order": true,
+    "citations_from_original_or_verified_supplement": true,
+    "long_manuscript_matches_authorized_terminology_revision": true,
+    "supplied_template_and_styles_unchanged": true,
+    "abstract_100_to_150_words": true,
+    "text_within_template_area": true,
+    "figure_text_at_least_9pt": true
+  },
+  "abstract_words": 129,
+  "pages": [
+    {
+      "page": 1,
+      "text_bounds_pt": [
+        54.42498016357422,
+        98.15686798095703,
+        559.0007934570312,
+        724.1515502929688
+      ]
+    },
+    {
+      "page": 2,
+      "text_bounds_pt": [
+        54.42497253417969,
+        78.59587097167969,
+        559.0078125,
+        723.541015625
+      ]
+    },
+    {
+      "page": 3,
+      "text_bounds_pt": [
+        54.42499923706055,
+        80.91182708740234,
+        558.9909057617188,
+        723.5408935546875
+      ]
+    },
+    {
+      "page": 4,
+      "text_bounds_pt": [
+        54.42499923706055,
+        74.40742492675781,
+        558.9880981445312,
+        723.541015625
+      ]
+    },
+    {
+      "page": 5,
+      "text_bounds_pt": [
+        54.425010681152344,
+        74.31652069091797,
+        558.9880981445312,
+        680.4839477539062
+      ]
+    }
+  ],
+  "figures": {
+    "f1-embedded": {
+      "width_mm": 178,
+      "minimum_text_pt": 9.0337837757025
+    },
+    "convergence": {
+      "width_mm": 86,
+      "minimum_text_pt": 9.199999877279119
+    }
+  },
+  "underfull_boxes": 12,
+  "pdf_sha256": "cd09ca8d5176cc6e74e969752b5681e4d9a1be3cd7ad6550b566a88f8025eeb3",
+  "limitations": [
+    "Local checks do not replace conference PDF validation.",
+    "Mathematical subscripts follow the supplied LaTeX font sizes.",
+    "All 20 entries audited: 19 DOI records and one workshop paper. See baseline-citations-2026-09-16.md and the earlier reference audit for evidence and adaptation limits."
+  ]
+}

@@ -59,11 +59,17 @@ def replay():
    pd.DataFrame(records).to_csv(cache,index=False)
    print('  success=',record['success'],'E=',record.get('energy'),'L=',record.get('length'),flush=True)
 
-def draw(compact_only=False):
+def draw(compact_only=False, language='zh'):
  import matplotlib
  matplotlib.use('Agg')
  import matplotlib.pyplot as plt
  from matplotlib.lines import Line2D
+ if language not in {'zh', 'en'}:
+  raise ValueError('language must be zh or en')
+ output = OUT / 'en' if language == 'en' else OUT
+ labels = dict(LABELS)
+ if language == 'en':
+  labels['heuristic_bidirectional_rrt_star'] = 'Heuristic Bi-RRT*'
  plt.rcParams.update({'font.family':'sans-serif','font.sans-serif':['Arial','Microsoft YaHei'],
   'font.size':9,'pdf.fonttype':42,'svg.fonttype':'none','axes.unicode_minus':False})
  meta=json.loads((DATA/'metadata.json').read_text(encoding='utf-8'))
@@ -77,8 +83,9 @@ def draw(compact_only=False):
   assert np.allclose(path[0],meta['start']) and np.allclose(path[-1],meta['goal'])
   assert np.isclose(np.linalg.norm(np.diff(path,axis=0),axis=1).sum(),row.length)
   selected.append(row)
- OUT.mkdir(parents=True,exist_ok=True)
- pd.DataFrame(selected).to_csv(DATA/'selected_paths.csv',index=False)
+ output.mkdir(parents=True,exist_ok=True)
+ if language == 'zh':
+  pd.DataFrame(selected).to_csv(DATA/'selected_paths.csv',index=False)
  buildings=json.loads(Path(meta['geometry']).read_text())['buildings']
  def panel(ax,row,i):
   ax.set_facecolor('none')
@@ -97,13 +104,13 @@ def draw(compact_only=False):
    a.set_ticks([0,50,100]); a.pane.set_facecolor((.97,.98,.99,1))
    a._axinfo['grid'].update(color='#D9DEE4',linewidth=.5)
   ax.tick_params(labelsize=7,pad=0)
-  ax.set_title(f'({chr(97+i)}) {LABELS[row.planner]}',fontsize=11,fontweight='bold',pad=20,fontfamily='Microsoft YaHei')
+  ax.set_title(f'({chr(97+i)}) {labels[row.planner]}',fontsize=11,fontweight='bold',pad=20,fontfamily='Arial' if language == 'en' else 'Microsoft YaHei')
   ax.text2D(.5,1.015,f'L = {row.length:.1f} m    E = {row.energy:.1f} J',transform=ax.transAxes,
    ha='center',fontsize=9,color='#334155')
  def save(fig,stem,dpi=600):
-  fig.savefig(OUT/(stem+'.pdf'),facecolor='white')
-  fig.savefig(OUT/(stem+'.svg'),facecolor='white')
-  fig.savefig(OUT/(stem+'.png'),dpi=dpi,facecolor='white')
+  fig.savefig(output/(stem+'.pdf'),facecolor='white')
+  fig.savefig(output/(stem+'.svg'),facecolor='white')
+  fig.savefig(output/(stem+'.png'),dpi=dpi,facecolor='white')
   plt.close(fig)
  for i,row in ([] if compact_only else enumerate(selected)):
   fig=plt.figure(figsize=(4.1,4.0)); ax=fig.add_subplot(111,projection='3d')
@@ -118,7 +125,8 @@ def draw(compact_only=False):
    Line2D([],[],color='#C44E52',marker='*',linestyle='',label='Goal')],
    loc='lower center',ncol=2,frameon=False,bbox_to_anchor=(.5,0))
   save(fig,stem)
- (OUT/'caption-zh.txt').write_text('同一测试场景下的首次可行路径对比。场景按 CNN-RRT* 相对标准 RRT* 的场景平均节能率中位点选择；各算法显示三次成功重复中能耗最接近中位数的路径，L 和 E 分别表示所示路径长度与模型能耗。半透明方柱为建筑，蓝色圆点和红色星号为起点和终点。各面板采用相同坐标范围与视角。该图展示单场景路径形态，总体性能见统计表。',encoding='utf-8')
+ if language == 'zh':
+  (output/'caption-zh.txt').write_text('同一测试场景下的首次可行路径对比。场景按 CNN-RRT* 相对标准 RRT* 的场景平均节能率中位点选择；各算法显示三次成功重复中能耗最接近中位数的路径，L 和 E 分别表示所示路径长度与模型能耗。半透明方柱为建筑，蓝色圆点和红色星号为起点和终点。各面板采用相同坐标范围与视角。该图展示单场景路径形态，总体性能见统计表。',encoding='utf-8')
  print(pd.DataFrame(selected)[['planner','seed','energy','length']].to_string(index=False),flush=True)
 
 if __name__=='__main__':

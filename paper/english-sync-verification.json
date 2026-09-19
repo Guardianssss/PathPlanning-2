@@ -1,0 +1,35 @@
+{
+  "labels": {
+    "count": 65,
+    "match": true
+  },
+  "citations": {
+    "count": 41,
+    "match": true
+  },
+  "bibliography_entries": {
+    "count": 36,
+    "match": true
+  },
+  "result_macros": {
+    "count": 338,
+    "match": true
+  },
+  "display_math": {
+    "count": 14,
+    "match": true
+  },
+  "bibliography_verbatim": true,
+  "main_table_numeric_cells": true,
+  "paired_table_numeric_rows": {
+    "count": 9,
+    "match": true
+  },
+  "no_chinese_text": true,
+  "cross_reference_targets": true,
+  "figure_files_exist": true,
+  "source_sha256": "39084515536a8d482276abdb9fa6e21d3bd398c0d70f4e810c5722a99cebde9f",
+  "pdf_pages": 24,
+  "compilation": "three successful pdfLaTeX passes; no unresolved references or overfull/underfull boxes",
+  "english_sha256": "2474242d689bafd5d1314265e84525bf9101eacd9e54057263f8a5de35cce9f9"
+}

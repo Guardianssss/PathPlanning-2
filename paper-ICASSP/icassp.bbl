@@ -1,0 +1,146 @@
+\begin{thebibliography}{10}
+
+\bibitem{ref_crossscale}
+S.~Qin, F.~Lyu, D.~Zhou, X.~Liu, X.~Xiao, A.~Anandkumar, and L.~L. Wang,
+\newblock ``From large-scale winds to urban decision making: A cross-scale
+  framework for wind-aware {UAV} navigation,''
+\newblock in {\em Proc. ICLR Workshop on AI and Partial Differential
+  Equations}, 2026,
+\newblock [Online]. Available:
+  \url{https://openreview.net/forum?id=ibCtuKVezf}.
+
+\bibitem{ref_wind_triangle}
+H.~Luo, Z.~Liang, M.~Zhu, X.~Hu, and G.~Wang,
+\newblock ``Integrated optimization of unmanned aerial vehicle task allocation
+  and path planning under steady wind,''
+\newblock {\em PLoS ONE}, vol. 13, no. 3, 2018,
+\newblock Art. no. e0194690.
+
+\bibitem{ref4}
+S.~Karaman and E.~Frazzoli,
+\newblock ``Sampling-based algorithms for optimal motion planning,''
+\newblock {\em Int. J. Robot. Res.}, vol. 30, no. 7, pp. 846--894, 2011.
+
+\bibitem{ref5}
+J.~D. Gammell, T.~D. Barfoot, and S.~S. Srinivasa,
+\newblock ``Informed sampling for asymptotically optimal path planning,''
+\newblock {\em IEEE Trans. Robot.}, vol. 34, no. 4, pp. 966--984, 2018.
+
+\bibitem{ref_biapf}
+Y.~Huang, H.~Li, Y.~Dai, G.~Lu, and M.~Duan,
+\newblock ``A {3D} path planning algorithm for {UAVs} based on an improved
+  artificial potential field and bidirectional {RRT*},''
+\newblock {\em Drones}, vol. 8, no. 12, 2024,
+\newblock Art. no. 760.
+
+\bibitem{ref_fcrrt}
+Y.~Guo, X.~Liu, X.~Liu, Y.~Yang, and W.~Zhang,
+\newblock ``{FC-RRT*}: An improved path planning algorithm for {UAV} in {3D}
+  complex environment,''
+\newblock {\em ISPRS Int. J. Geo-Inf.}, vol. 11, no. 2, 2022,
+\newblock Art. no. 112.
+
+\bibitem{ref_rrtline}
+D.~Pediaditis, J.~Galvis, and N.~A. Aspragathos,
+\newblock ``Wind aware planning using the introduced {RRT*}-line algorithm,''
+  in \emph{Advances in Service and Industrial Robotics: RAAD 2023}, T.
+  Petri\v{c}, A. Ude, and L. \v{Z}lajpah, Eds. Cham, Switzerland: Springer,
+  2023,
+\newblock pp. 350--357.
+
+\bibitem{ref_ocr}
+Q.~Luo, X.~Wang, X.~Yan, F.~Zhang, E.~Fan, and X.~Zhou,
+\newblock ``An ocean current-guided {RRT*} algorithm for multi-{USV} path
+  planning,''
+\newblock {\em Ocean Eng.}, vol. 343, 2026,
+\newblock Art. no. 123403.
+
+\bibitem{ref_bacs}
+H.~Pu, X.~Liu, S.~Yang, C.~Luo, Y.~He, M.~Chen, and X.~Zheng,
+\newblock ``A wind field--perception hybrid algorithm for {UAV} path planning
+  in strong wind conditions,''
+\newblock {\em Algorithms}, vol. 19, no. 2, 2026,
+\newblock Art. no. 97.
+
+\bibitem{ref_neur}
+B.~Ichter, J.~Harrison, and M.~Pavone,
+\newblock ``Learning sampling distributions for robot motion planning,''
+\newblock in {\em Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}, 2018, pp.
+  7087--7094.
+
+\bibitem{ref_mpnrrt}
+Y.~Zheng, A.~Li, Z.~Chen, Y.~Wang, X.~Yang, and S.-K. Im,
+\newblock ``{MPN-RRT*}: A new method in {3D} urban path planning for {UAV}
+  integrating deep learning and sampling optimization,''
+\newblock {\em Sensors}, vol. 25, no. 13, 2025,
+\newblock Art. no. 4142.
+
+\bibitem{ref_nirrt}
+Z.~Huang, H.~Chen, J.~Pohovey, and K.~Driggs-Campbell,
+\newblock ``Neural informed {RRT*}: Learning-based path planning with point
+  cloud state representations under admissible ellipsoidal constraints,''
+\newblock in {\em Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}, Yokohama, Japan,
+  2024, pp. 8742--8748.
+
+\bibitem{ref_rrtformer}
+M.~Feng, S.~Li, and X.~Yin,
+\newblock ``{RRT*former}: Environment-aware sampling-based motion planning
+  using {Transformer},''
+\newblock in {\em Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst. (IROS)},
+  Hangzhou, China, 2025, pp. 12681--12688.
+
+\bibitem{ref_drone_drag_energy}
+J.~K. Stolaroff, C.~Samaras, E.~R. O'Neill, A.~Lubers, A.~S. Mitchell, and
+  D.~Ceperley,
+\newblock ``Energy use and life cycle greenhouse gas emissions of drones for
+  commercial package delivery,''
+\newblock {\em Nat. Commun.}, vol. 9, no. 1, 2018,
+\newblock Art. no. 409.
+
+\bibitem{ref_climb_energy}
+Y.~Qi, H.~Jiang, G.~Huang, L.~Yang, F.~Wang, and Y.~Xu,
+\newblock ``Multi-{UAV} path planning considering multiple energy consumptions
+  via an improved bee foraging learning particle swarm optimization
+  algorithm,''
+\newblock {\em Sci. Rep.}, vol. 15, no. 1, 2025,
+\newblock Art. no. 14755.
+
+\bibitem{ref_fixedwing_energy}
+Y.~Zeng and R.~Zhang,
+\newblock ``Energy-efficient {UAV} communication with trajectory
+  optimization,''
+\newblock {\em IEEE Trans. Wireless Commun.}, vol. 16, no. 6, pp. 3747--3760,
+  2017.
+
+\bibitem{ref_astar}
+P.~E. Hart, N.~J. Nilsson, and B.~Raphael,
+\newblock ``A formal basis for the heuristic determination of minimum cost
+  paths,''
+\newblock {\em IEEE Trans. Syst. Sci. Cybern.}, vol. SSC-4, no. 2, pp.
+  100--107, 1968.
+
+\bibitem{ref_rrt}
+S.~M. LaValle,
+\newblock ``Rapidly-exploring random trees: A new tool for path planning,''
+\newblock Tech. {R}ep. TR 98-11, Iowa State University, 1998.
+
+\bibitem{ref_rrt_connect}
+J.~J. Kuffner and S.~M. LaValle,
+\newblock ``{RRT-Connect}: An efficient approach to single-query path
+  planning,''
+\newblock in {\em Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}, San Francisco,
+  CA, USA, 2000, pp. 995--1001.
+
+\bibitem{ref_vfrrt}
+I.~Ko, B.~Kim, and F.~C. Park,
+\newblock ``Randomized path planning on vector fields,''
+\newblock {\em Int. J. Robot. Res.}, vol. 33, no. 13, pp. 1664--1682, 2014.
+
+\bibitem{ref_rrt_sharp}
+O.~Arslan and P.~Tsiotras,
+\newblock ``Use of relaxation methods in sampling-based algorithms for optimal
+  motion planning,''
+\newblock in {\em Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}, Karlsruhe,
+  Germany, 2013, pp. 2421--2428.
+
+\end{thebibliography}

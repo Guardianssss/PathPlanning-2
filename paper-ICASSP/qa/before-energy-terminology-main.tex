@@ -1,0 +1,763 @@
+% English manuscript synchronized from paper-zh.tex.
+\documentclass[journal,article,submit,pdftex,moreauthors]{Definitions/mdpi}
+\usepackage{algorithm2e}
+\usepackage{float}
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.85}
+\makeatletter
+\setlength{\@fptop}{0pt}
+\makeatother
+\graphicspath{{figures/generated/}}
+% Shared numerical results; the filename does not indicate the macro language.
+\input{generated/results-zh.tex}
+\firstpage{1}
+\pubvolume{1}
+\issuenum{1}
+\articlenumber{1}
+\pubyear{2026}
+\copyrightyear{2026}
+\datereceived{}
+\daterevised{}
+\dateaccepted{}
+\datepublished{}
+\Title{CNN-Guided Wind-Aware RRT* for Three-Dimensional UAV Path Planning}
+\newcommand{\orcidauthorA}{0009-0008-7416-1401}
+\Author{Delong Gao $^{1}$\orcidA{} and Erdong Yuan $^{1,}$*}
+\AuthorNames{Delong Gao and Erdong Yuan}
+\address{$^{1}$ \quad School of Computer Science and Technology, Xinjiang University, Urumqi, Xinjiang, China; mrgao200@gmail.com (D.G.)}
+\corres{Correspondence: Erdong Yuan.}
+\abstract{Urban low-altitude delivery, inspection, and emergency missions require safe, low-energy UAV routes to be planned rapidly in complex building-induced wind fields. Sampling-based planning is widely used because random exploration can efficiently search complex three-dimensional spaces. Conventional sampling methods expend many expansions in low-value regions, reducing search efficiency under limited budgets. Existing learning-guided methods mainly predict sampling regions from obstacle distributions and cannot capture directional flight-energy differences caused by local winds. Moreover, finite extension steps create a spatial mismatch between predicted high-value regions and actual tree growth, weakening the guidance. We propose a wind-aware CNN-RRT* path planner to address these issues. First, a goal-conditioned local 3D CNN jointly encodes obstacle clearance, three-dimensional wind velocity, and goal-relative position. It fuses candidate-center features with neighborhood context and learns a spatial prior from energy-based A* teacher paths to prioritize candidate samples. Second, a frontier-anchored multiscale expansion mechanism generates candidates around current tree leaves, reducing the spatial mismatch between guidance and actual expansion. Stagnation-triggered exploration fallback, directed energy-based parent selection, and rewiring coordinate learned guidance with cumulative path-energy optimization. In first-solution experiments on Fluent CFD test environments, CNN-RRT* reduces scenario-paired surrogate energy by \MainCNNEnergyReductionVsRRT\% and \MainCNNEnergyReductionVsRRTFormerThreeD\% relative to the baseline and state-of-the-art comparator, respectively. Path length decreases by \MainCNNLengthReductionVsRRT\% and approximately 6.1\%, respectively. Under the tested urban CFD conditions and surrogate energy evaluation, the method obtains shorter, lower-energy feasible paths with lower planning-time overhead.}
+\keyword{UAV path planning; RRT*; computational fluid dynamics; wind awareness; energy model; three-dimensional convolutional neural network}
+\begin{document}
+\setlength{\headheight}{20pt}
+
+\section{Introduction}\label{sec:intro}
+
+Obstacle distributions and local airflow jointly influence UAV route selection among buildings. Wakes, acceleration corridors, and wind shear produce different flight-energy costs along paths of similar geometric length. Shortening a path therefore does not necessarily reduce its energy consumption~\cite{ref_crossscale,ref_wind_triangle}. For low-altitude delivery, inspection, and emergency missions, planners must rapidly avoid obstacles while identifying favorable flight corridors and incorporating wind-induced energy differences into search.
+
+RRT* progressively improves path quality through incremental expansion, parent selection, and rewiring~\cite{ref4}. Its finite-time performance depends strongly on sample locations~\cite{ref5}. Existing approaches improve sampling efficiency by restricting search regions through heuristics~\cite{ref5} or incorporating wind information into path search and evaluation~\cite{ref_rrtline}. Learning-guided methods predict candidate regions from expert paths and environmental features, prioritizing locations likely to support high-quality paths~\cite{ref_neur}. Applying these methods to urban wind fields requires connecting candidate evaluation to the energy objective and addressing the spatial mismatch between predictions and actual tree expansion.
+
+Geometric traversability alone does not capture a candidate location's value for low-energy search. Flight cost within a corridor depends on obstacles and clearance as well as the local wind vector and travel direction~\cite{ref_wind_triangle,ref_rrtline}. Sampling preferences based solely on geometry cannot readily distinguish energy differences within traversable regions. Candidate evaluation must therefore incorporate three-dimensional wind and goal conditions to prioritize locations favorable for low-energy routes.
+
+A high candidate score does not necessarily lead to a favorable actual extension. RRT* converts a sample into a new tree node through a finite extension step~\cite{ref4}. When a candidate lies far from the tree, the new node remains near the tree along the candidate direction. Its surrounding obstacles and winds may differ from those at the evaluated location. This spatial mismatch weakens the influence of learned scores on tree growth. Directed edge-cost differences arising from alternative parents further affect total path energy. Candidate generation must therefore adapt to the tree's current growth region and coordinate with connection decisions based on cumulative energy.
+
+We propose a wind-aware CNN-RRT* planner to address these issues. A goal-conditioned local 3D CNN identifies low-energy regions by jointly encoding obstacle geometry, spatial clearance, three-dimensional wind velocity, and goal-relative position. It fuses candidate-center features, neighborhood context, and goal conditions. Supervision from energy-based A* teacher paths provides a spatial prior for online candidate ranking.
+To reduce the mismatch between candidate evaluation and actual extension, current tree leaves serve as frontier anchors for local, intermediate, and long-range candidate generation. The candidate distribution consequently evolves with tree growth. Candidates undergo batched CNN ranking, finite-step projection, and collision checking before entering a reuse queue. Their expansion origins are recomputed against the latest tree when they are used. Directed energy-based parent selection and rewiring subsequently optimize node connections, translating the candidate-location prior into improvements in cumulative path energy.
+
+The main contributions are as follows:
+
+\begin{enumerate}
+\item A goal-conditioned local 3D CNN evaluates candidates by jointly encoding obstacle geometry, spatial clearance, and three-dimensional wind. Fusing candidate-center features, neighborhood context, and goal conditions allows it to learn a spatial prior from energy-based A* teacher paths. This prior provides candidate priorities for low-energy path search in complex building-induced wind fields.
+\item A frontier-anchored multiscale learning-guided expansion mechanism connects candidate evaluation with actual tree growth through batched ranking, finite-step projection, and feasibility filtering. Candidate-queue reuse, global exploration fallback during stagnation, directed energy-based parent selection, and rewiring coordinate learned guidance with cumulative path-energy optimization.
+\item Quantitative evaluation uses Fluent CFD datasets with sparse, normal, and dense building layouts. Compared with standard RRT$^*$, the proposed method reduces scenario-paired modeled energy and path length by 55.5\% and 9.5\%, respectively. Compared with the advanced learning-guided RRT$^*$former-3D comparator, the reductions are 36.6\% and 6.1\%, respectively. These results demonstrate its path-planning performance in complex building-induced wind fields.
+\end{enumerate}
+
+
+
+
+\section{Related Work}\label{sec:related}
+
+\subsection{Path-Planning Methods}
+
+Path planning searches for a collision-free connection between start and goal under environmental constraints. Path quality is evaluated using distance, time, energy, risk, or related metrics. Based on state-space representation and search mechanism, existing methods can be grouped into graph-search, sampling-based, and intelligent or learning-based approaches. These groups emphasize systematic discrete-state search, incremental continuous-space exploration, and search priors obtained through optimization or data, respectively.
+
+Graph-search methods first discretize free space into a grid or graph and then expand nodes using cumulative costs and heuristics. Dijkstra and A* provide explicit, reproducible search procedures and can obtain optimal paths on a given discrete graph under the appropriate conditions. Modified edge weights allow distance, risk, or energy to enter a common cumulative cost. Grid resolution determines state-space size and path-representation accuracy. In three dimensions, finer resolution increases node counts, adjacency edges, and memory requirements, while discrete paths often require subsequent smoothing or continuous refinement. We therefore use graph search primarily for discrete references and teacher signals, while retaining sampling-based planning as the online continuous-space search framework.
+
+Sampling-based methods progressively construct search trees or roadmaps from random samples without fully discretizing the continuous space beforehand. RRT rapidly expands into unexplored regions, whereas RRT* improves path quality through neighborhood-based parent selection and rewiring~\cite{ref4,ref_rrt}. These methods directly connect continuous states and incorporate collision, kinematic, or cost constraints into local extensions. They are consequently suitable for high-dimensional spaces and complex obstacles. Finite-budget performance depends closely on the sampling distribution. Uniform sampling preserves broad exploration opportunities but also spends expansions in regions weakly associated with high-quality paths.
+
+Intelligent and learning-based methods use swarm optimization, evolutionary computation, neural networks, or reinforcement learning to optimize waypoints, estimate path regions, or generate expansion strategies. Particle swarm optimization and differential evolution readily accommodate multi-objective fitness functions. Their performance in complex three-dimensional environments depends closely on population size, iteration count, and parameter settings~\cite{ref_mscpso,ref_pade}. Neural networks and reinforcement learning extract nonlinear relationships among obstacles, winds, and task conditions, providing richer online priors than fixed heuristics~\cite{ref_neur,ref_pqn}. Recent studies integrate Mamba and dual-channel attention into path planning and flight control under wind disturbances. Others combine diffusion models with group relative policy optimization to diversify action exploration in dynamic environments~\cite{ref_mamba,ref_grpomdp}. Applying these approaches also requires attention to training data, environmental adaptability, and output feasibility.
+
+The three groups are complementary. Graph search supplies discrete references or teacher paths, intelligent or learning modules provide candidate-region priors, and sampling-based planners perform continuous-space expansion and constraint checking. Our task concerns continuous urban space shaped jointly by building obstacles and three-dimensional wind. It requires executable paths with low cumulative surrogate energy within limited time. Sampling-based methods handle irregular free space with modest state-modeling overhead and preserve online validation and local reconnection capabilities. These properties make them suitable as the principal framework here, compared with fully discrete search or direct optimization of entire paths.
+
+\subsection{Sampling-Based Path-Planning Methods}
+
+RRT rapidly builds a feasible tree using free-space sampling, nearest-neighbor search, and finite-step expansion, emphasizing an early connection between start and goal~\cite{ref_rrt}. RRT* adds neighborhood search, low-cost parent selection, and rewiring. New nodes connect through lower-cost parents and improve existing branches, yielding asymptotic optimality~\cite{ref4}. This property describes convergence with sufficiently many iterations. Sampling efficiency remains critical under finite budgets when three-dimensional obstacles coexist with direction-dependent costs. Subsequent RRT* improvements therefore follow four related directions: restricting sampling regions, improving extension feasibility, incorporating environmental costs, and exploiting learned priors.
+
+Improvements to sampling regions and expansion strategies reduce geometrically low-value exploration. After finding an initial path, Informed RRT* restricts sampling to an ellipsoid determined by the start, goal, and current solution cost~\cite{ref5}. Goal bias, bidirectional growth, artificial potential fields, collision feedback, and adaptive steps promote expansion toward goals, narrow passages, or traversable regions~\cite{ref_rrt_connect,ref_biapf,ref_abq,ref_abirrt,ref_rgorrt}. These methods usually require no offline training and can improve search efficiency in particular geometric environments. Their preferences primarily depend on goal distance, obstacle repulsion, or manually specified parameters. Appropriate guidance strength balances local search efficiency with exploration of alternative corridors.
+
+UAV-oriented improvements further incorporate motion constraints and environmental costs into tree expansion. FC-RRT* includes threat, turning, and climb factors in path evaluation. DC-RRT* and Dubins-RRT* account for heading, curvature, or turning radius during expansion~\cite{ref_fcrrt,ref_dcrrt,ref_dubinsrrt}. RRT--DWA combines global tree search with local dynamic obstacle avoidance. Dynamic P-RRT* combines bidirectional informed sampling with trajectory-tracking control to improve planning efficiency and execution continuity amid complex obstacles~\cite{ref_rrtdwa,ref_bdiprrt}. RRT*-line, BetaSample RRT*, ERRT*, and OCRRT* adapt edge evaluation or sampling directions using winds, probability biases, dynamic steps, or local flow directions~\cite{ref_rrtline,ref_beta,ref_errt,ref_ocr}. Wind-aware BA--CS balances global exploration and local exploitation by adjusting population proportions~\cite{ref_bacs}. A cross-scale framework predicts local winds from large-scale inflow and urban geometry using a 3D neural operator, then optimizes energy-aware trajectories~\cite{ref_crossscale}. These developments extend planning beyond geometric shortest paths toward executable, multi-objective, environmentally informed routes. Further coordination among tree-frontier candidate generation, finite-step executable expansion, and directed cumulative-energy optimization remains valuable.
+
+Learning-guided methods estimate promising path regions, candidate locations, or extension directions from expert paths or search experience. Neural RRT* learns expert sampling distributions, NA-RRT*N adapts sampling directions or scales, and MPN-RRT* combines deep models with three-dimensional sampling optimization~\cite{ref_neur,ref_narrt,ref_mpnrrt}. Our NRRT*-3D baseline adapts NIRRT* point-cloud path-region prediction to three-dimensional urban environments. This approach identifies potential path regions using point-cloud representations and admissible ellipsoidal sampling constraints, reducing unguided global sampling. Finite-step mapping can further connect its predictions to the current tree~\cite{ref_nirrt}. RRT*former-3D uses a Transformer to encode occupancy, tree nodes, and goal conditions, allowing guidance to incorporate more tree-state information~\cite{ref_rrtformer_repo}. Its learned output primarily adjusts sampling preferences. Wind-related spatial priors, geometric feasibility checks, and directed cumulative-energy optimization remain coordinated through the planning process. These baselines demonstrate the value of environmental representation and tree-state modeling. They also motivate tighter connections between predicted candidates and executable extensions, and between local scores and cumulative path cost.
+
+Three interdependent issues remain: spatial differences between distant or global predictions and finite-step tree growth; guidance versus alternative-corridor exploration; and candidate-location scores versus directed cumulative-energy objectives. We improve RRT* through candidate generation, learned ranking, and planner-based decisions. Multiscale candidates are anchored to the current tree frontier and ranked by a goal-conditioned local 3D CNN. Finite-step projection and collision checking establish geometric feasibility, while parent selection and neighborhood rewiring use cumulative surrogate energy. Candidate reuse controls inference overhead, and independent global sampling and stagnation fallback preserve exploration outside learned guidance. The network thus proposes candidates relevant to the current tree, while RRT* performs executable expansion and path optimization. Environmental priors, executable extensions, and path-cost optimization have distinct roles.
+
+\section{Problem Formulation}\label{sec:problem_formulation}
+
+We study three-dimensional UAV path planning with known building obstacles and a steady CFD wind field. The objective is a collision-free feasible path with low cumulative energy within a specified search budget. This section defines the environment, feasible paths, wind-aware edge cost, and optimization objective.
+
+\subsection{Environment Representation and Feasible Paths}\label{sec:environment}
+
+Following the continuous-space formulation of sampling-based optimal motion planning~\cite{ref4}, we define planning in a three-dimensional workspace $\mathcal X\subset\mathbb R^3$. Occupied voxels and their safety inflation form obstacle space $\mathcal X_{\mathrm{obs}}$, with free space $\mathcal X_{\mathrm{free}}=\mathcal X\setminus\mathcal X_{\mathrm{obs}}$. RRT* nodes and piecewise-linear edges occupy continuous space. Occupancy, CFD wind, and distance fields are defined on the discrete grid $\mathcal G=\{0,\ldots,N_x-1\}\times\{0,\ldots,N_y-1\}\times\{0,\ldots,N_z-1\}$. The occupancy and wind mappings are $O:\mathcal G\rightarrow\{0,1\}$ and $\mathbf W:\mathcal G\rightarrow\mathbb R^3$, respectively. The grid uses 1\,m voxels. A mapping $\Phi:\mathcal X\rightarrow\mathcal G$ converts continuous coordinates to their containing voxels for occupancy and wind queries.
+
+Given start $q_s\in\mathcal X_{\mathrm{free}}$, goal $q_g\in\mathcal X_{\mathrm{free}}$, and sampling budget $B$, a path is a waypoint sequence $\pi=(q_0,q_1,\ldots,q_K)$ connected by straight segments. Let $\operatorname{CollisionFree}(q_i,q_j)$ denote the predicate that segment $[q_i,q_j]$ is collision-free according to the inflated occupancy grid. The feasible paths connecting the endpoints are
+
+\begin{equation}\label{eq:feasible_path_set}
+\Pi_{\mathrm{free}}(q_s,q_g)=
+\left\{\pi:\ q_0=q_s,\ q_K=q_g,\quad
+\operatorname{CollisionFree}(q_k,q_{k+1}),\ \forall k=0,\ldots,K-1\right\}.
+\end{equation}
+
+Planning uses a three-dimensional kinematic representation comprising piecewise-straight routes. Gusts, wind-estimation uncertainty, attitude dynamics, speed and acceleration constraints, minimum turning radius, and closed-loop tracking can be incorporated during subsequent trajectory generation and control.
+
+\subsection{Wind-Aware Surrogate Energy Edge Cost}\label{sec:energy_cost}
+
+We use a surrogate energy edge cost comprising drag work and climbing potential energy to distinguish tailwind, headwind, crosswind, and climb effects. For a nonzero edge from $\mathbf p_1$ to $\mathbf p_2$, let $\mathbf d=\mathbf p_2-\mathbf p_1$, $L=\|\mathbf d\|$, and $\hat{\mathbf u}=\mathbf d/L$. Wind vectors are queried from containing voxels at 1\,m intervals along the edge and averaged arithmetically to obtain $\bar{\mathbf w}$. Along-track and crosswind components are
+
+\begin{align}
+w_\parallel &= \bar{\mathbf w}\cdot\hat{\mathbf u},
+\label{eq:wind_decomp}\\
+\mathbf w_\perp &= \bar{\mathbf w}-w_\parallel\hat{\mathbf u},
+\label{eq:crosswind_vector}\\
+w_\perp &= \|\mathbf w_\perp\|.
+\label{eq:crosswind_magnitude}
+\end{align}
+
+Airspeed, ground velocity, and wind satisfy $\mathbf v_g=\mathbf v_a+\bar{\mathbf w}$~\cite{ref_wind_triangle}. Setting the along-track airspeed component to $V_c=10\,\text{m/s}$ and compensating crosswind with $-\mathbf w_\perp$ gives
+
+\begin{align}
+\mathbf v_a &= V_c\hat{\mathbf u}-\mathbf w_\perp,
+\label{eq:wind_triangle}\\
+\mathbf v_g &= (V_c+w_\parallel)\hat{\mathbf u}.
+\label{eq:ground_velocity}
+\end{align}
+
+Thus, $V_a=\sqrt{V_c^2+w_\perp^2}$ and the raw along-track ground speed is $v_g^{\mathrm{raw}}=V_c+w_\parallel$. For numerical stability, the model uses $v_g=\max(2.5\,\text{m/s},v_g^{\mathrm{raw}})$ to avoid a zero or negative flight-time denominator. This treatment supports relative path evaluation within the tested wind-speed range. Stronger headwinds would require additional dynamic reachability constraints to determine edge flyability.
+
+For fixed reference area $A$ and drag coefficient $C_D$, aerodynamic drag is $D=\rho C_D A V_a^2/2$~\cite{ref_drone_drag_energy}. The propulsion-power surrogate is
+
+\begin{equation}\label{eq:drag_power}
+P_{\mathrm{drag}}=\frac{D V_a}{\eta_p}
+=\frac{\rho C_D A}{2\eta_p}V_a^3
+=\kappa V_a^3.
+\end{equation}
+
+Quadratic drag and power-to-energy conversion are used in UAV energy analysis~\cite{ref_drone_drag_energy}. Fixed-wing level-flight models likewise include a parasitic-drag term proportional to $V_a^3$, although complete models include induced power and other components~\cite{ref_fixedwing_energy}. We multiply the power surrogate computed from edge-averaged wind by $L/v_g$. A conservative climb term charges ascent without recovering potential energy during descent~\cite{ref_climb_energy}, yielding
+
+\begin{equation}\label{eq:energy}
+E(\mathbf p_1,\mathbf p_2)
+=\kappa V_a^3\frac{L}{v_g}
++\frac{mg}{\eta_{\mathrm{climb}}}\max(z_2-z_1,0).
+\end{equation}
+
+For a zero-length edge, define $E(\mathbf p,\mathbf p)=0$. Reversing flight changes along-track wind and climb height, so generally $E(\mathbf p_1,\mathbf p_2)\neq E(\mathbf p_2,\mathbf p_1)$. Parent selection and rewiring therefore evaluate edge costs in their respective directions.
+
+We use $\rho=1.225\,\text{kg/m}^3$, $C_D=0.30$, $A=0.04\,\text{m}^2$, $\eta_p=0.60$, $m=1\,\text{kg}$, $g=9.80665\,\text{m/s}^2$, and $\eta_{\mathrm{climb}}=0.80$, giving $\kappa=0.01225$. Values of $\rho$ and $g$ follow the ISO standard-atmosphere sea-level reference~\cite{ref_iso_atmosphere}. All subsequent ``modeled energy'' values in J denote this surrogate rather than absolute battery consumption. The energy-based A* teacher and online RRT* parent selection, rewiring, and goal connection share the same edge-cost implementation.
+
+\subsection{Path Optimization Objective}\label{sec:path_optimization}
+
+Using an additive path-cost formulation~\cite{ref4}, the directed edge energies in Equation~\eqref{eq:energy} are accumulated along a feasible path:
+
+\begin{equation}\label{eq:path_objective}
+J(\pi)=\sum_{k=0}^{K-1}E(q_k,q_{k+1}).
+\end{equation}
+
+Minimizing cumulative modeled energy gives the planning problem
+
+\begin{equation}\label{eq:path_optimum}
+\pi^*=\operatorname*{arg\,min}_{\pi\in\Pi_{\mathrm{free}}(q_s,q_g)}J(\pi).
+\end{equation}
+
+A stochastic sampling planner seeks a feasible approximation to $\pi^*$ within a finite budget. Let $\Pi_B\subseteq\Pi_{\mathrm{free}}(q_s,q_g)$ contain the feasible paths discovered within budget $B$. When this set is nonempty, the fixed-iteration policy returns
+
+\begin{equation}\label{eq:budget_solution}
+\hat{\pi}_B=\operatorname*{arg\,min}_{\pi\in\Pi_B}J(\pi).
+\end{equation}
+
+If $\Pi_B=\varnothing$, planning fails. The first-solution policy returns the current path when $\Pi_B$ first becomes nonempty. Thus, $\pi^*$ denotes the ideal optimum in the problem definition, whereas $\hat{\pi}_B$ is the best path discovered within the finite budget.
+
+\section{Method}\label{sec:method}\label{sec:framework}
+
+CNN-RRT* comprises candidate evaluation and learning-guided expansion, as outlined in Figure~\ref{fig:pipeline}. Section~\ref{sec:offline_ranker} develops a goal-conditioned local 3D CNN supervised by energy-based A* teacher paths. Section~\ref{sec:online_planner} generates multiscale candidates around the current tree frontier, converts scores into executable extensions through projection and filtering, and optimizes directed energy-based connections. The two modules share the energy model while performing candidate prioritization and cumulative path-cost optimization, respectively.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/Figure1.png}
+\caption{Overall offline--online framework of CNN-RRT*.\label{fig:pipeline}}
+\end{figure}
+
+\subsection{Wind-Aware Candidate Evaluation Network}\label{sec:offline_ranker}
+
+The candidate evaluation network takes local spatial and wind features together with goal conditions and outputs a spatial-prior score for ranking. This section describes the local representation, center--context fusion network, supervision, and training objective.
+
+\subsubsection{Goal-Conditioned Local Feature Representation}
+
+For candidate position $q$, the extractor maps continuous coordinates to the containing voxel and crops a centered $12\times9\times9\times9$ patch from cached feature volumes. Out-of-bounds regions are zero-padded. Table~\ref{tab:features} lists the channels. Here, $D(q)$ is the Euclidean distance to the nearest obstacle or inflated voxel, $\mathbf r_g=q_g-q$, $D_{\mathcal X}$ is the workspace diagonal, and $V_{\mathrm{ref}}=15\,\text{m/s}$. Channels 7--9 are relative offsets normalized by each axis range, rather than a unit goal-direction vector. Only channel 6 uses the unit goal direction when $\|\mathbf r_g\|>10^{-6}$; it is zero at the goal.
+
+\begin{table}[H]
+\centering
+\caption{The 12 channels of the goal-conditioned three-dimensional feature volume.\label{tab:features}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{cll}
+\toprule
+\textbf{No.} & \textbf{Channel} & \textbf{Normalization or definition} \\
+\midrule
+1 & Traversability & $\mathbb{1}[q\in\mathcal X_{\mathrm{free}}]$ \\
+2 & Euclidean clearance & $\mathbb{1}_{\mathrm{free}}\operatorname{clip}_{[0,1]}(D(q)/10)$ \\
+3--5 & 3D wind velocity & $\operatorname{clip}_{[-1,1]}(W_{x,y,z}(q)/V_{\mathrm{ref}})$ \\
+6 & Wind--goal alignment & $\operatorname{clip}_{[-1,1]}(\mathbf W(q)^\top\mathbf r_g/(V_{\mathrm{ref}}\|\mathbf r_g\|))$ \\
+7--9 & Goal-relative offset & $(x_g-x)/(N_x-1),(y_g-y)/(N_y-1),(z_g-z)/(N_z-1)$ \\
+10 & Goal distance & $\operatorname{clip}_{[0,1]}(\|\mathbf r_g\|/D_{\mathcal X})$ \\
+11 & Relative altitude & $z/(N_z-1)$ \\
+12 & Boundary-aware clearance & $\operatorname{clip}_{[0,1]}(\min\{z,N_z-1-z,D(q)\}/10)$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+The spatial branch uses channels 1--6 and 11--12 as an $8\times9\times9\times9$ environmental tensor. The goal branch reads channels 7--10 at the patch center to form a four-dimensional goal-condition vector. These four channels derive from the same global goal relationship throughout the local patch. Center-only extraction avoids treating nearly repeated goal conditions as spatial texture. The network learns a candidate-location prior. The online tree handles directed-edge information, including the prospective parent, incoming direction, parent cumulative cost, and tree state, separating ranking from path decisions.
+
+\subsubsection{Center--Context Fusion Network}
+
+The spatial branch of 3D PatchCNN contains four $3\times3\times3$ convolutional layers. The second layer uses stride 2 to map the $9^3$ feature space to a $5^3$ grid with a unique center. Each layer uses GroupNorm and GELU. The final output supplies a 32-dimensional center feature and a 32-dimensional global-average context feature. A $4\to16$ encoder processes the goal conditions. Concatenating the three features produces an 80-dimensional representation, which an $80\to32\to1$ scoring head maps to a logit. The network has 84,193 trainable parameters; layer dimensions are listed in Appendix Table~\ref{tab:network}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/Figure2.png}
+\caption{Goal-conditioned center--context 3D PatchCNN. The spatial branch processes channels 1--6 and 11--12, while the goal branch reads channels 7--10 at the candidate center. Concatenated center features, global context, and goal conditions produce a teacher-path-membership logit.\label{fig:model_architecture}}
+\end{figure}
+
+\subsubsection{Energy-Teacher Supervision and Training Objective}
+
+Energy A* searches for teacher paths using Equation~\eqref{eq:energy} on a directed 26-neighbor graph over grid $\mathcal G$. A diagonal edge is allowed only when all intermediate voxels crossed by the move are traversable, preventing obstacle-corner cutting. At node $q$, the lower-bound heuristic is
+
+\begin{align}
+h(q) &= a_{\min}\|q_g-q\|
+       +\frac{mg}{\eta_{\mathrm{climb}}}\max(0,z_g-z),
+\label{eq:teacher_heuristic}\\
+a_{\min} &= \frac{\kappa V_c^3}
+{\max(V_{\min},V_c+w_{\max})},
+\label{eq:teacher_energy_lower_bound}
+\end{align}
+\par\noindent
+where $V_{\min}=2.5\,\mathrm{m\,s^{-1}}$ is the minimum ground speed used in Equation~\eqref{eq:energy}, and $w_{\max}$ is the maximum speed in the current wind field. The bound assumes zero crosswind and the most favorable along-track wind throughout, preserving admissibility for the remaining surrogate graph cost. Energy A* thus produces an optimal path on the finite directed graph, providing a discrete teacher reference for continuous-space planning.
+
+For each map--endpoint scenario, voxels on the original teacher path are labeled positive, retaining at most 128 per scenario. Negative samples are drawn at a 1:3 positive-to-negative ratio from path neighborhoods, goal-distance-matched locations, strong local headwind or climb regions, and obstacle-adjacent regions. The binary label indicates whether a candidate belongs to the selected teacher path. The network therefore learns a spatial prior near low-surrogate-energy teacher paths, while the online tree computes incoming-edge energy and cumulative path cost. The data pipeline uses a single teacher-optimal path for binary supervision.
+
+Building geometries are split into disjoint training, validation, and test sets before endpoint and local-patch generation. All wind-speed conditions for a geometry belong to the same split. Scenarios are labeled neutral, weak, or strong when teacher energy savings over Distance A* are below 0.5\%, between 0.5\% and 2\%, or at least 2\%, respectively. Training downsampling targets a 25:30:45 quality ratio, while validation and test sets retain their natural distributions.
+
+For sample logit $s_i$ and teacher-path-membership label $y_i$, the training objective is
+
+\begin{equation}\label{eq:training_loss}
+\mathcal L=\mathcal L_{\mathrm{BCE}}+0.2\,\frac{1}{|P|\,|N|}
+\sum_{p\in P}\sum_{n\in N}\operatorname{softplus}\!\left[-(s_p-s_n)\right],
+\end{equation}
+\par\noindent
+where $P$ and $N$ are positive and negative sample sets in the same randomly formed mini-batch. Shards are streamed and shuffled, and a batch may contain multiple scenarios. The second term encourages higher scores for teacher-path members than nonmembers. Binary cross-entropy (BCE) gives $\sigma(s_i)$ the training interpretation of teacher-path-membership probability. Online planning ranks candidates by logits, while the tree independently computes energy. Training uses AdamW with an initial learning rate of $10^{-3}$ and weight decay of $10^{-4}$. Rotation and reflection augmentation consistently transform wind-vector and goal-offset channels. Checkpoints are selected on the natural validation distribution using a composite score combining PR-AUC, within-group Top-1 hit rate, and NDCG with weights 0.4, 0.3, and 0.3.
+
+\subsection{Frontier-Anchored Multiscale Learning-Guided Expansion}\label{sec:online_planner}
+
+Candidate scores influence the tree through frontier-anchored generation, executable expansion, and energy-based connection optimization. Multiple scales control the distribution of requested candidate locations. Actual tree extension always uses a fixed maximum step $\eta=5\,\mathrm{m}$; a request closer than $\eta$ to its nearest node is reached directly.
+
+\subsubsection{Frontier-Anchored Multiscale Sampling}
+
+Within the CNN branch, the frontier set $\mathcal F$ comprises leaf nodes that are not parents of other nodes. These leaves provide a heuristic approximation to the search frontier, supplemented by global sampling and subsequent feasibility checks. For $f_i\in\mathcal F$, let $d_i=\|f_i-q_g\|$ and $d_{\min}=\min_j d_j$. The anchor-selection probability is
+
+\begin{align}
+p_i &= \frac{\exp[-(d_i-d_{\min})/\tau_f]+\epsilon_f}
+{\sum_j\left[\exp[-(d_j-d_{\min})/\tau_f]+\epsilon_f\right]},
+\label{eq:frontier_probability}\\
+\tau_f &= \max(4\eta,1\,\mathrm{m}),
+\label{eq:frontier_temperature}\\
+\epsilon_f &= 0.05,
+\label{eq:frontier_exploration_floor}
+\end{align}
+\par\noindent
+where the maximum extension step is $\eta=5\,\text{m}$, giving $\tau_f=20\,\text{m}$. The additive constant gives every leaf a nonzero selection probability. Subsequent collision checks remove candidates that cannot yield executable extensions.
+
+After selecting anchor $a$, the forward axis is $\mathbf e_1=(q_g-a)/\|q_g-a\|$. Orthogonal lateral and vertical axes $\mathbf e_2$ and $\mathbf e_3$ complete the frame. Candidates follow a goal-oriented anisotropic Gaussian proposal:
+
+\begin{align}
+q &= a+s(\alpha\mathbf e_1+\beta\mathbf e_2+\gamma\mathbf e_3),
+\label{eq:ellipsoid_candidate}\\
+\alpha &\sim \mathcal N(9.75,6.75^2),
+\label{eq:ellipsoid_forward}\\
+\beta &\sim \mathcal N(0,6^2),
+\label{eq:ellipsoid_lateral}\\
+\gamma &\sim \mathcal N(0,4^2),
+\label{eq:ellipsoid_vertical}
+\end{align}
+\par\noindent
+Scales $s\in\{0.75,1.5,3.0\}$ generate 14 local, 8 intermediate, and 4 long-range candidates, respectively. Out-of-bounds coordinates are clipped to the workspace. Four additional global uniform candidates bring the pool to 30. Equation~\eqref{eq:ellipsoid_candidate} defines a Gaussian proposal along three principal axes, rather than uniform sampling inside a bounded ellipsoid. Online planning selects goal, CNN-guided, and independent global uniform sampling with probabilities 5\%, 80\%, and 15\%, respectively. The four global candidates inside the CNN pool compete with local candidates through network ranking. The independent global branch directly supplies sampling requests, preserving exploration outside learned guidance.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{visio/Figure4.pdf}
+\caption{Frontier anchoring and multiscale anisotropic Gaussian candidate generation in the CNN branch.\label{fig:cnn_candidate_sampling}}
+\end{figure}
+
+\subsubsection{Candidate Ranking, Projection Filtering, and Reuse}
+
+The network in Section~\ref{sec:offline_ranker} extracts patches at the 30 original request locations, computes logits, and selects the Top-8. These requests undergo nearest-neighbor search and maximum-step projection, followed by collision checking of the initial edge from the nearest node to each projected point. Valid candidates are filtered using a 5\,m minimum separation between projected locations. Up to six original request locations enter the queue. When the CNN branch is selected again, the planner dequeues a request and recomputes its nearest neighbor and finite-step extension against the updated tree. Frontier anchoring and online Top-8 projection consequently reduce the scoring--execution mismatch associated with distant random candidates. If none of the Top-8 is executable, the queue falls back to one global uniform request.
+
+The planner detects stagnation using the minimum Euclidean goal distance among tree nodes, supplementing exploration when candidate guidance is obstructed. If no improvement of at least $0.5\eta=2.5\,\text{m}$ occurs for 100 consecutive iterations, global sampling increases from 15\% to 30\%. CNN sampling decreases from 80\% to 65\%, while goal sampling remains at 5\%. Goal distance provides a low-cost geometric progress indicator. The mechanism only changes candidate-source probabilities, allowing low-energy detours that temporarily move away from the goal.
+
+\subsubsection{Directed Energy-Based Parent Selection and Rewiring}
+
+After fixed-maximum-step expansion produces $q_{\mathrm{new}}$, the planner selects connections using the directed cost in Equation~\eqref{eq:energy}, reducing cumulative modeled energy from the start. If the initial extension edge is collision-free, it searches the neighborhood using
+
+\begin{align}
+r_n &= \gamma_r\left(\frac{\log n}{n}\right)^{1/3},
+\label{eq:rewire_radius}\\
+\gamma_r &= 50\,\mathrm{m},
+\label{eq:rewire_radius_scale}
+\end{align}
+\par\vspace{0.5\baselineskip}\noindent
+where $n$ is the tree size before adding the new node. The feasible parent set is constructed as
+
+\begin{equation}\label{eq:parent_set}
+\mathcal Q_{\mathrm{parent}}=
+\{q\in\mathcal Q_{\mathrm{near}}\cup\{q_{\mathrm{nearest}}\}:\operatorname{CollisionFree}(q,q_{\mathrm{new}})\},
+\end{equation}
+\par\noindent
+The planner selects $q_{\mathrm{parent}}=\operatorname*{arg\,min}_{q\in\mathcal Q_{\mathrm{parent}}}[g(q)+E(q,q_{\mathrm{new}})]$, assigns its cumulative cost, and inserts $q_{\mathrm{new}}$ into the tree. A neighbor $q$ is rewired only if the connection is collision-free and $g(q_{\mathrm{new}})+E(q_{\mathrm{new}},q)<g(q)$. Descendant cumulative costs are then updated recursively. Collision relations in static geometry are direction-independent, whereas energy costs are directed. Parent selection and rewiring therefore share collision results but separately compute $E(q,q_{\mathrm{new}})$ and $E(q_{\mathrm{new}},q)$. An admissible edge-cost lower bound screens out neighbors that cannot improve the cost. Collision results, edge-averaged winds, and directed edge energies are cached.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{visio/Figure5.pdf}
+\caption{Parent reselection and tree rewiring under the surrogate energy edge cost. (a) Compare $g(q_i)+E(q_i,q_{\mathrm{new}})$ only among neighbors with collision-free connections to $q_{\mathrm{new}}$. (b) Establish a new parent edge only when $q_{\mathrm{new}}\rightarrow q_j$ is collision-free and lowers cumulative cost, then recursively update descendant costs.\label{fig:parent_rewiring}}
+\end{figure}
+
+\subsection*{Overall Algorithm}\label{sec:algorithm}
+
+Algorithm~\ref{alg:cnnrrt} combines candidate evaluation and learning-guided expansion into the online CNN-RRT* procedure. Here, $\operatorname{BuildQueue}(\mathcal T)$ combines frontier-anchored multiscale generation, CNN ranking, projection filtering, and queue insertion. Each iteration obtains a sampling request, performs an executable extension, selects an energy-based parent, rewires neighbors, and updates the goal path.
+
+\begingroup
+\RestyleAlgo{ruled}
+\begin{algorithm}[!htbp]
+\caption{Overall wind-aware CNN-RRT* algorithm}
+\label{alg:cnnrrt}
+\small
+\SetAlgoLined
+\SetKwInOut{Input}{Input}\SetKwInOut{Output}{Output}
+\Input{$q_s,q_g$, map and wind field, budget $B$, stopping policy $\sigma\in\{\mathrm{first},\mathrm{budget}\}$}
+\Output{Discovered collision-free path $\pi$ with the lowest cumulative surrogate energy, or failure}
+Initialize $\mathcal T\leftarrow\{q_s\}$, $\mathcal Q_c\leftarrow\varnothing$, $\pi\leftarrow\varnothing$\;
+\For{$t\leftarrow1$ \KwTo $B$}{
+  Update stagnation status and sample $b\in\{\mathrm{goal},\mathrm{CNN},\mathrm{global}\}$\;
+  \uIf{$b=\mathrm{goal}$}{$q_{\mathrm{req}}\leftarrow q_g$\;}
+  \uElseIf{$b=\mathrm{global}$}{$q_{\mathrm{req}}\leftarrow\operatorname{Uniform}(\mathcal X)$\;}
+  \Else{
+    \If{$\mathcal Q_c=\varnothing$}{$\mathcal Q_c\leftarrow\operatorname{BuildQueue}(\mathcal T)$\;}
+    $q_{\mathrm{req}}\leftarrow\operatorname{PopFront}(\mathcal Q_c)$\;
+  }
+  $q_{\mathrm{nearest}}\leftarrow\operatorname{Nearest}(\mathcal T,q_{\mathrm{req}})$\;
+  $q_{\mathrm{new}}\leftarrow\operatorname{Steer}(q_{\mathrm{nearest}},q_{\mathrm{req}},\eta)$\;
+  \If{$q_{\mathrm{new}}$ is invalid or the initial extension edge is in collision}{Continue to the next iteration\;}
+  $\mathcal Q_{\mathrm{near}}\leftarrow\operatorname{Near}(\mathcal T,q_{\mathrm{new}},r_n)$\;
+  $\mathcal Q_{\mathrm{parent}}\leftarrow\{q\in\mathcal Q_{\mathrm{near}}\cup\{q_{\mathrm{nearest}}\}:\operatorname{CollisionFree}(q,q_{\mathrm{new}})\}$\;
+  \If{$\mathcal Q_{\mathrm{parent}}=\varnothing$}{Continue to the next iteration\;}
+  $q_{\mathrm{parent}}\leftarrow\operatorname*{arg\,min}_{q\in\mathcal Q_{\mathrm{parent}}}[g(q)+E(q,q_{\mathrm{new}})]$\;
+  Add $q_{\mathrm{new}}$ to $\mathcal T$ with parent $q_{\mathrm{parent}}$\;
+  Rewire collision-free neighbors whose cumulative costs decrease\;
+  \If{$q_{\mathrm{new}}$ can connect to the goal with a lower cumulative goal cost}{
+    Update path $\pi$; \If{$\sigma=\mathrm{first}$}{\Return{$\pi$}\;}
+  }
+}
+\Return{$\pi$ if nonempty, otherwise failure}\;
+\end{algorithm}
+\endgroup
+
+$\operatorname{BuildQueue}(\mathcal T)$ is called only when the CNN branch is selected and the candidate queue is empty. It generates frontier-anchored multiscale candidates, performs CNN ranking, finite-step projection, and collision filtering, and falls back to a global uniform sample if needed. A nonempty queue directly reuses existing candidates. The first-solution policy returns after the first feasible goal connection. The fixed-iteration policy continues updating the best path until budget $B$ is exhausted.
+
+\section{Experiments and Results}\label{sec:experiments}
+
+\subsection{Experimental Setup}\label{sec:experiment_setup}
+
+\subsubsection{Environment and Planner Configuration}
+
+Experiments ran on Windows 11 with an Intel Core i5-9300H processor, 16\,GB RAM, and an NVIDIA GeForce GTX 1650. The software environment comprised Python 3.12.13, PyTorch 2.5.1, CUDA 12.4, and FAISS 1.13.2. Online planning and CNN inference both ran on the CPU.
+
+All continuous-space planners used a maximum extension step of 5\,m and a goal-sampling probability of 0.05. First-solution experiments stopped at the first collision-free goal connection, with a limit of 3,000 iterations. Component ablations and sampling-ratio sensitivity experiments also stopped at the first solution, with a failure limit of 600 iterations. Fixed-iteration experiments enforced budgets of 300, 600, or 1,000 iterations.
+
+All stochastic planners shared test geometries, CFD fields, endpoints, maximum step, collision checker, and random-seed sequences. Each configuration used three seeds per endpoint scenario. Deterministic graph-search methods ran once per scenario. Regardless of whether a planner internally optimized Euclidean length or surrogate energy, every successful path was reevaluated using Equation~\eqref{eq:energy} to ensure consistent metrics.
+
+\subsubsection{Comparators}
+
+Geometric baselines included Distance A*, RRT~\cite{ref_rrt}, RRT-Connect~\cite{ref_rrt_connect}, RRT*~\cite{ref4}, Informed RRT*~\cite{ref5}, and RRT\#~\cite{ref_rrt_sharp}. They provided references for deterministic grid search, single-tree exploration, bidirectional connection, asymptotically optimal rewiring, post-solution heuristic subset sampling, and consistency repair, respectively. Heuristic bidirectional RRT* from the shared code framework additionally tested non-learning bidirectional ellipsoidal-corridor guidance.
+
+Energy-RRT* and Energy-Frontier-RRT* separated the effects of surrogate energy evaluation, handcrafted candidate guidance, and learned ranking. Energy-RRT* only replaced standard RRT* Euclidean edge costs with Equation~\eqref{eq:energy}. Energy-Frontier-RRT* additionally introduced handcrafted frontier-candidate guidance without a CNN. Energy-Goal VFRRT served as an analytical wind-vector-guided control. We constructed 3D Wind-Cone-RRT* from the flow-direction cone concept of OCRRT*~\cite{ref_ocr}. Goal direction, local tailwind direction, and the Euclidean signed distance field (ESDF) clearance gradient received weights of 1.00, 0.75, and 0.50, respectively. The directional cone had a $35^\circ$ half-angle; goal, cone, and global uniform sampling probabilities were 0.05, 0.80, and 0.15. These controls shared planning and evaluation infrastructure with CNN-RRT*.
+
+Learning-guided baselines comprised NRRT*-3D and RRT*former-3D. NRRT*-3D adapted the PointNet++ path-region prediction baseline in the open-source NIRRT* implementation to 3D urban point clouds, retaining a non-neural global exploration branch~\cite{ref_nirrt}. RRT*former-3D adapted the open-source RRT*former occupancy encoder, tree-node features, and goal-conditioned Transformer sampler to the same 3D planning backend~\cite{ref_rrtformer_repo}. Both used the same data splits, Energy A* teacher, and main-experiment endpoint protocol as our method. Their network inputs, candidate generation, and sampling policies retained their respective characteristics.
+
+\subsection{Datasets and Evaluation Methods}
+
+\subsubsection{CFD Data and Dataset Splits}
+
+All experiments used steady urban building wind fields simulated in Fluent CFD. The computational domain measured 410\,m $\times$ 240\,m $\times$ 490\,m. Its central 100\,m $\times$ 100\,m $\times$ 100\,m planning region was discretized at 1\,m resolution into a $100^3$ grid. The 150 building geometries were equally divided into sparse (15--18 buildings), normal (19--25), and dense (26--30) classes. Each geometry was simulated at inlet reference wind speeds of 2, 5, and 8\,m/s. An atmospheric-boundary-layer power-law inlet profile and $k$--$\epsilon$ turbulence model produced 450 CFD conditions in total.
+
+Before endpoint and candidate-group generation, building geometries were split into 90 training, 30 validation, and 30 final-test layouts.
+
+A ``building geometry'' denotes one layout, and a ``CFD condition'' combines a geometry with an inlet wind speed. An ``endpoint scenario'' combines a CFD condition with a start--goal pair. A ``stochastic run'' is one planning attempt for an endpoint scenario using one random seed. Offline data used four endpoint pairs per CFD condition, yielding 1,080 training, 360 validation, and 360 test teacher scenarios.
+
+Online endpoint pairs were generated from opposite boundary bands of the planning region. Both endpoints occupied the same low-, middle-, or high-altitude band, were at least 80\,m apart, and satisfied local expandability conditions. Main planning, fixed-iteration, component-ablation, and sampling-ratio experiments used 30 unseen geometries, three inlet speeds, and three endpoint pairs per condition, totaling 270 scenarios. Three seeds per stochastic configuration yielded 810 runs.
+
+\subsubsection{Metrics and Statistical Methods}
+
+Online evaluation used six metrics. Planning success rate $P_{\mathrm{s}}$ (\%) is the percentage of successful attempts. Modeled path energy $E_{\pi}=J(\pi)$ (J) sums segment energies according to Equation~\eqref{eq:path_objective}. Path length $L_{\pi}$ (m) sums Euclidean distances between consecutive waypoints. Search time $t_{\mathrm{s}}$ (s) measures the online search stage. Expanded-node count $N_{\mathrm{exp}}$ records the planner's search-node count. Minimum obstacle clearance $d_{\min}$ (m) is the smallest obstacle distance among path-evaluation samples. Higher success and clearance are preferred; lower values are preferred for the remaining metrics. Success rates use all attempts, whereas other metrics use successful runs only.
+
+For each stochastic planner, successful repetitions among up to three runs were averaged within each endpoint scenario. Comparators were then paired with CNN-RRT* on commonly successful scenarios. Scenario-paired reductions in modeled energy and length were $R_X=100\%\times(\overline{X}_{\mathrm{base}}-\overline{X}_{\mathrm{CNN}})/\overline{X}_{\mathrm{base}}$, where $X\in\{E,L\}$ and $\overline{X}$ denotes the successful-repetition mean. Both $R_E$ and $R_L$ are percentages, with positive values favoring CNN-RRT*. Reductions were averaged over nine scenarios within each building geometry, then equally across the 30 geometries. Geometry-clustered bootstrap resampling used 10,000 replicates and percentile 95\% confidence intervals for the mean. Two-sided Wilcoxon signed-rank tests used the 30 map-mean reductions to test whether their distribution was centered on zero. Holm correction was applied separately to nine algorithm comparisons for energy and length, yielding dimensionless $p_{\mathrm{H},E}$ and $p_{\mathrm{H},L}$. Longitudinal fixed-iteration comparisons used only runs successful at all three budgets for the same planner, avoiding compositional changes from newly successful difficult cases.
+
+\subsection{Performance Comparison and Analysis}
+
+\subsubsection{First-Feasible-Solution Performance}\label{sec:main_results}
+
+To compare the efficiency and quality of initial feasible paths, this experiment stopped at the first goal connection or 3,000 iterations. CNN-RRT* succeeded in \MainCNNSuccesses{} of \MainCNNAttempts{} runs (\MainCNNSuccessRate\%). Mean modeled energy, path length, and search time were \MainCNNEnergy\,J, \MainCNNLength\,m, and \MainCNNTime\,s, respectively. Relative to standard RRT*, scenario-paired energy and length decreased by \MainCNNEnergyReductionVsRRT\% and \MainCNNLengthReductionVsRRT\%. Energy reductions relative to NRRT*-3D and RRT*former-3D were \MainCNNEnergyReductionVsNRRTStarThreeD\% and \MainCNNEnergyReductionVsRRTFormerThreeD\%, respectively. CNN-RRT* reduced mean search time by \MainCNNTimeReductionVsNRRTStarThreeDMean\% relative to NRRT*-3D. Its time was close to RRT*former-3D (\MainCNNTime\,s versus \MainRRTFormerThreeDTime\,s). Energy A* supplied one deterministic discrete solution per endpoint scenario. Table~\ref{tab:benchmark} reports all metrics.
+
+\begin{table}[H]
+\centering
+\caption{First-feasible-solution performance. Continuous metrics are successful-run means $\pm$ standard deviations, except minimum clearance, for which only means are shown. Success rates use all attempts. Distance A* and Energy A* each comprise 270 deterministic solves; sampling planners comprise 270 endpoint scenarios and 810 runs. Bold denotes the best mean or success rate among stochastic sampling planners, including ties. The two A* methods are discrete references and are excluded from boldface comparisons.\label{tab:benchmark}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Algorithm} & \shortstack{Success $\uparrow$\\$P_{\mathrm{s}}$ (\%)} & \shortstack{Energy $\downarrow$\\$E_{\pi}$ (J)} & \shortstack{Length $\downarrow$\\$L_{\pi}$ (m)} & \shortstack{Search time $\downarrow$\\$t_{\mathrm{s}}$ (s)} & \shortstack{Nodes $\downarrow$\\$N_{\mathrm{exp}}$} & \shortstack{Min. clearance $\uparrow$\\$d_{\min}$ (m)} \\
+\midrule
+Distance A* & \MainDistanceAStarSuccessRate\% & $\MainDistanceAStarEnergy\pm\MainDistanceAStarEnergySD$ & $\MainDistanceAStarLength\pm\MainDistanceAStarLengthSD$ & $\MainDistanceAStarTime\pm\MainDistanceAStarTimeSD$ & $\MainDistanceAStarNodes\pm\MainDistanceAStarNodesSD$ & \MainDistanceAStarMinClearance \\
+Energy A* (discrete reference) & \MainEnergyAStarSuccessRate\% & $\MainEnergyAStarEnergy\pm\MainEnergyAStarEnergySD$ & $\MainEnergyAStarLength\pm\MainEnergyAStarLengthSD$ & $\MainEnergyAStarTime\pm\MainEnergyAStarTimeSD$ & $\MainEnergyAStarNodes\pm\MainEnergyAStarNodesSD$ & \MainEnergyAStarMinClearance \\
+\midrule
+RRT & \MainRRTSuccessRate\% & $\MainRRTEnergy\pm\MainRRTEnergySD$ & $\MainRRTLength\pm\MainRRTLengthSD$ & $\MainRRTTime\pm\MainRRTTimeSD$ & $\MainRRTNodes\pm\MainRRTNodesSD$ & \MainRRTMinClearance \\
+RRT-Connect & \textbf{\MainRRTConnectSuccessRate\%} & $\MainRRTConnectEnergy\pm\MainRRTConnectEnergySD$ & $\MainRRTConnectLength\pm\MainRRTConnectLengthSD$ & $\mathbf{\MainRRTConnectTime\pm\MainRRTConnectTimeSD}$ & $\mathbf{\MainRRTConnectNodes\pm\MainRRTConnectNodesSD}$ & \MainRRTConnectMinClearance \\
+RRT* & \MainRRTStarSuccessRate\% & $\MainRRTStarEnergy\pm\MainRRTStarEnergySD$ & $\MainRRTStarLength\pm\MainRRTStarLengthSD$ & $\MainRRTStarTime\pm\MainRRTStarTimeSD$ & $\MainRRTStarNodes\pm\MainRRTStarNodesSD$ & \MainRRTStarMinClearance \\
+Heuristic Bi-RRT* & \textbf{\MainHeuristicBiRRTSuccessRate\%} & $\MainHeuristicBiRRTEnergy\pm\MainHeuristicBiRRTEnergySD$ & $\MainHeuristicBiRRTLength\pm\MainHeuristicBiRRTLengthSD$ & $\MainHeuristicBiRRTTime\pm\MainHeuristicBiRRTTimeSD$ & $\MainHeuristicBiRRTNodes\pm\MainHeuristicBiRRTNodesSD$ & \MainHeuristicBiRRTMinClearance \\
+RRT\# & \MainRRTSharpSuccessRate\% & $\MainRRTSharpEnergy\pm\MainRRTSharpEnergySD$ & $\MainRRTSharpLength\pm\MainRRTSharpLengthSD$ & $\MainRRTSharpTime\pm\MainRRTSharpTimeSD$ & $\MainRRTSharpNodes\pm\MainRRTSharpNodesSD$ & \MainRRTSharpMinClearance \\
+Energy-Goal VFRRT & \MainVFRRTSuccessRate\% & $\MainVFRRTEnergy\pm\MainVFRRTEnergySD$ & $\MainVFRRTLength\pm\MainVFRRTLengthSD$ & $\MainVFRRTTime\pm\MainVFRRTTimeSD$ & $\MainVFRRTNodes\pm\MainVFRRTNodesSD$ & \MainVFRRTMinClearance \\
+Wind-Cone-RRT* & \textbf{\MainWindConeSuccessRate\%} & $\MainWindConeEnergy\pm\MainWindConeEnergySD$ & $\MainWindConeLength\pm\MainWindConeLengthSD$ & $\MainWindConeTime\pm\MainWindConeTimeSD$ & $\MainWindConeNodes\pm\MainWindConeNodesSD$ & \textbf{\MainWindConeMinClearance} \\
+NRRT*-3D & \MainNRRTStarThreeDSuccessRate\% & $\MainNRRTStarThreeDEnergy\pm\MainNRRTStarThreeDEnergySD$ & $\MainNRRTStarThreeDLength\pm\MainNRRTStarThreeDLengthSD$ & $\MainNRRTStarThreeDTime\pm\MainNRRTStarThreeDTimeSD$ & $\MainNRRTStarThreeDNodes\pm\MainNRRTStarThreeDNodesSD$ & \MainNRRTStarThreeDMinClearance \\
+RRT*former-3D & \textbf{\MainRRTFormerThreeDSuccessRate\%} & $\MainRRTFormerThreeDEnergy\pm\MainRRTFormerThreeDEnergySD$ & $\MainRRTFormerThreeDLength\pm\MainRRTFormerThreeDLengthSD$ & $\MainRRTFormerThreeDTime\pm\MainRRTFormerThreeDTimeSD$ & $\MainRRTFormerThreeDNodes\pm\MainRRTFormerThreeDNodesSD$ & \MainRRTFormerThreeDMinClearance \\
+\textbf{CNN-RRT*} & \textbf{\MainCNNSuccessRate\%} & $\mathbf{\MainCNNEnergy\pm\MainCNNEnergySD}$ & $\mathbf{\MainCNNLength\pm\MainCNNLengthSD}$ & $\MainCNNTime\pm\MainCNNTimeSD$ & $\MainCNNNodes\pm\MainCNNNodesSD$ & \MainCNNMinClearance \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Table~\ref{tab:paired_tests} summarizes improvements and paired statistics against nine sampling methods. Every comparison covers 270 endpoint scenarios and 30 building geometries. Wind-Cone-RRT* uses first-solution snapshots saved during fixed-iteration experiments, matched to the main data by geometry, wind speed, endpoints, run identifier, and seed. CNN-RRT* reduces modeled energy by 29.19--71.53\% and path length by 1.00--28.29\% across the comparators. Relative to standard RRT*, the reductions are 55.45\% (95\% CI: 53.67--57.12\%) for energy and 9.48\% (95\% CI: 8.55--10.39\%) for length. The length improvement over Energy-Goal VFRRT is smaller, at 1.00\% (95\% CI: 0.17--1.82\%; $p_{\mathrm{H},L}=0.0234$). All other adjusted $p$ values are $1.68\times10^{-8}$.
+
+\input{generated/sampling-comparison-table-en.tex}
+
+Figure~\ref{fig:algorithm_path_comparison} displays ten sampling planners separately in one scenario to illustrate the differences in Tables~\ref{tab:benchmark} and~\ref{tab:paired_tests}. All 270 test scenarios were ranked by CNN-RRT* scenario-mean energy savings relative to standard RRT*. The median-ranked scenario has dense buildings and an inlet reference speed of 2\,m/s. Each algorithm retains the main configuration and the scenario's three seeds. The displayed first-feasible path has energy closest to the median of its three successful repetitions.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{algorithm_path_comparison/en/comparison_2x5.pdf}
+\caption{First-feasible-path comparison in the same dense-building scenario. Panels (a)--(j) show the nine sampling comparators and CNN-RRT*. All panels share geometry, wind, endpoints, coordinate ranges, and viewpoint. $L$ (m) and $E$ (J) denote the displayed path's length and modeled energy. Translucent columns represent buildings; blue circles and red stars mark start and goal. The orange path is the CNN-RRT* result.\label{fig:algorithm_path_comparison}}
+\end{figure}
+
+The displayed RRT path contains many local turns and measures 190.1\,m with 706.7\,J modeled energy. Standard RRT* yields 156.9\,m and 515.9\,J, whereas CNN-RRT* yields 142.3\,m and 200.3\,J. The RRT-Connect and Energy-Goal VFRRT paths are slightly shorter, at 139.9\,m and 140.5\,m, but consume 266.3\,J and 335.9\,J, respectively. This example illustrates how segment direction and spatial location can produce substantial wind-related energy differences even for similarly long paths.
+
+\subsubsection{Convergence under Fixed Iteration Budgets}\label{sec:fixed_budget}
+
+First-solution experiments evaluate the quality of rapidly obtained feasible paths. Fixed-iteration experiments additionally examine subsequent improvements from rewiring and parent optimization. We compare Informed RRT*, RRT\#, Energy-Goal VFRRT, Wind-Cone-RRT*, and CNN-RRT* at 300, 600, and 1,000 iterations. Equal iteration counts standardize tree-update rounds, while search time provides a complementary measure of computational overhead. Each planner and budget covers 270 endpoint scenarios with three seeds each. Longitudinal energy analysis uses runs successful at all three budgets for the same planner.
+
+\begin{table}[H]
+\centering
+\caption{Fixed-iteration-budget results. Success rates use 810 runs per planner per budget. Energy uses runs successful at all three budgets for the same planner.\label{tab:fixed_budget}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+& \multicolumn{2}{c}{\textbf{Informed RRT*}} & \multicolumn{2}{c}{\textbf{RRT\#}} & \multicolumn{2}{c}{\textbf{Energy-Goal VFRRT}} & \multicolumn{2}{c}{\textbf{Wind-Cone}} & \multicolumn{2}{c}{\textbf{CNN-RRT*}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(lr){10-11}
+\textbf{Budget} & \textbf{Success} & \textbf{Energy (J)} & \textbf{Success} & \textbf{Energy (J)} & \textbf{Success} & \textbf{Energy (J)} & \textbf{Success} & \textbf{Energy (J)} & \textbf{Success} & \textbf{Energy (J)} \\
+\midrule
+300 & \BudgetThreeHundredInformedRRTStarSuccessRate\% & \BudgetThreeHundredInformedRRTStarEnergy & \BudgetThreeHundredRRTSharpSuccessRate\% & \BudgetThreeHundredRRTSharpEnergy & \BudgetThreeHundredVFRRTSuccessRate\% & \BudgetThreeHundredVFRRTEnergy & \BudgetThreeHundredWindConeSuccessRate\% & \BudgetThreeHundredWindConeEnergy & \BudgetThreeHundredCNNSuccessRate\% & \BudgetThreeHundredCNNEnergy \\
+600 & \BudgetSixHundredInformedRRTStarSuccessRate\% & \BudgetSixHundredInformedRRTStarEnergy & \BudgetSixHundredRRTSharpSuccessRate\% & \BudgetSixHundredRRTSharpEnergy & \BudgetSixHundredVFRRTSuccessRate\% & \BudgetSixHundredVFRRTEnergy & \BudgetSixHundredWindConeSuccessRate\% & \BudgetSixHundredWindConeEnergy & \BudgetSixHundredCNNSuccessRate\% & \BudgetSixHundredCNNEnergy \\
+1,000 & \BudgetOneThousandInformedRRTStarSuccessRate\% & \BudgetOneThousandInformedRRTStarEnergy & \BudgetOneThousandRRTSharpSuccessRate\% & \BudgetOneThousandRRTSharpEnergy & \BudgetOneThousandVFRRTSuccessRate\% & \BudgetOneThousandVFRRTEnergy & \BudgetOneThousandWindConeSuccessRate\% & \BudgetOneThousandWindConeEnergy & \BudgetOneThousandCNNSuccessRate\% & \BudgetOneThousandCNNEnergy \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Across \BudgetCNNCommonRunCount{} CNN-RRT* runs successful at all three budgets, mean modeled energy decreased from \BudgetThreeHundredCNNEnergy\,J to \BudgetSixHundredCNNEnergy{} and \BudgetOneThousandCNNEnergy\,J. This indicates modest continued improvement after the initial solution. On \OptimalityCommonScenarioCount{} scenarios commonly successful for six methods at 1,000 iterations, discrete Energy A* and CNN-RRT* averaged \EnergyAStarMeanEnergy{} and \OptimalityCNNEnergy\,J, respectively. CNN-RRT* was \CNNDiscreteReferenceDifference\% higher than the discrete reference. Energy A* provides a deterministic reference on the 26-neighbor graph; this percentage describes the energy difference over the same scenario intersection.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figure_5_convergence_optimality_zh.pdf}
+\caption{Fixed-iteration convergence and the discrete Energy A* reference. (a) Common-success run means at three budgets. Curve labels report each planner's number $n$ of runs successful at all budgets; error bars are map-level bootstrap 95\% confidence intervals. (b) Energy at 1,000 iterations on \OptimalityCommonScenarioCount{} scenarios commonly successful for six methods. Energy A* is the deterministic discrete reference on the same scenario intersection.\label{fig:convergence_optimality}}
+\end{figure}
+
+\subsubsection{Stratified Test-Set Evaluation}\label{sec:stratified_results}
+
+To examine whether performance direction depends on building density or inlet speed, test scenarios were stratified separately by each factor. Modeled energy was compared on scenarios commonly successful for RRT*, Energy-RRT*, Energy-Frontier-RRT*, and CNN-RRT*. Relative to Energy-Frontier-RRT*, CNN-RRT* reduced scenario-paired energy by \StratDensityFrontierReductionMin--\StratDensityFrontierReductionMax\% across the three densities. Reductions at 2, 5, and 8\,m/s ranged from \StratWindFrontierReductionMin--\StratWindFrontierReductionMax\%. The consistent direction across strata indicates that the benefit is not driven solely by one density or wind-speed level.
+
+\begin{table}[H]
+\centering
+\caption{Stratified modeled energy on unseen building geometries. Values are means over scenarios commonly successful for all four methods. $\Delta_{\mathrm{C/F}}$ is the scenario-paired change of CNN-RRT* relative to Energy-Frontier-RRT*.\label{tab:stratified_results}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+\textbf{Factor} & \textbf{Level} & \textbf{$n$} & \textbf{RRT*} & \textbf{Energy-RRT*} & \textbf{Frontier} & \textbf{CNN-RRT*} & \textbf{$\Delta_{\mathrm{C/F}}$} \\
+\midrule
+Building density & Sparse & \StratSparseN & \StratSparseRRTEnergy & \StratSparseEnergyRRTEnergy & \StratSparseFrontierEnergy & \StratSparseCNNEnergy & \StratSparseCNNVsFrontierEnergyChange\% \\
+ & Normal & \StratNormalN & \StratNormalRRTEnergy & \StratNormalEnergyRRTEnergy & \StratNormalFrontierEnergy & \StratNormalCNNEnergy & \StratNormalCNNVsFrontierEnergyChange\% \\
+ & Dense & \StratDenseN & \StratDenseRRTEnergy & \StratDenseEnergyRRTEnergy & \StratDenseFrontierEnergy & \StratDenseCNNEnergy & \StratDenseCNNVsFrontierEnergyChange\% \\
+\midrule
+Inlet wind speed & 2\,m/s & \StratWindTwoN & \StratWindTwoRRTEnergy & \StratWindTwoEnergyRRTEnergy & \StratWindTwoFrontierEnergy & \StratWindTwoCNNEnergy & \StratWindTwoCNNVsFrontierEnergyChange\% \\
+ & 5\,m/s & \StratWindFiveN & \StratWindFiveRRTEnergy & \StratWindFiveEnergyRRTEnergy & \StratWindFiveFrontierEnergy & \StratWindFiveCNNEnergy & \StratWindFiveCNNVsFrontierEnergyChange\% \\
+ & 8\,m/s & \StratWindEightN & \StratWindEightRRTEnergy & \StratWindEightEnergyRRTEnergy & \StratWindEightFrontierEnergy & \StratWindEightCNNEnergy & \StratWindEightCNNVsFrontierEnergyChange\% \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsubsection{Path Characteristics and Energy Decomposition}\label{sec:energy_decomposition}
+
+Table~\ref{tab:energy_decomposition} examines path changes associated with lower surrogate energy through aerodynamic energy, climb energy, flight time, and adverse-wind exposure. The sequence RRT*, Energy-RRT*, Energy-Frontier-RRT*, and CNN-RRT* progressively separates geometric versus surrogate-energy edge evaluation, handcrafted frontier guidance, and CNN ranking.
+
+Compared with RRT*, CNN-RRT* reduced mean flight time from \DecompRRTStarFlightTime\,s to \DecompCNNFlightTime\,s (\DecompCNNFlightTimeChangeVsRRT\%). Aerodynamic energy decreased from \DecompRRTStarAerodynamicEnergy\,J to \DecompCNNAerodynamicEnergy\,J (\DecompCNNAerodynamicEnergyChangeVsRRT\%), and climb energy from \DecompRRTStarClimbEnergy\,J to \DecompCNNClimbEnergy\,J (\DecompCNNClimbEnergyChangeVsRRT\%). Headwind and crosswind exposure changed by \DecompCNNHeadwindExposureChangeVsRRT\% and \DecompCNNCrosswindExposureChangeVsRRT\%, respectively, while total turning angle changed by only \DecompCNNTotalTurnChangeVsRRT\%. The overall energy reduction is therefore mainly associated with less climbing, shorter flight time, and lower adverse-wind exposure, rather than substantially increased polyline turning.
+
+\begin{table}[H]
+\centering
+\caption{Mean path characteristics of four key methods across 270 jointly covered endpoint scenarios. Successful repetitions are first averaged within each scenario for stochastic planners. Wind exposure integrates the corresponding wind-speed magnitude over flight time.\label{tab:energy_decomposition}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Algorithm} & \shortstack{Flight time\\(s)} & \shortstack{Aerodynamic\\energy (J)} & \shortstack{Climb\\energy (J)} & \shortstack{Headwind\\exposure (m)} & \shortstack{Crosswind\\exposure (m)} & \shortstack{Total turn\\($^\circ$)} \\
+\midrule
+RRT* & \DecompRRTStarFlightTime & \DecompRRTStarAerodynamicEnergy & \DecompRRTStarClimbEnergy & \DecompRRTStarHeadwindExposure & \DecompRRTStarCrosswindExposure & \DecompRRTStarTotalTurn \\
+Energy-RRT* & \DecompEnergyRRTFlightTime & \DecompEnergyRRTAerodynamicEnergy & \DecompEnergyRRTClimbEnergy & \DecompEnergyRRTHeadwindExposure & \DecompEnergyRRTCrosswindExposure & \DecompEnergyRRTTotalTurn \\
+Energy-Frontier-RRT* & \DecompFrontierFlightTime & \DecompFrontierAerodynamicEnergy & \DecompFrontierClimbEnergy & \DecompFrontierHeadwindExposure & \DecompFrontierCrosswindExposure & \DecompFrontierTotalTurn \\
+CNN-RRT* & \DecompCNNFlightTime & \DecompCNNAerodynamicEnergy & \DecompCNNClimbEnergy & \DecompCNNHeadwindExposure & \DecompCNNCrosswindExposure & \DecompCNNTotalTurn \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+To illustrate path shapes across energy-saving levels, scenario-level savings were calculated on commonly successful Energy-Frontier-RRT* and CNN-RRT* scenarios. We selected scenarios nearest the 15th, 50th, and 85th percentiles. Each stochastic planner displays the path whose energy is closest to the median of its three successful repetitions. Figure~\ref{fig:representative_paths} therefore depicts path shapes at low, median, and high gain quantiles.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figure_4_representative_paths_zh.pdf}
+\caption{Path examples at selected energy-saving quantiles. Columns show low, median, and high gain quantiles. Translucent columns represent buildings, short blue arrows show local CFD wind vectors, and blue circles and red stars mark start and goal.\label{fig:representative_paths}}
+\end{figure}
+
+Appendix Figures~\ref{fig:fixed_endpoint_density_paths} and~\ref{fig:dense_endpoint_paths} show matched-endpoint density comparisons and dense-building cases with different endpoint-height relationships, respectively.
+
+\subsection{Ablation Experiments}\label{sec:component_sensitivity}\label{sec:ablation_plan}
+
+We removed or replaced candidate ranking, candidate reuse, energy-based parent selection, and neighborhood rewiring under identical maps, endpoints, winds, and seeds. Each variant covered 270 endpoint scenarios with three seeds each and stopped at the first feasible solution, with a 600-iteration limit.
+
+\begin{table}[H]
+\centering
+\caption{Controls and component ablations under the first-solution protocol. Each configuration comprises 270 endpoint scenarios and 810 runs. Energy and time are successful-run means; $\Delta E$, 95\% CI, and $p_{\mathrm H}$ are relative to full CNN-RRT*.\label{tab:ablation_plan}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrr}
+\toprule
+\textbf{Method} & \textbf{Change from full configuration} & \textbf{Energy (J) $\downarrow$} & \textbf{$\Delta E$ (95\% CI)} & \textbf{$p_{\mathrm H}$} & \textbf{Time (s) $\downarrow$} \\
+\midrule
+Full CNN-RRT* & None & \AblFullEnergy & -- & -- & \AblFullTime \\
+Energy-RRT* & No frontier candidates or CNN ranking & \AblEnergyRRTEnergy & \AblEnergyRRTEnergyDelta\% (\AblEnergyRRTEnergyCILow--\AblEnergyRRTEnergyCIHigh\%) & $\AblEnergyRRTEnergyPHolm$ & \AblEnergyRRTTime \\
+Energy-Frontier-RRT* & Handcrafted frontier guidance replaces CNN ranking & \AblFrontierEnergy & \AblFrontierEnergyDelta\% (\AblFrontierEnergyCILow--\AblFrontierEnergyCIHigh\%) & $\AblFrontierEnergyPHolm$ & \AblFrontierTime \\
+Random candidate ranking & Randomize candidate order & \AblRandomEnergy & \AblRandomEnergyDelta\% (\AblRandomEnergyCILow--\AblRandomEnergyCIHigh\%) & $\AblRandomEnergyPHolm$ & \AblRandomTime \\
+No candidate reuse & Use one ranked candidate per call & \AblNoQueueEnergy & \AblNoQueueEnergyDelta\% (\AblNoQueueEnergyCILow--\AblNoQueueEnergyCIHigh\%) & $\AblNoQueueEnergyPHolm$ & \AblNoQueueTime \\
+No energy-based parent selection & Use nearest node as parent & \AblNoParentEnergy & \AblNoParentEnergyDelta\% (\AblNoParentEnergyCILow--\AblNoParentEnergyCIHigh\%) & $\AblNoParentEnergyPHolm$ & \AblNoParentTime \\
+No neighborhood rewiring & Do not update existing neighbors & \AblNoRewireEnergy & \AblNoRewireEnergyDelta\% (\AblNoRewireEnergyCILow--\AblNoRewireEnergyCIHigh\%) & $\AblNoRewireEnergyPHolm$ & \AblNoRewireTime \\
+Remove both & Nearest parent and no rewiring & \AblNoParentNoRewireEnergy & \AblNoParentNoRewireEnergyDelta\% (\AblNoParentNoRewireEnergyCILow--\AblNoParentNoRewireEnergyCIHigh\%) & $\AblNoParentNoRewireEnergyPHolm$ & \AblNoParentNoRewireTime \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Candidate-guidance ablations establish the effects of frontier candidates and CNN ranking on path energy. Full CNN-RRT* has mean energy \AblFullEnergy\,J. Replacing CNN ranking with handcrafted frontier guidance increases energy by \AblFrontierEnergyDelta\%. Removing both frontier candidates and CNN ranking increases it by \AblEnergyRRTEnergyDelta\%. Randomizing candidate order while retaining the same frontier candidate pool also increases energy, by \AblRandomEnergyDelta\%. All differences remain statistically significant after Holm correction. Frontier candidates concentrate search near the current tree frontier, while learned priorities further identify extensions favorable for low-energy paths. Their combination yields the lowest first-solution energy.
+
+Candidate reuse primarily accelerates computation. Removing the queue increases mean CNN calls from \AblFullInferenceCalls{} to \AblNoQueueInferenceCalls{}. Search time rises from \AblFullTime\,s to \AblNoQueueTime\,s, an increase of \AblNoQueueTimeDelta\%, whereas energy increases by only \AblNoQueueEnergyDelta\%. Batched generation and reuse of high-scoring candidates thus substantially reduce repeated inference, maintaining low online overhead while largely preserving ranking-related path-quality benefits.
+
+Tree-optimization ablations further show that candidate-location quality must be coordinated with cumulative-energy optimization. Removing energy-based parent selection increases mean energy by \AblNoParentEnergyDelta\%. Nearest-node connections alone cannot fully exploit low-energy incoming edges around a candidate. Removing neighborhood rewiring increases energy by \AblNoRewireEnergyDelta\%, indicating that rewiring continues improving existing connections as the tree grows. Removing both increases energy by \AblNoParentNoRewireEnergyDelta\%, the largest component-ablation degradation. Energy-based parent selection provides the principal low-energy connection decisions, while neighborhood rewiring adds further path optimization. Together, they translate learned guidance into whole-path energy benefits.
+
+The ablations identify a complete sequence of effects. Multiscale frontier candidates define priority exploration regions, CNN ranking orders candidate checks, and the queue reduces network calls and search time. Energy-based parent selection and neighborhood rewiring optimize connections. Their combined configuration achieves the lowest mean energy with search times of a few seconds, supporting their roles in guidance, computational efficiency, and path-energy optimization.
+
+\subsection{Sensitivity to CNN Guidance and Global Exploration Proportions}
+
+To examine the trade-off between local learned guidance and global exploration, we jointly varied CNN ranking and global uniform sampling while fixing goal sampling at 0.05. CNN probabilities of 0.50, 0.65, 0.80, and 0.95 corresponded to global probabilities of 0.45, 0.30, 0.15, and zero. Each configuration covered 270 endpoint scenarios with three seeds each and stopped at the first feasible solution. The 600-iteration limit only determined failure. This experiment therefore evaluates stronger CNN guidance together with weaker global exploration, rather than changing CNN probability in isolation.
+
+\begin{table}[H]
+\centering
+\caption{Sensitivity to CNN guidance and global exploration proportions. Values are common-success run means; search time describes configuration-dependent computational overhead.\label{tab:cnn_rate_sensitivity}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+\shortstack{\textbf{CNN}\\\textbf{probability}} & \shortstack{\textbf{Global}\\\textbf{probability}} & \textbf{Energy (J) $\downarrow$} & \textbf{Length (m) $\downarrow$} & \shortstack{\textbf{First-solution}\\\textbf{iteration $\downarrow$}} & \shortstack{\textbf{Search time}\\\textbf{(s) $\downarrow$}} \\
+\midrule
+0.50 & 0.45 & \CNNRateFiftyEnergy & \CNNRateFiftyLength & \CNNRateFiftyFirstStep & \CNNRateFiftyTime \\
+0.65 & 0.30 & \CNNRateSixtyFiveEnergy & \CNNRateSixtyFiveLength & \CNNRateSixtyFiveFirstStep & \CNNRateSixtyFiveTime \\
+0.80 & 0.15 & \CNNRateEightyEnergy & \CNNRateEightyLength & \CNNRateEightyFirstStep & \CNNRateEightyTime \\
+0.95 & 0.00 & \CNNRateNinetyFiveEnergy & \CNNRateNinetyFiveLength & \CNNRateNinetyFiveFirstStep & \CNNRateNinetyFiveTime \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Map-level Friedman tests support an overall effect of sampling proportions on modeled energy ($p=\CNNRateEnergyFriedmanP$), path length ($p=\CNNRateLengthFriedmanP$), and first-solution iteration ($p=\CNNRateFirstStepFriedmanP$). Relative to the predefined 0.80 configuration, paired energy is \CNNRateFiftyEnergyIncreaseVsEighty\% higher at 0.50 and \CNNRateSixtyFiveEnergyIncreaseVsEighty\% higher at 0.65. At 0.95, energy decreases by a further \CNNRateNinetyFiveEnergyReductionVsEighty\% (95\% CI: \CNNRateNinetyFiveEnergyReductionCILow--\CNNRateNinetyFiveEnergyReductionCIHigh\%; $p_{\mathrm H}=\CNNRateNinetyFiveEnergyPHolm$). First-solution iterations remain close to those at 0.80 ($p_{\mathrm H}=\CNNRateNinetyFiveFirstStepPHolm$), while descriptive search time increases by \CNNRateNinetyFiveTimeIncreaseVsEighty\%. Balancing path quality, computation, and exploration diversity, we retain 0.80 as the main configuration, preserving 0.15 independent global sampling probability. The 0.95 results indicate that stronger local guidance can further reduce first-solution energy in the tested scenarios.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figure_cnn_rate_sensitivity_zh.pdf}
+\caption{Effects of CNN guidance and global exploration proportions on first-solution performance. (a) Search time; (b) modeled energy; (c) first-feasible-solution iteration. Light-blue points are within-geometry means for 30 building geometries. Dark-blue points and error bars show across-geometry means and map-level bootstrap 95\% confidence intervals. Orange marks the main configuration, 0.80.\label{fig:cnn_rate_sensitivity}}
+\end{figure}
+
+\section{Conclusions}\label{sec:discussion}\label{sec:conclusion}
+
+We proposed a wind-aware CNN-RRT* algorithm. It generates multiscale candidates anchored to the tree frontier and ranks them using a goal-conditioned 3D PatchCNN, prioritizing regions near low-energy teacher paths. RRT* retains candidate projection, collision checking, energy-based parent selection, and neighborhood rewiring. Candidate reuse, independent global sampling, and stagnation fallback coordinate path quality with planning efficiency. Offline scoring, first-solution comparisons, fixed-iteration experiments, geometry stratification, and component ablations jointly support its performance in the tested urban CFD scenarios. It obtains shorter feasible paths with lower surrogate energy while maintaining planning times of a few seconds.
+
+The study validates three-dimensional kinematic path planning under known steady CFD winds and static obstacles. The surrogate energy model primarily comprises parasitic-drag work and positive climbing potential energy, supporting path comparison under shared parameters. Applications to specific fixed-wing or rotary-wing platforms can incorporate platform-dependent induced or hover power through parameter identification~\cite{ref_fixedwing_energy,ref_rotary_energy}. The output is a polyline waypoint sequence that can directly serve as a reference for subsequent dynamically feasible trajectory generation and flight control.
+
+Future work will pursue three directions. First, energy parameters will be calibrated using platform-specific thrust-bench measurements and flight logs, with planning metrics validated against flight data. Second, dynamic wind estimation, uncertainty propagation, and online replanning will enter the planning loop. Third, model compression, batched inference, and trajectory optimization will address curvature, speed, and acceleration constraints and improve deployment on onboard platforms.
+
+\appendixtitles{yes}
+\appendixstart
+\appendix
+\section{Supplementary Network Architecture and Experimental Results}\label{sec:appendix}
+
+\subsection{Layer-by-Layer 3D PatchCNN Architecture}
+
+\begin{table}[H]
+\centering
+\caption{3D PatchCNN architecture.\label{tab:network}}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcc}
+\toprule
+\textbf{Layer} & \textbf{Output} & \textbf{Parameters} \\
+\midrule
+Input & $12\times9\times9\times9$ & 0 \\
+Channel split & Spatial tensor $8\times9^3$; 4 goal conditions & 0 \\
+Conv3d $3^3$ $\to$ GN $\to$ GELU & $24\times9\times9\times9$ & 5,232 \\
+Stride-2 Conv3d $3^3$ $\to$ GN $\to$ GELU & $32\times5\times5\times5$ & 20,800 \\
+Conv3d $3^3$ $\to$ GN $\to$ GELU & $32\times5\times5\times5$ & 27,712 \\
+Conv3d $3^3$ $\to$ GN $\to$ GELU & $32\times5\times5\times5$ & 27,712 \\
+Center--context concatenation & 64 & 0 \\
+Goal-condition encoding & 16 & 112 \\
+Joint-feature concatenation & 80 & 0 \\
+Linear $80\to32\to1$ & 1 & 2,625 \\
+\midrule
+\textbf{Total} & & \textbf{84,193} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Supplementary Path Examples}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figure_4b_density_fixed_endpoints_zh.pdf}
+\caption{Path comparisons across three building densities with identical endpoints: (a) sparse; (b) normal; (c) dense. All panels use start $(2,2,25)$, goal $(97,97,25)$, 8\,m/s inlet wind, 1,000 iterations, and the same seed. The unseen maps are \texttt{building\_sparse\_0015}, \texttt{building\_normal\_0003}, and \texttt{building\_dense\_0044}, respectively. Title gains denote CNN-RRT* modeled energy savings relative to Energy-Frontier-RRT* in these individual fixed-seed runs. Buildings, wind vectors, and endpoint markers follow Figure~\ref{fig:representative_paths}; legends report each displayed path's modeled energy.\label{fig:fixed_endpoint_density_paths}}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figure_4c_dense_endpoint_types_zh.pdf}
+\caption{High-difference dense-building examples with different endpoint-height relationships: (a) level, $\Delta z=0$\,m; (b) climb, $\Delta z=+3$\,m; (c) descent, $\Delta z=-5$\,m. Each panel selects the largest scenario-mean energy-saving difference relative to Energy-Frontier-RRT* within its endpoint class. Mean reductions are \DenseEndpointLevelGain\%, \DenseEndpointClimbGain\%, and \DenseEndpointDescentGain\%, respectively. Each stochastic planner displays the path closest in energy to the median of three successful repetitions; Energy A* is deterministic. Title percentages use three-repetition means, while legends report displayed-path energies.\label{fig:dense_endpoint_paths}}
+\end{figure}
+
+\section*{Author Contributions}
+Delong Gao: conceptualization, methodology, software, experimental design, visualization, and writing---original draft preparation. Erdong Yuan: supervision, methodological review, and writing---review and editing.
+
+\section*{Data and Code Availability}
+Planner source code, configurations, predefined scenario lists, result-aggregation scripts, and manuscript plotting scripts will be released through the \href{https://github.com/Guardianssss/PathPlanning-2}{GitHub repository} upon acceptance. Owing to their size, raw CFD volumes will be deposited separately in a long-term data repository.
+
+\section*{Conflicts of Interest}
+The authors declare no conflicts of interest.
+
+\begin{thebibliography}{999}
+
+\bibitem{ref_crossscale}
+Qin, S.; Lyu, F.; Zhou, D.; Liu, X.; Xiao, X.; Anandkumar, A.; Wang, L.L. From large-scale winds to urban decision making: A cross-scale framework for wind-aware UAV navigation. In \textit{Proceedings of the ICLR 2026 Workshop on AI and Partial Differential Equations}, 2026. \url{https://openreview.net/forum?id=ibCtuKVezf}.
+
+\bibitem{ref_wind_triangle}
+Luo, H.; Liang, Z.; Zhu, M.; Hu, X.; Wang, G. Integrated optimization of unmanned aerial vehicle task allocation and path planning under steady wind. \textit{PLoS ONE} \textbf{2018}, \textit{13}, e0194690. \href{https://doi.org/10.1371/journal.pone.0194690}{doi:10.1371/journal.pone.0194690}.
+
+\bibitem{ref4}
+Karaman, S.; Frazzoli, E. Sampling-based algorithms for optimal motion planning. \textit{Int. J. Robot. Res.} \textbf{2011}, \textit{30}, 846--894. \href{https://doi.org/10.1177/0278364911406761}{doi:10.1177/0278364911406761}.
+
+\bibitem{ref5}
+Gammell, J.D.; Barfoot, T.D.; Srinivasa, S.S. Informed sampling for asymptotically optimal path planning. \textit{IEEE Trans. Robot.} \textbf{2018}, \textit{34}, 966--984. \href{https://doi.org/10.1109/TRO.2018.2830331}{doi:10.1109/TRO.2018.2830331}.
+
+\bibitem{ref_rrtline}
+Pediaditis, D.; Galvis, J.; Aspragathos, N.A. Wind aware planning using the introduced RRT*-line algorithm. In \textit{Advances in Service and Industrial Robotics: RAAD 2023}; Springer: Cham, Switzerland, 2023; pp. 350--357. \href{https://doi.org/10.1007/978-3-031-32606-6_41}{doi:10.1007/978-3-031-32606-6\_41}.
+
+\bibitem{ref_neur}
+Ichter, B.; Harrison, J.; Pavone, M. Learning sampling distributions for robot motion planning. \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)} \textbf{2018}, 7087--7094.
+
+\bibitem{ref_rrt}
+LaValle, S.M. Rapidly-exploring random trees: A new tool for path planning. Technical Report TR 98-11, Iowa State University, 1998.
+
+\bibitem{ref_mscpso}
+Guan, J.; Ye, S.; Yi, W. MSCPSO: A multi-strategy cooperative particle swarm optimization algorithm for UAV path planning. \textit{Expert Syst. Appl.} \textbf{2026}, \textit{310}, 131034.
+
+\bibitem{ref_pade}
+Zhou, R.; Meng, Z. Parameter-adaptive differential evolution with multiple strategies for three-dimensional UAV path planning. \textit{IEEE Internet Things J.} \textbf{2026}, \textit{13}.
+
+\bibitem{ref_pqn}
+Lian, F.; Li, B.; Du, D.; Zhu, H.; Yang, Q. A deep reinforcement learning framework for energy-optimal UAV path planning in wind fields. \textit{Pattern Recognit.} \textbf{2026}, \textit{173}, 112912.
+
+\bibitem{ref_mamba}
+Feng, J.; Jiang, S.; Sun, J.; Wang, Z.; Liu, Z.; Ding, Y. UAV path planning and flight control based on Mamba and dual-channel attention mechanism under wind field disturbance. \textit{Int. J. Mach. Learn. Cybern.} \textbf{2026}, \textit{17}(5), 229. \href{https://doi.org/10.1007/s13042-026-03071-y}{doi:10.1007/s13042-026-03071-y}.
+
+\bibitem{ref_grpomdp}
+Liu, Y.; Liu, S.; Wang, Z.; Yuan, C.; Guo, X.; Liu, Y.; Wang, J. Enhancing UAV path planning with diffusion models and group relative policy optimization. \textit{Alex. Eng. J.} \textbf{2026}, \textit{140}, 33--46. \href{https://doi.org/10.1016/j.aej.2026.02.024}{doi:10.1016/j.aej.2026.02.024}.
+
+\bibitem{ref_rrt_connect}
+Kuffner, J.J.; LaValle, S.M. RRT-Connect: An efficient approach to single-query path planning. In \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}; San Francisco, CA, USA, 2000; pp. 995--1001. \href{https://doi.org/10.1109/ROBOT.2000.844730}{doi:10.1109/ROBOT.2000.844730}.
+
+\bibitem{ref_biapf}
+Huang, Y.; Li, H.; Dai, Y.; Lu, G.; Duan, M. A 3D path planning algorithm for UAVs based on an improved artificial potential field and bidirectional RRT*. \textit{Drones} \textbf{2024}, \textit{8}, 760.
+
+\bibitem{ref_abq}
+Huang, Z.; Gao, Y.; Guo, J.; Qian, C.; Chen, Q. ABQ-RRT*: An adaptive bidirectional quick RRT for path planning. \textit{Eng. Appl. Artif. Intell.} \textbf{2024}, \textit{135}, 108776.
+
+\bibitem{ref_abirrt}
+Li, N.; Han, S.I. Adaptive bi-directional RRT algorithm for three-dimensional path planning of unmanned aerial vehicles in complex environments. \textit{IEEE Access} \textbf{2025}, \textit{13}, 23748--23767.
+
+\bibitem{ref_rgorrt}
+Wang, Y.; Wang, G. An adaptive and efficient path planning algorithm for UAV navigation in complex environments. \textit{Comput. Oper. Res.} \textbf{2026}, \textit{185}, 107296.
+
+\bibitem{ref_fcrrt}
+Guo, Y.; Liu, X.; Liu, X.; Yang, Y.; Zhang, W. FC-RRT*: An improved path planning algorithm for UAV in 3D complex environment. \textit{ISPRS Int. J. Geo-Inf.} \textbf{2022}, \textit{11}, 112.
+
+\bibitem{ref_dcrrt}
+Jung, Y.; Oh, B.-S. DC-RRT*: Dubins-guided curvature RRT* for 3D path planning of unmanned aerial vehicles. \textit{IEEE Access} \textbf{2025}.
+
+\bibitem{ref_dubinsrrt}
+Wang, J.; Bi, C.; Liu, F.; Shan, J. Dubins-RRT* motion planning algorithm considering curvature-constrained path optimization. \textit{Expert Syst. Appl.} \textbf{2026}, \textit{296}, 128390.
+
+\bibitem{ref_rrtdwa}
+Han, Q.; Ma, X.; Liu, J.; Liu, H.; Yan, Y.; Yang, Q. A hybrid RRT--DWA path planning framework for UAVs in dynamic environments. \textit{Sci. Rep.} \textbf{2026}, \textit{16}, 3089. \href{https://doi.org/10.1038/s41598-025-32993-w}{doi:10.1038/s41598-025-32993-w}.
+
+\bibitem{ref_bdiprrt}
+Zhu, X.; Gao, Y.; Li, Y.; Li, B. Fast dynamic P-RRT*-based UAV path planning and trajectory tracking control under dense obstacles. \textit{Actuators} \textbf{2025}, \textit{14}(5), 211. \href{https://doi.org/10.3390/act14050211}{doi:10.3390/act14050211}.
+
+\bibitem{ref_beta}
+Deng, Y.; et al. Novel path planning of unmanned sailboats via biased sampling RRT* with extended rewire mechanism. \textit{Ocean Eng.} \textbf{2025}, \textit{340}, 122261.
+
+\bibitem{ref_errt}
+Liu, C.; et al. An enhanced RRT* algorithm with biased sampling and dynamic stepsize strategy for ship route planning in high-risk areas. \textit{Ocean Eng.} \textbf{2025}, \textit{332}, 121466.
+
+\bibitem{ref_ocr}
+Luo, Q.; et al. An ocean current-guided RRT* algorithm for multi-USV path planning. \textit{Ocean Eng.} \textbf{2026}, \textit{343}, 123403.
+
+\bibitem{ref_bacs}
+Pu, H.; Liu, X.; Yang, S.; Luo, C.; He, Y.; Chen, M.; Zheng, X. A wind field--perception hybrid algorithm for UAV path planning in strong wind conditions. \textit{Algorithms} \textbf{2026}, \textit{19}(2), 97. \href{https://doi.org/10.3390/a19020097}{doi:10.3390/a19020097}.
+
+\bibitem{ref_narrt}
+Ahmed, K.; Rashwan, M.; Jaradat, M.A.; Romdhane, L. Neural adaptive directional RRT*N for robot path planning. \textit{Robot. Auton. Syst.} \textbf{2026}, \textit{201}, 105406.
+
+\bibitem{ref_mpnrrt}
+Zheng, Y.; Li, A.; Chen, Z.; Wang, Y.; Yang, X.; Im, S.-K. MPN-RRT*: A new method in 3D urban path planning for UAV integrating deep learning and sampling optimization. \textit{Sensors} \textbf{2025}, \textit{25}, 4142.
+
+\bibitem{ref_nirrt}
+Huang, Z.; Chen, H.; Pohovey, J.; Driggs-Campbell, K. Neural Informed RRT*: Learning-based path planning with point cloud state representations under admissible ellipsoidal constraints. In \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}; Yokohama, Japan, 2024; pp. 8742--8748.
+
+\bibitem{ref_rrtformer_repo}
+RRT*former contributors. \textit{RRT*former: Environment-Aware Sampling-Based Motion Planning Using Transformer}; software repository, 2025. \url{https://github.com/fengmingyang666/RRTformer}.
+
+\bibitem{ref_drone_drag_energy}
+Stolaroff, J.K.; Samaras, C.; O'Neill, E.R.; Lubers, A.; Mitchell, A.S.; Ceperley, D. Energy use and life cycle greenhouse gas emissions of drones for commercial package delivery. \textit{Nat. Commun.} \textbf{2018}, \textit{9}, 409. \href{https://doi.org/10.1038/s41467-017-02411-5}{doi:10.1038/s41467-017-02411-5}.
+
+\bibitem{ref_fixedwing_energy}
+Zeng, Y.; Zhang, R. Energy-efficient UAV communication with trajectory optimization. \textit{IEEE Trans. Wireless Commun.} \textbf{2017}, \textit{16}, 3747--3760. \href{https://doi.org/10.1109/TWC.2017.2688328}{doi:10.1109/TWC.2017.2688328}.
+
+\bibitem{ref_climb_energy}
+Qi, Y.; Ding, K.; Huang, X.; Qin, S.; Zhang, L.; Liu, Y. Multi-UAV path planning considering multiple energy consumptions via an improved bee foraging learning particle swarm optimization algorithm. \textit{Sci. Rep.} \textbf{2025}, \textit{15}, 14755. \href{https://doi.org/10.1038/s41598-025-99001-z}{doi:10.1038/s41598-025-99001-z}.
+
+\bibitem{ref_iso_atmosphere}
+International Organization for Standardization. \textit{Standard Atmosphere}; ISO 2533:1975; ISO: Geneva, Switzerland, 1975. \url{https://www.iso.org/standard/7472.html}.
+
+\bibitem{ref_rrt_sharp}
+Arslan, O.; Tsiotras, P. Use of relaxation methods in sampling-based algorithms for optimal motion planning. In \textit{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}; Karlsruhe, Germany, 2013; pp. 2413--2420. \href{https://doi.org/10.1109/ICRA.2013.6630906}{doi:10.1109/ICRA.2013.6630906}.
+
+\bibitem{ref_rotary_energy}
+Li, Y.; Zhan, C.; Wang, W. Energy-consumption model for rotary-wing drones. \textit{J. Field Robot.} \textbf{2024}, \textit{41}, 1940--1959. \href{https://doi.org/10.1002/rob.22359}{doi:10.1002/rob.22359}.
+
+\end{thebibliography}
+
+\end{document}

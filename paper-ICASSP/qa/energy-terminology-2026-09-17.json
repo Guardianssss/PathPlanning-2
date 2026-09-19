@@ -1,0 +1,22 @@
+{
+  "paper/main.tex": {
+    "before_sha256": "2474242d689bafd5d1314265e84525bf9101eacd9e54057263f8a5de35cce9f9",
+    "math_environments_unchanged": true,
+    "citation_sequence_unchanged": true,
+    "after_sha256": "e7f16f34368646530827b87657f7bfeea994adc964b7f0bfff294c79826dc88d",
+    "result_macros_unchanged": true,
+    "no_surrogate_terminology": true,
+    "pdf_pages": 24,
+    "render_review_completed": true
+  },
+  "paper-ICASSP/icassp.tex": {
+    "before_sha256": "aa54db400c2f2d31e3c8ffcaf7b45d6e936ca71df1cc2f0ccc8a7a50695ca8c9",
+    "math_environments_unchanged": true,
+    "citation_sequence_unchanged": true,
+    "after_sha256": "c6bad46213fdf689d41fc07e60d933d3fb32763db8365e2dd2d0b67e249d6e84",
+    "result_macros_unchanged": true,
+    "no_surrogate_terminology": true,
+    "pdf_pages": 5,
+    "render_review_completed": true
+  }
+}

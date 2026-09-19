@@ -1,0 +1,180 @@
+% Four-page technical manuscript; based on the supplied ICASSP Template.tex.
+\documentclass[letterpaper]{article}
+\usepackage{spconf,amsmath,amssymb,graphicx,hyperref}
+\hypersetup{hidelinks,
+ pdftitle={WING-RRT*: Wind-Informed Neural Guidance for 3D UAV Path Planning},
+ pdfauthor={Delong Gao and Erdong Yuan}}
+\usepackage{booktabs}
+\usepackage{balance}
+
+\input{../paper/generated/results-zh.tex}
+\title{\fontsize{14}{17}\selectfont WING-RRT*: Wind-Informed Neural Guidance\\ for 3D UAV Path Planning}
+\name{Delong Gao \qquad Erdong Yuan}
+\address{School of Computer Science and Technology, Xinjiang University, Urumqi, China}
+\begin{document}
+\maketitle
+\begin{abstract}
+Learning-guided sampling can accelerate UAV path planning, but geometry-based predictions overlook directional wind costs and may lie far from executable tree extensions. We propose WING-RRT* (Wind-Informed Neural Guidance for RRT*), combining goal-conditioned local representation learning with frontier-anchored multiscale sampling. A compact 3D CNN fuses candidate-center features, neighborhood context, and goal conditions, learning a spatial prior from energy-based A* paths. Ranked candidates undergo finite-step projection and collision filtering before queue reuse, while directed energy-based parent selection and rewiring optimize path cost. In first-solution experiments on Fluent CFD test environments, CNN-RRT* reduces scenario-paired surrogate energy by 55.5\% and 36.6\% relative to the baseline and state-of-the-art comparator, respectively. Path length decreases by 9.5\% and approximately 6.1\%, respectively. Under the tested urban CFD conditions and surrogate energy evaluation, the method obtains shorter, lower-energy feasible paths with lower planning-time overhead.
+\end{abstract}
+\begin{keywords}
+UAV path planning, wind-aware sampling, 3D CNN, RRT*
+\end{keywords}
+
+\section{Introduction}
+\label{sec:intro}
+Urban buildings induce wakes and acceleration corridors that make UAV flight cost depend on both location and travel direction. Geometrically short routes can therefore be energetically unfavorable. Wind-aware planning must exploit this directional structure while efficiently exploring collision-free three-dimensional space~\cite{ref_crossscale,ref_wind_triangle}.
+
+RRT* uses parent selection and rewiring~\cite{ref4}, while Informed RRT* focuses post-solution sampling~\cite{ref5}. Bi-APF-RRT* combines potential fields with bidirectional growth~\cite{ref_biapf}; FC-RRT* incorporates flight costs and constraints into expansion and parent updates~\cite{ref_fcrrt}. Flow-aware planners exploit favorable winds or currents~\cite{ref_rrtline,ref_ocr}, and wind-perception hybrid optimization addresses strong-wind conditions~\cite{ref_bacs}. Learned samplers infer promising regions from demonstrations~\cite{ref_neur}. MPN-RRT* uses learned guidance on sliced urban maps~\cite{ref_mpnrrt}, NIRRT* combines point clouds with admissible ellipsoidal constraints~\cite{ref_nirrt}, and RRT*former uses Transformer guidance~\cite{ref_rrtformer}. Local wind costs and executable tree growth still require coordination.
+
+Two difficulties remain. Geometry alone cannot distinguish low-energy locations, requiring joint wind, clearance, and goal encoding. Moreover, a highly ranked distant sample may produce an unfavorable finite-step extension near the tree, where wind and geometry differ. Its score does not identify the best directed connection.
+
+Our WING-RRT* (Wind-Informed Neural Guidance for RRT*) couples a goal-conditioned local 3D CNN with frontier-anchored multiscale proposals. The CNN fuses center features and neighborhood context to rank candidates; projection and filtering support queue reuse. RRT* retains collision checking and directed energy optimization. Geometry-disjoint CFD experiments evaluate first-solution quality, computation, convergence, and component contributions.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth,trim=18bp 12bp 18bp 15bp,clip]{figures/f1-embedded.pdf}
+\caption{WING-RRT* framework. (a) Tree-frontier anchors generate multiscale candidates. (b) A local CNN scores candidates from geometry, wind, and goal features, with offline Energy A* supervision. (c) Feasible extensions undergo directed energy-based parent selection and rewiring. Four global candidates supplement the 26 multiscale candidates shown in (a).}
+\label{fig:overview}
+\end{figure*}
+
+\section{Proposed Method}
+\label{sec:method}
+\subsection{Planning objective and wind-aware cost}
+Let $\mathcal X_{\rm free}\subset\mathbb R^3$ denote free space after obstacle inflation. Occupancy and steady wind $\mathbf W$ are stored on a 1\,m voxel grid, while tree nodes and straight edges remain continuous. Given start $q_s$ and goal $q_g$, we seek a collision-free waypoint sequence $\pi=(q_s,\ldots,q_g)$ minimizing $J(\pi)=\sum_{(u,v)\in\pi}E(u,v)$ within a finite search budget.
+
+For an edge of length $L$ and unit direction $\hat{\mathbf u}$, average voxel winds queried at 1\,m intervals to obtain $\bar{\mathbf w}$. Define $w_\parallel=\bar{\mathbf w}^{\mathsf T}\hat{\mathbf u}$ and $w_\perp=\|\bar{\mathbf w}-w_\parallel\hat{\mathbf u}\|$. With along-track airspeed component $V_c$, crosswind compensation gives $V_a=(V_c^2+w_\perp^2)^{1/2}$ and $v_g=\max(V_{\min},V_c+w_\parallel)$. The edge surrogate is
+\begin{equation}
+E(u,v)=\kappa V_a^3\frac{L}{v_g}
+ +\frac{mg}{\eta_c}\max(z_v-z_u,0).
+\label{eq:cost}
+\end{equation}
+It combines drag work~\cite{ref_drone_drag_energy} and positive climb energy~\cite{ref_climb_energy}. The cubic term models parasitic power; induced-power and acceleration terms in fuller aircraft models~\cite{ref_fixedwing_energy} are omitted. We use $V_c=10$\,m/s, $V_{\min}=2.5$\,m/s, $m=1$\,kg, $g=9.80665$\,m/s$^2$, $\eta_c=0.8$, and $\kappa=0.01225$. Zero-length edges cost zero. Generally $E(u,v)\ne E(v,u)$, requiring directed connection costs. This surrogate supports relative path comparison rather than calibrated battery-energy prediction; the ground-speed floor is a numerical safeguard, not a strong-headwind reachability test.
+
+
+
+\subsection{Goal-conditioned local candidate ranking}
+The CNN in Fig.~\ref{fig:overview}(b) scores candidates from module (a). At each candidate, a $12\times9\times9\times9$ patch encodes traversability, Euclidean clearance, three wind components, wind--goal alignment, three goal-relative offsets, goal distance, altitude, and boundary-aware clearance. Coordinates map to their containing voxel; out-of-bounds patch entries are zero-padded. Wind components are normalized by 15\,m/s, clearance by 10\,m, offsets by axis ranges, and goal distance by the workspace diagonal.
+
+Eight spatial channels enter four $3^3$ convolutions with widths 24, 32, 32, and 32, each followed by GroupNorm and GELU. A stride of two in the second layer produces a $5^3$ grid with a unique center. The final 32-dimensional center feature and global-average context are concatenated with a 16-dimensional encoding of four goal channels read at the patch center. An $80\to32\to1$ head yields logit $s_\theta(q)$; the network contains 84,193 trainable parameters. Separating goal conditions avoids treating nearly repeated goal offsets as spatial texture.
+
+Energy A*, our energy-cost adaptation of A*~\cite{ref_astar}, provides labels on a directed 26-neighbor grid using the same edge implementation as the planner. Diagonal transitions require traversable intermediate voxels. An admissible heuristic combines the straight-line distance times $\kappa V_c^3/\max(V_{\min},V_c+w_{\max})$ with unavoidable positive climb energy, where $w_{\max}$ is the maximum field speed. Up to 128 teacher-path voxels per scenario form positives. Negatives are sampled at a 1:3 ratio from path neighborhoods, goal-distance-matched, adverse-wind/climb, and obstacle-adjacent regions.
+
+With positive and negative mini-batch sets $P,N$, training minimizes
+\begin{equation}
+\mathcal L=\mathcal L_{\rm BCE}
++\frac{0.2}{|P||N|}\sum_{p\in P,n\in N}
+\operatorname{softplus}(s_n-s_p).
+\label{eq:loss}
+\end{equation}
+The score represents teacher-path membership, not incoming-edge energy or a value-to-go estimate. Shuffled batches may contain multiple scenarios. AdamW uses learning rate $10^{-3}$ and weight decay $10^{-4}$; rotations and reflections also transform wind and goal vectors. Checkpoints combine validation PR-AUC, within-group Top-1 hit rate, and NDCG with weights 0.4, 0.3, and 0.3.
+
+\begin{table*}[t]
+\centering
+\caption{First-solution results: success over all attempts; successful-run mean $\pm$ SD. Stochastic methods: 810 runs; discrete Energy A*: 270 solves. Bold: best stochastic values. Year: cited paper; $\dagger$: adaptation/inspired control (Sec.~\ref{sec:experiments}).}
+\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrr}
+\toprule
+Method & Year & Success (\%) $\uparrow$ & Energy (J) $\downarrow$ & Length (m) $\downarrow$ & CPU time (s) $\downarrow$ \\
+\midrule
+RRT*~\cite{ref4} & 2011 & \MainRRTStarSuccessRate & $\MainRRTStarEnergy\pm\MainRRTStarEnergySD$ & $\MainRRTStarLength\pm\MainRRTStarLengthSD$ & $\MainRRTStarTime\pm\MainRRTStarTimeSD$ \\
+RRT-Connect~\cite{ref_rrt_connect} & 2000 & \textbf{\MainRRTConnectSuccessRate} & $\MainRRTConnectEnergy\pm\MainRRTConnectEnergySD$ & $\MainRRTConnectLength\pm\MainRRTConnectLengthSD$ & $\mathbf{\MainRRTConnectTime\pm\MainRRTConnectTimeSD}$ \\
+VF-RRT$^{\dagger}$~\cite{ref_vfrrt} & 2014 & \MainVFRRTSuccessRate & $\MainVFRRTEnergy\pm\MainVFRRTEnergySD$ & $\MainVFRRTLength\pm\MainVFRRTLengthSD$ & $\MainVFRRTTime\pm\MainVFRRTTimeSD$ \\
+Wind-Cone-RRT*$^{\dagger}$~\cite{ref_ocr} & 2026 & \textbf{\MainWindConeSuccessRate} & $\MainWindConeEnergy\pm\MainWindConeEnergySD$ & $\MainWindConeLength\pm\MainWindConeLengthSD$ & $\MainWindConeTime\pm\MainWindConeTimeSD$ \\
+NIRRT*$^{\dagger}$~\cite{ref_nirrt} & 2024 & \MainNRRTStarThreeDSuccessRate & $\MainNRRTStarThreeDEnergy\pm\MainNRRTStarThreeDEnergySD$ & $\MainNRRTStarThreeDLength\pm\MainNRRTStarThreeDLengthSD$ & $\MainNRRTStarThreeDTime\pm\MainNRRTStarThreeDTimeSD$ \\
+RRT*former$^{\dagger}$~\cite{ref_rrtformer} & 2025 & \textbf{\MainRRTFormerThreeDSuccessRate} & $\MainRRTFormerThreeDEnergy\pm\MainRRTFormerThreeDEnergySD$ & $\MainRRTFormerThreeDLength\pm\MainRRTFormerThreeDLengthSD$ & $\MainRRTFormerThreeDTime\pm\MainRRTFormerThreeDTimeSD$ \\
+\textbf{WING-RRT*} & Ours & \textbf{\MainCNNSuccessRate} & $\mathbf{\MainCNNEnergy\pm\MainCNNEnergySD}$ & $\mathbf{\MainCNNLength\pm\MainCNNLengthSD}$ & $\MainCNNTime\pm\MainCNNTimeSD$ \\
+\midrule
+Energy A*$^{\dagger}$~\cite{ref_astar} & 1968 & \MainEnergyAStarSuccessRate & $\MainEnergyAStarEnergy\pm\MainEnergyAStarEnergySD$ & $\MainEnergyAStarLength\pm\MainEnergyAStarLengthSD$ & $\MainEnergyAStarTime\pm\MainEnergyAStarTimeSD$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Frontier-anchored expansion}
+In Fig.~\ref{fig:overview}(a), tree leaves approximate the frontier $\mathcal F$. An anchor $f_i\in\mathcal F$ is selected with probability proportional to $\exp[-(d_i-d_{\min})/(4\eta)]+0.05$, where $d_i=\|f_i-q_g\|$ and maximum extension step $\eta=5$\,m. For anchor $a$, define a goal-oriented orthonormal frame $(\mathbf e_1,\mathbf e_2,\mathbf e_3)$. Candidates follow
+\begin{equation}
+\begin{split}
+q&=a+s(\alpha\mathbf e_1+\beta\mathbf e_2+\gamma\mathbf e_3),\\
+\alpha&\sim\mathcal N(9.75,6.75^2),\\
+\beta&\sim\mathcal N(0,6^2),\quad\gamma\sim\mathcal N(0,4^2).
+\end{split}
+\label{eq:sampling}
+\end{equation}
+Scales $s=0.75,1.5,3.0$ supply 14, 8, and 4 candidates, respectively; four global uniform samples complete a 30-candidate pool. Coordinates are clipped to the workspace. This is an anisotropic Gaussian proposal, not uniform ellipsoid sampling.
+
+The CNN scores original request locations. Only the Top-8 undergo nearest-neighbor search, finite-step projection, and initial-edge collision checking. A 5\,m minimum separation between projected points retains up to six original requests in a queue. When dequeued, each request is reprojected against the updated tree. If no candidate survives, a global uniform request is used. Goal, CNN, and independent global sampling probabilities are 0.05, 0.80, and 0.15. After 100 iterations without a 2.5\,m improvement in the tree's minimum goal distance, CNN/global probabilities become 0.65/0.30. The independent branch preserves exploration beyond CNN-ranked candidates.
+
+The path-generation module in Fig.~\ref{fig:overview}(c) chooses the parent of a collision-free new node as
+\begin{equation}
+q_{\rm par}=\arg\min_{q\in\mathcal Q_{\rm feasible}}
+\big[g(q)+E(q,q_{\rm new})\big],
+\label{eq:parent}
+\end{equation}
+where $g(q)$ is cumulative cost and feasible parents comprise collision-free neighbors plus the nearest node. The neighborhood radius is $50(\log n/n)^{1/3}$\,m for tree size $n$. Neighbors are rewired only if $g(q_{\rm new})+E(q_{\rm new},q)<g(q)$ and the edge is collision-free; descendant costs are updated recursively. Collision results can be shared across directions, but energies are evaluated separately. Cached collision, wind, and edge-cost queries reduce overhead.
+
+\section{Experiments}
+\label{sec:experiments}
+\subsection{Data, protocols, and statistics}
+Fluent CFD simulations cover 150 building geometries, equally divided into sparse (15--18 buildings), normal (19--25), and dense (26--30) layouts. Each has inlet reference speeds of 2, 5, and 8\,m/s, an atmospheric-boundary-layer profile, and $k$--$\epsilon$ turbulence modeling. Planning uses the central $100^3$\,m$^3$ region at 1\,m resolution. Geometry-disjoint training/validation/test sets contain 90/30/30 layouts; all speeds of a layout remain in its split. Four offline endpoint pairs per CFD condition yield 1,080/360/360 teacher scenarios. Training downsampling targets neutral/weak/strong teacher-gain proportions of 25:30:45, using 0.5\% and 2\% thresholds relative to Distance A*. Validation and test retain natural proportions.
+
+Online testing uses 30 unseen geometries, three speeds, and three endpoint pairs per condition: 270 scenarios and three seeds each, totaling 810 stochastic runs. Endpoints occupy opposite boundary bands, share a low/middle/high altitude band, and are at least 80\,m apart. Planners share endpoints, seeds, 5\,m maximum steps, and collision checking. Every successful path is reevaluated using~\eqref{eq:cost}. NIRRT* and RRT*former use adapted 3D implementations~\cite{ref_nirrt,ref_rrtformer} with shared splits and teachers. Our NIRRT* variant uses its PointNet++ predictor without ellipsoidal refinement. Wind-Cone-RRT* is our 3D adaptation of flow-cone guidance~\cite{ref_ocr}; VF-RRT~\cite{ref_vfrrt} denotes an inspired RRT* control: fixed goal/wind/clearance mixing replaces upstream-based expansion. Online planning and inference run on an Intel i5-9300H CPU with 16\,GB RAM and PyTorch 2.5.1.
+
+First-solution tests stop at the first feasible goal connection or 3,000 iterations. Ablations use first-solution stopping with a 600-iteration failure limit. Convergence tests enforce 300, 600, or 1,000 iterations. Success uses all attempts; quality and time use successful runs. Scenario-level comparisons first average successful repetitions, then pair common-success scenarios. Reductions $100(\bar X_{\rm base}-\bar X_{\rm WING})/\bar X_{\rm base}$ are averaged within geometries, then equally across geometries. We retain 10,000 geometry-clustered bootstrap replicates and two-sided Wilcoxon tests with Holm correction across the original nine sampling comparisons per metric. Thus, paired reductions are not ratios of pooled table means.
+
+
+
+\subsection{First-solution quality and computational cost}
+Table~\ref{tab:main} shows 100\% success for WING-RRT*, with mean energy 233.6\,J, length 126.7\,m, and search time 2.41\,s. Relative to RRT*, paired energy decreases by 55.45\% (95\% CI: 53.67--57.12\%) and length by 9.48\% (8.55--10.39\%). Energy reductions relative to NIRRT* and RRT*former are 31.46\% and 36.64\%; their length reductions are 3.84\% and 6.12\%. These comparisons retain Holm-adjusted $p=1.68\times10^{-8}$. The nine-comparator correction family is retained even though the compact table displays selected baselines.
+
+The benefit concerns path quality at modest computation, rather than universally faster search. RRT-Connect~\cite{ref_rrt_connect} is substantially faster but has higher modeled energy. WING-RRT* is faster than NIRRT* (2.41 versus 3.24\,s) and close to RRT*former (2.30\,s). Energy A* achieves lower energy on its discrete graph but requires 348.23\,s on average. It does not guarantee continuous-space optimality.
+
+\begin{table}[t]
+\centering
+\caption{First-solution controls and ablations (600-iteration limit). $\Delta E$ is the paired increase relative to full WING-RRT*; time is the successful-run mean.}
+\label{tab:ablation}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrr}
+\toprule
+Configuration & Energy (J) & $\Delta E$ (\%) & Time (s) \\
+\midrule
+Full WING-RRT* & \AblFullEnergy & -- & \AblFullTime \\
+Energy-RRT* & \AblEnergyRRTEnergy & \AblEnergyRRTEnergyDelta & \AblEnergyRRTTime \\
+Energy-Frontier-RRT* & \AblFrontierEnergy & \AblFrontierEnergyDelta & \AblFrontierTime \\
+Random ranking & \AblRandomEnergy & \AblRandomEnergyDelta & \AblRandomTime \\
+No candidate reuse & \AblNoQueueEnergy & \AblNoQueueEnergyDelta & \AblNoQueueTime \\
+No energy parent & \AblNoParentEnergy & \AblNoParentEnergyDelta & \AblNoParentTime \\
+No rewiring & \AblNoRewireEnergy & \AblNoRewireEnergyDelta & \AblNoRewireTime \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/convergence.pdf}
+\caption{Fixed-budget energy on common-success runs across budgets: 507 for Informed RRT* and RRT\#, 561 for VF-RRT, 731 for Wind-Cone, and 781 for WING-RRT*. Points: run means; intervals: bootstrap 95\% CIs over 30 geometries.}
+\label{fig:convergence}
+\end{figure}
+
+
+\subsection{Component effects and continued optimization}
+Table~\ref{tab:ablation} separates energy-only RRT*, handcrafted frontier guidance, and learned ranking. Randomizing the same candidate pool increases paired energy by 29.9\% (95\% CI: 27.0--32.9\%). Removing energy-based parent selection increases it by 48.6\% (46.3--51.1\%), whereas removing rewiring increases it by 3.1\% (2.0--4.2\%). These results support complementary roles for candidate priorities and directed connection optimization. Removing reuse increases search time from 2.88 to 6.66\,s, while paired energy changes by only 0.9\%. Reuse primarily amortizes network evaluation; ablation times belong to their own protocol and are not substituted for main-test timings.
+
+Figure~\ref{fig:convergence} compares continued optimization, including RRT\#~\cite{ref_rrt_sharp}, on the same successful runs across budgets. WING-RRT* energy decreases from 222.4 to 217.6 and 216.2\,J, showing modest improvement beyond early feasible paths. These observations apply to the tested steady CFD fields and kinematic waypoint paths; gust uncertainty, platform-specific power calibration, and dynamic tracking remain outside the evaluation.
+
+\subsection{Interpretation and scope}
+Energy-RRT* changes only the edge cost, and Energy-Frontier-RRT* adds handcrafted guidance. Their higher energies indicate that neither modification reproduces the full configuration. The parent-selection ablation confirms that learned location priorities still require low-cost incoming connections; the network never selects parents or overrides collision checks.
+
+Relative to Energy-Frontier-RRT*, scenario-paired energy reductions range from 41.5--46.9\% across building densities and 43.6--45.6\% across inlet speeds. In the path-decomposition comparison with RRT*, mean climb energy decreases by 82.4\%, aerodynamic energy by 29.5\%, and flight time by 20.0\%. Total turning angle changes by 4.3\%, indicating that the reduction is not associated with substantially more polyline turning. These analyses retain their respective evaluation cohorts.
+
+The output remains a collision-free kinematic polyline. It does not enforce attitude dynamics, acceleration, or minimum turning radius, and learning from one teacher path does not characterize every favorable route. Independent uniform sampling and stagnation fallback provide alternatives to the learned prior, but the experiments do not establish a new completeness or optimality theorem for the composite sampler. Planner code, predefined scenarios, and plotting scripts are planned for release upon acceptance.
+
+\section{Conclusion}
+We presented a wind-aware WING-RRT* planner coupling local feature fusion with frontier-anchored candidate generation. Learned ranking prioritizes teacher-like locations, while projection, collision checking, and directed energy connections determine executable tree growth. Geometry-disjoint experiments demonstrate lower surrogate energy and shorter first-feasible paths at second-scale CPU cost. Future work will calibrate energy against flight data and integrate dynamic wind estimation and dynamically feasible trajectory generation.
+
+% Keep the optional fifth page exclusively for references.
+\clearpage
+\balance
+\bibliographystyle{IEEEbib}
+{\interlinepenalty=10000
+\bibliography{references}}
+\end{document}

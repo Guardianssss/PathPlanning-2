@@ -1,0 +1,769 @@
+{
+  "sha256": "02ced351339b2067ca3b501246d30dd32040f4e5e1187cac21744e438d9391e7",
+  "bytes": 284202,
+  "metadata": {
+    "format": "PDF 1.7",
+    "title": "",
+    "author": "",
+    "subject": "",
+    "keywords": "",
+    "creator": "LaTeX with hyperref",
+    "producer": "pdfTeX-1.40.27",
+    "creationDate": "D:20260913235652+08'00'",
+    "modDate": "D:20260913235652+08'00'",
+    "trapped": "",
+    "encryption": null
+  },
+  "encrypted": false,
+  "pages": 5,
+  "official_file_comparison": {
+    "spconf.sty": {
+      "status": 200,
+      "normalized_match": true
+    },
+    "IEEEbib.bst": {
+      "status": 200,
+      "normalized_match": true
+    },
+    "Template.tex": {
+      "status": 200,
+      "normalized_match": true
+    }
+  },
+  "page_details": [
+    {
+      "page": 1,
+      "ink_bounds_mm": [
+        18.858,
+        34.646,
+        197.52,
+        255.519
+      ],
+      "links": 11,
+      "images": 0,
+      "annotations": 0
+    },
+    {
+      "page": 2,
+      "ink_bounds_mm": [
+        18.078,
+        25.4,
+        197.555,
+        255.519
+      ],
+      "links": 1,
+      "images": 0,
+      "annotations": 0
+    },
+    {
+      "page": 3,
+      "ink_bounds_mm": [
+        18.858,
+        28.565,
+        197.52,
+        255.519
+      ],
+      "links": 6,
+      "images": 0,
+      "annotations": 0
+    },
+    {
+      "page": 4,
+      "ink_bounds_mm": [
+        18.858,
+        26.161,
+        197.569,
+        255.519
+      ],
+      "links": 2,
+      "images": 0,
+      "annotations": 0
+    },
+    {
+      "page": 5,
+      "ink_bounds_mm": [
+        20.914,
+        26.13,
+        197.632,
+        156.182
+      ],
+      "links": 4,
+      "images": 0,
+      "annotations": 0
+    }
+  ],
+  "font_usage": [
+    {
+      "font": "NimbusRomNo9L-Medi",
+      "pdf_pt": 13.95,
+      "characters": 65
+    },
+    {
+      "font": "NimbusRomNo9L-ReguItal",
+      "pdf_pt": 11.96,
+      "characters": 21
+    },
+    {
+      "font": "NimbusRomNo9L-Regu",
+      "pdf_pt": 11.96,
+      "characters": 77
+    },
+    {
+      "font": "NimbusRomNo9L-Medi",
+      "pdf_pt": 9.96,
+      "characters": 420
+    },
+    {
+      "font": "NimbusRomNo9L-Regu",
+      "pdf_pt": 9.96,
+      "characters": 17024
+    },
+    {
+      "font": "NimbusRomNo9L-MediItal",
+      "pdf_pt": 9.96,
+      "characters": 11
+    },
+    {
+      "font": "CMSY10",
+      "pdf_pt": 9.96,
+      "characters": 115
+    },
+    {
+      "font": "CMR7",
+      "pdf_pt": 6.97,
+      "characters": 79
+    },
+    {
+      "font": "MSBM10",
+      "pdf_pt": 9.96,
+      "characters": 1
+    },
+    {
+      "font": "CMBX10",
+      "pdf_pt": 9.96,
+      "characters": 40
+    },
+    {
+      "font": "CMMI10",
+      "pdf_pt": 9.96,
+      "characters": 258
+    },
+    {
+      "font": "CMMI7",
+      "pdf_pt": 6.97,
+      "characters": 38
+    },
+    {
+      "font": "CMR10",
+      "pdf_pt": 9.96,
+      "characters": 436
+    },
+    {
+      "font": "CMEX10",
+      "pdf_pt": 9.96,
+      "characters": 4
+    },
+    {
+      "font": "CMSY7",
+      "pdf_pt": 6.97,
+      "characters": 13
+    },
+    {
+      "font": "CMSS8",
+      "pdf_pt": 6.97,
+      "characters": 1
+    },
+    {
+      "font": "Arial-BoldMT",
+      "pdf_pt": 9.2,
+      "characters": 123
+    },
+    {
+      "font": "ArialMT",
+      "pdf_pt": 9.2,
+      "characters": 383
+    },
+    {
+      "font": "CMR5",
+      "pdf_pt": 4.98,
+      "characters": 8
+    },
+    {
+      "font": "NimbusRomNo9L-ReguItal",
+      "pdf_pt": 9.96,
+      "characters": 321
+    },
+    {
+      "font": "NimbusMonL-Regu",
+      "pdf_pt": 9.96,
+      "characters": 87
+    }
+  ],
+  "small_spans": [
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "free"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "s"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "g"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "s"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "g"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "("
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "u,v"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": ")"
+    },
+    {
+      "page": 1,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2208"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "\u03c0"
+    },
+    {
+      "page": 1,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2225"
+    },
+    {
+      "page": 1,
+      "font": "CMSS8",
+      "pt": 6.973800182342529,
+      "text": "T"
+    },
+    {
+      "page": 1,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u22a5"
+    },
+    {
+      "page": 1,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2225"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "a"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": " "
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 1,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u22a5"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "1"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "/"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "g"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "min"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 1,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2225"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": " "
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "a"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "g"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "v"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "u"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "min"
+    },
+    {
+      "page": 1,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 1,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "\u03b8"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": " "
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "min"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "c"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "max"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "max"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "BCE"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "p"
+    },
+    {
+      "page": 2,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2208"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "P,n"
+    },
+    {
+      "page": 2,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2208"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "N"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "n"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "p"
+    },
+    {
+      "page": 2,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2212"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 2,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2212"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "4"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "i"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "i"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "min"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "i"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "i"
+    },
+    {
+      "page": 2,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "g"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "1"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "1"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 2,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "2"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "par"
+    },
+    {
+      "page": 3,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "q"
+    },
+    {
+      "page": 3,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2208Q"
+    },
+    {
+      "page": 3,
+      "font": "CMR5",
+      "pt": 4.981299877166748,
+      "text": "feasible"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "new"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "1"
+    },
+    {
+      "page": 3,
+      "font": "CMMI7",
+      "pt": 6.973800182342529,
+      "text": "/"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "new"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "new"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "3"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "base"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "CNN"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "base"
+    },
+    {
+      "page": 3,
+      "font": "CMSY7",
+      "pt": 6.973800182342529,
+      "text": "\u2212"
+    },
+    {
+      "page": 3,
+      "font": "CMR7",
+      "pt": 6.973800182342529,
+      "text": "8"
+    }
+  ],
+  "fonts_embedded": true
+}

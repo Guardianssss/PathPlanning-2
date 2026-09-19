@@ -143,6 +143,7 @@ def test_registry_contains_geometric_physics_and_learned_controls():
         "cnn_rrt_star_no_queue",
         "cnn_rrt_star_no_frontier",
         "cnn_rrt_star_global_pool",
+        "cnn_rrt_star_length_tree",
         "cnn_rrt_star_no_stagnation",
         "cnn_rrt_star_no_wind",
         "cnn_rrt_star_mask_local_wind",
@@ -410,6 +411,37 @@ def test_tree_factory_isolates_parent_selection_and_rewiring(monkeypatch):
     assert not no_rewire["energy_rewiring"]
     assert not neither["energy_parent_selection"]
     assert not neither["energy_rewiring"]
+
+
+def test_length_tree_keeps_updates_and_all_sampler_settings(monkeypatch):
+    monkeypatch.setattr(SUITE, "CNNRRTStar3D", lambda **kwargs: kwargs)
+    args = SUITE.parse_args([])
+    baseline = SUITE.make_planner("cnn_rrt_star", make_map(), (1, 1, 1), (7, 7, 7), args)
+    variant = SUITE.make_planner("cnn_rrt_star_length_tree", make_map(), (1, 1, 1), (7, 7, 7), args)
+    assert variant["energy_parent_selection"] and variant["energy_rewiring"]
+    assert variant.pop("tree_objective") == "length"
+    assert baseline.pop("tree_objective") == "energy"
+    baseline.pop("map_")
+    variant.pop("map_")
+    for state in ((1, None, 600), (10, 10, 600), (600, None, 600)):
+        assert baseline["stop_func"](*state) == variant["stop_func"](*state)
+    baseline.pop("stop_func")
+    variant.pop("stop_func")
+    assert baseline == variant
+
+
+def test_length_tree_cost_and_pruning_use_same_units():
+    from python_motion_planning.path_planner.sample_search.rrt_star_cnn_3d import CNNRRTStar3D
+    planner = object.__new__(CNNRRTStar3D)
+    planner.tree_objective = "length"
+    planner.admissible_neighbor_prefilter = True
+    a, b = (0, 0, 0), (3, 4, 12)
+    assert planner._wind_cost(a, b) == 13
+    assert planner._wind_cost(b, a) == 13
+    assert planner._wind_cost_lower_bound(a, b) == 13
+    assert planner._wind_cost(a, a) == 0
+    planner.admissible_neighbor_prefilter = False
+    assert planner._wind_cost_lower_bound(a, b) == 0
 
 
 def test_production_cnn_sampling_defaults_are_true_5_80_15():

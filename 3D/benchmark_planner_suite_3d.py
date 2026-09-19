@@ -423,6 +423,12 @@ PLANNERS: dict[str, PlannerDefinition] = {
         "energy-aware parent selection without neighborhood rewiring",
         requires_model=True,
     ),
+    "cnn_rrt_star_length_tree": PlannerDefinition(
+        "WING-RRT* (Length-based Tree Updates)",
+        "sampling optimal", "length",
+        "full CNN/frontier sampler; length-based parent selection and rewiring",
+        requires_model=True,
+    ),
     "cnn_rrt_star_no_parent_no_rewire": PlannerDefinition(
         "CNN-RRT* (No Parent/No Rewire)",
         "sampling feasible", "energy",
@@ -585,6 +591,7 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
         "cnn_rrt_star_no_queue",
         "cnn_rrt_star_no_frontier",
         "cnn_rrt_star_global_pool",
+        "cnn_rrt_star_length_tree",
         "cnn_rrt_star_no_stagnation",
         "cnn_rrt_star_no_wind",
         "cnn_rrt_star_mask_local_wind",
@@ -600,6 +607,7 @@ def make_planner(name: str, map_, start, goal, args, run_seed: int = 0):
         )
         return CNNRRTStar3D(
             **star,
+            tree_objective=("length" if name == "cnn_rrt_star_length_tree" else "energy"),
             model_path=checkpoint,
             device=args.device,
             n_candidates=args.candidates,
@@ -1409,6 +1417,11 @@ def generate_stress_sg_pair(map_: Grid, rng: np.random.RandomState, args) -> tup
 
 def audit_planners(planners: list[str], args) -> int:
     """Run selected planners on a small obstacle-free 3D wind map."""
+    try:
+        import torch
+        torch.set_num_threads(args.torch_threads)
+    except ImportError:
+        pass
     audit_args = copy.copy(args)
     audit_args.sample_steps = 300
     audit_args.max_dist = 5.0
@@ -2267,6 +2280,17 @@ def main(argv: list[str] | None = None) -> int:
     }
     if any(name.startswith("cnn_rrt_star") for name in planners):
         metadata["cnn_algorithm"] = metadata_contract(vars(args), PROJECT_ROOT)
+        metadata["cnn_variant_overrides"] = {
+            name: {
+                "tree_objective": "length" if name == "cnn_rrt_star_length_tree" else "energy",
+                "ranking_mode": "random" if name == "cnn_rrt_star_random_rank" else args.cnn_ranking_mode,
+                "candidate_pool_mode": "global" if name == "cnn_rrt_star_global_pool" else "frontier_mixed",
+                "candidate_queue_size": 1 if name == "cnn_rrt_star_no_queue" else args.queue_size,
+                "parent_selection": name not in {"cnn_rrt_star_no_energy_parent", "cnn_rrt_star_no_parent_no_rewire"},
+                "rewiring": name not in {"cnn_rrt_star_no_rewire", "cnn_rrt_star_no_parent_no_rewire"},
+            }
+            for name in planners if name.startswith("cnn_rrt_star")
+        }
     metadata_path = output.with_name(f"{output.stem}_metadata.json")
     metadata_path.write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"

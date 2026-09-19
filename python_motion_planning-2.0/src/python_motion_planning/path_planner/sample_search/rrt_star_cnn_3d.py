@@ -45,6 +45,9 @@ class CNNRRTStar3D(RRTStar):
         edge_energy_cache_size: Per-plan directed edge-energy-cache capacity.
         candidate_pool_mode: ``frontier_mixed`` for the production tree-frontier
             pool or ``global`` for the no-anchor component ablation.
+        tree_objective: ``energy`` in production; ``length`` keeps parent
+            selection and rewiring but uses Euclidean edge lengths everywhere
+            in tree optimization (not in external evaluation).
         runtime_masked_channels: Feature channels zeroed for an input-information
             ablation while retaining the same trained checkpoints and execution path.
         context_window_size: Physical voxel span resampled to the frozen 9-cube
@@ -83,9 +86,13 @@ class CNNRRTStar3D(RRTStar):
         context_window_size: int = 9,
         energy_parent_selection: bool = True,
         energy_rewiring: bool = True,
+        tree_objective: str = "energy",
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        if tree_objective not in ("energy", "length"):
+            raise ValueError("tree_objective must be 'energy' or 'length'")
+        self.tree_objective = tree_objective
         if self.map_.dim != 3:
             raise ValueError("CNNRRTStar3D requires a 3D Grid map.")
         if n_candidates < 1:
@@ -225,6 +232,11 @@ class CNNRRTStar3D(RRTStar):
         return float(np.linalg.norm(np.asarray(p1, dtype=float) - np.asarray(p2, dtype=float)))
 
     def _wind_cost(self, p1, p2) -> float:
+        # The length ablation retains both RRT* updates, including descendant
+        # propagation and goal connection. Evaluation energy is computed by
+        # the benchmark independently from this internal tree objective.
+        if self.tree_objective == "length":
+            return math.dist(p1, p2)
         key = (tuple(p1), tuple(p2))
         cached = self._edge_energy_cache.get(key)
         if cached is not None:
@@ -245,6 +257,8 @@ class CNNRRTStar3D(RRTStar):
     def _wind_cost_lower_bound(self, p1, p2) -> float:
         if not self.admissible_neighbor_prefilter:
             return 0.0
+        if self.tree_objective == "length":
+            return math.dist(p1, p2)
         return self.energy_model.edge_energy_lower_bound(p1, p2, self.map_)
 
     def _collision(self, p1, p2) -> bool:

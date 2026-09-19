@@ -9,6 +9,7 @@ __pycache__/
 *.docx
 *.zip
 *.trn
+*.pt
 
 
 # Generated datasets
@@ -25,3 +26,28 @@ models/
 !3D/models/final_cnn_rrt_star/**
 pic/
 wenzhang/
+
+# Temporary runs and verification builds
+/tmp/
+/paper/tmp/
+/paper/.build_verify*/
+/paper/build_verify*/
+/paper-ICASSP/qa/mdpi-energy-build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# LaTeX build intermediates
+*.aux
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.xdv
+/paper/**/*.log
+/paper/**/*.out
+/paper-ICASSP/**/*.log
+/paper-ICASSP/**/*.out
+# Regenerable high-resolution exports; retain local copies
+/paper/figures/generated/*.tif
+/paper/figures/generated/*.tiff
+/3D/figures/*.tif
+/3D/figures/*.tiff
